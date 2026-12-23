@@ -115,7 +115,7 @@ if [[ $backend == cuda || $backend == rocm || $backend == metal ]]; then
     # One request takes the memory of one, however large max_batch is: caches and codec lanes grow when another joins, a
     # request without room on the card waits, and 5 s after the last one the extra memory goes back.
     git -C "$source" apply "$tool_dir/qwen_tts_kv_sets.patch"
-    # CUDA graphs are recorded only while one request runs (the driver never gives their memory back); HIP records none.
+    # The clean-up also frees recorded CUDA graphs and scratch memory; HIP records no graphs.
     git -C "$source/ggml" apply "$tool_dir/qwen_tts_ggml_cuda_trim.patch"
   fi
 fi
