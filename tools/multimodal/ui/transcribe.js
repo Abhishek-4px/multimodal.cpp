@@ -2,6 +2,7 @@
 import {$, $$, S, TONES, amend, api, clock, current, decode, download, drawBox, drawDock, drop, esc, eventsOf, fields, hush, icon, isCold, keep, keyOf, letters, manifest, measure, meterOf, note, params, path, play, problem, quote, ready, records, said, select, soundOf, squeeze, tagOf, tick, translates, wavHeader} from "./app.js";
 import {listed, star} from "./library.js";
 import {textInPieces, transcriptOptions} from "./stream.js";
+import {getMicrophone, microphoneChoice, microphoneReason} from "./microphone.js";
 
 const RATE = 16000; // what the models listen to
 const LIMIT = 250e6, WHOLE = 750; // bytes one request may hold, and the seconds of sound that this page opens itself
@@ -174,7 +175,7 @@ export async function openMic(rate, heard, lost) {
   let mic, ctx;
   const close = () => { open = false; mic?.getTracks().forEach(track => track.stop()); ctx?.close(); };
   try {
-    mic = await navigator.mediaDevices.getUserMedia({audio: true});
+    mic = await getMicrophone(note);
     ctx = new AudioContext({sampleRate: rate});
     await ctx.audioWorklet.addModule("/ui/mic.js");
     const node = new AudioWorkletNode(ctx, "mic");
@@ -183,7 +184,7 @@ export async function openMic(rate, heard, lost) {
     ctx.createMediaStreamSource(mic).connect(node);
   } catch (error) {
     close();
-    throw {message: "The microphone cannot be used.", hint: error.name === "NotAllowedError" ? "Allow it for this page next to the address bar, then try again." : error.message};
+    throw {message: "The microphone cannot be used.", hint: microphoneReason(error)};
   }
   return close;
 }
@@ -229,6 +230,9 @@ export const drawDrop = () => {
     : `${icon("transcription")}<span>${says}</span><input type="file" id="file" accept="audio/*,video/*" multiple ${job ? "disabled" : ""}>`;
   // An unchanged box is left alone, so a file chooser that is open stays tied to its input.
   if (el.drawn !== html) el.innerHTML = el.drawn = html;
+  const choice = $("#transcribe-microphone");
+  choice.hidden = busy;
+  if (!choice.firstElementChild) choice.innerHTML = microphoneChoice();
 };
 export const history = () => {
   const all = listed("transcription");
