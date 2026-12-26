@@ -48,7 +48,8 @@ BUILD_STUBS = {
     "git": """case " $* " in
     *' init '*) mkdir -p "$3/.git" ;;
     *' checkout '*) mkdir -p "$2/tools" && cp "$RELEASES"/tools/* "$2/tools/" ;;
-    *' rev-parse '*) echo 1234abcd ;;
+    *' rev-parse --short=8 '*) echo 1234abcd ;;
+    *' rev-parse '*) echo 1234abcd567890abcdef1234567890abcdef1234 ;;
     *' fetch '*) echo "$*" >> "$RELEASES/fetch.log" ;;
 esac""",
     "apt-get": 'echo "$*" >> "$RELEASES/apt.log"',
@@ -135,7 +136,7 @@ class InstallTest(unittest.TestCase):
             self.assertIn("this replaces an install that also had: whisper", result.stderr)
             self.assertIn("v1-linux-arm64-cpu.", full)
             installed = os.readlink(root / "prefix/bin/multimodal")
-            self.assertIn("/releases/main-1234abcd-linux-arm64-cpu.", installed)
+            self.assertIn("/releases/source-1234abcd5678-linux-arm64-cpu.", installed)
             self.assertEqual((root / "build-inputs/build.log").read_text(),
                              "main-1234abcd linux-arm64 cpu build/only-package --only kokoro --quick-archive\n")
             # Nothing of the build is left but the sources, and the downloads' own place is not used.
@@ -147,6 +148,23 @@ class InstallTest(unittest.TestCase):
             self.assertIn("(feat-x-1234abcd, cpu)", result.stdout)
             self.assertIn(" feat/x\n", (root / "build-inputs/fetch.log").read_text())
             self.assertNotIn("this replaces", result.stderr)
+
+    @unittest.skipUnless(Path("/proc/meminfo").exists(), "the Linux branch reads the real memory size")
+    def test_source_stage_does_not_contain_the_requested_ref(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            revision = "a" * 40
+            targets = []
+            for ref in (revision, "feature/" + "long-branch-" * 8, "v1.2.3", revision):
+                result = self.build(root, "--only", "kokoro", ref)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                target = os.readlink(root / "prefix/bin/multimodal")
+                targets.append(target)
+                self.assertIn("/releases/source-1234abcd5678-linux-arm64-cpu.", target)
+                self.assertTrue(Path(target).is_file())
+            self.assertEqual(len(set(targets)), len(targets))
+            self.assertIn(revision + "-1234abcd linux-arm64", (root / "build-inputs/build.log").read_text())
+            self.assertIn("v1.2.3 linux-arm64", (root / "build-inputs/build.log").read_text())
 
     @unittest.skipUnless(Path("/proc/meminfo").exists(), "the Linux branch reads the real memory size")
     def test_only_installs_rust_for_vieneu_and_for_nothing_else(self):
@@ -279,7 +297,7 @@ tar -czf "$4/multimodal-$1-$2-$3-kokoro-runtime.tar.gz" -C "$libraries" .
             self.assertIn("install -y --no-install-recommends --no-upgrade --no-remove zlib1g-dev", calls)
             self.assertFalse((root / "build-inputs/deps.log").exists())  # the build images' script never ran
             # The folder of the install is named for the package, not for the last apt package.
-            self.assertIn("/releases/main-1234abcd-linux-arm64-cpu.", os.readlink(root / "prefix/bin/multimodal"))
+            self.assertIn("/releases/source-1234abcd5678-linux-arm64-cpu.", os.readlink(root / "prefix/bin/multimodal"))
 
     @unittest.skipUnless(Path("/proc/meminfo").exists(), "the Linux branch reads the real memory size")
     def test_only_takes_a_newer_cmake_into_its_folder_when_the_system_has_an_old_one(self):
