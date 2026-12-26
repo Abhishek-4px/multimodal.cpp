@@ -251,7 +251,7 @@ with client.realtime.connect(extra_query={"intent": "transcription"}) as connect
             raise SystemExit(event.error.message)
 ```
 
-`"turn_detection": None` means that the client ends each turn with a commit. Leave it out for server VAD, the default: the server ends a turn at a pause and sends its text, so a client that streams a microphone only reads events. A new `turn_detection` object resets any omitted threshold and silence duration to their defaults.
+`"turn_detection": null` means that the client ends each turn with a commit. Leave it out for server VAD, the default: the server ends a turn at a pause and sends its text, so a client that streams a microphone only reads events. A new `turn_detection` object resets any omitted threshold and silence duration to their defaults.
 
 The server takes these events:
 

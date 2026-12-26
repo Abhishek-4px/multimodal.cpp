@@ -822,7 +822,7 @@ static void realtime_test() {
   CHECK(!session.update(update({{"type", "server_vad"}, {"threshold", 0.25}})));
   CHECK(turn()["threshold"] == 0.25 && session.config()["vad_threshold"] == 0.25);
   const auto before = session.session();
-  for (const json invalid : {json("bad"), json(nullptr), json(-0.01), json(1.01),
+  for (const json& invalid : {json("bad"), json(nullptr), json(-0.01), json(1.01),
                              json(std::numeric_limits<double>::infinity()), json(std::numeric_limits<double>::quiet_NaN())}) {
     const auto error = session.update(update({{"threshold", invalid}}, "fr"));
     CHECK(error.param == "session.audio.input.turn_detection.threshold");
