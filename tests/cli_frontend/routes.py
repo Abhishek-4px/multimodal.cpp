@@ -121,6 +121,7 @@ class Runner(BaseHTTPRequestHandler):
         parts = {}
         for part in form.iter_parts():
             parts[part.get_param("name", header="content-disposition")] = part.get_payload(decode=True)
+        assert "weights" not in parts, parts.keys()
         assert parts["model"] in (b"fake-whisper", b"fake-kitten-asr-tiny", b"fake-diar") and parts["file"] == wav_bytes(), parts.keys()
         if parts["model"] == b"fake-diar":
             return self.json_reply({"text": "speaker_0", "segments": [{"speaker": "speaker_0", "start": 0.1, "end": 0.5}]})
@@ -215,6 +216,11 @@ def fixtures(root):
              {"audio": dict(audio, main=True)}, {"language": dict(type="string", flag="--language"),
                                                  "diarizer": dict(type="enum", values=["diar"], server="diarizer")},
              ["text", "srt"], True)
+    whisper = json.loads((catalog / "whisper.json").read_text())
+    whisper.update(id="whisper-turbo", aliases=["whisper-local-test"], server_model="fake-whisper")
+    whisper["precisions"]["f32"]["files"] = ["not-cached/whisper.gguf"]
+    whisper["precisions"]["f32"]["server_config"] = {"backend": "multimodal", "pack": "$file:not-cached/whisper.gguf"}
+    (catalog / "whisper-turbo.json").write_text(json.dumps(whisper))
     manifest(catalog, "diar", "transcription", "/v1/audio/transcriptions", ["transcribe"],
              {"audio": dict(audio, main=True)}, {}, ["verbose_json"])
     manifest(catalog, "kitten-asr-tiny", "transcription", "/v1/audio/transcriptions", ["transcribe"],
@@ -356,6 +362,22 @@ def test(executable, root):
     payload = json.loads(result.stdout)
     assert payload["text"] == "hello world" and payload["timings"]["first_output"] > 0
     print("PASS multipart translation and streamed transcription JSON")
+
+    weights = root / "local-whisper.gguf"
+    weights.write_bytes(b"local fixture")
+    receipt = root / "weights-config.json"
+    env["TEST_WEIGHTS_RECEIPT"] = str(receipt)
+    local = cli("whisper-local-test:f32", "ref.wav", "--set", "weights=" + str(weights), "-o", "-")
+    assert local.stdout == b"hello world\n", local
+    config = json.loads(receipt.read_text())
+    assert config["models"][0]["pack"] == str(weights), config
+    assert not (root / "cache" / "models" / "not-cached" / "whisper.gguf").exists()
+    assert b"cannot read local Whisper weights" in cli("whisper-turbo", "ref.wav", "--set", "weights=missing", code=1).stderr
+    assert b"only supported" in cli("voice", "hello", "--set", "weights=" + str(weights), code=1).stderr
+    assert b"more than once" in cli("whisper-turbo", "ref.wav", "--set", "weights=" + str(weights),
+                                    "--set", "weights=" + str(weights), code=1).stderr
+    del env["TEST_WEIGHTS_RECEIPT"]
+    print("PASS local Whisper weights stay in the private runner config")
 
     # A part that a manifest names, with speaker labels: the part's turns go to the speech model as they are, and the
     # result's times are the whole file's. The name is a Windows device's, so it gets a leading _.
@@ -709,7 +731,10 @@ if __name__ == "__main__":
         parser.add_argument("--host", required=True)
         parser.add_argument("--port", type=int, required=True)
         parser.add_argument("--ffmpeg", type=Path, required=True)
+        parser.add_argument("--config", type=Path, required=True)
         args, _ = parser.parse_known_args()
+        if os.environ.get("TEST_WEIGHTS_RECEIPT"):
+            Path(os.environ["TEST_WEIGHTS_RECEIPT"]).write_text(args.config.read_text())
         runner_dir = Path(sys.argv[0]).parent
         if runner_dir.name == "fake-cpu":
             runtime = runner_dir.with_name("runtime")

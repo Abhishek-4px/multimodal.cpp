@@ -483,6 +483,16 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   if (tag.empty()) tag = catalog.alias_precision(id);
   const Model* model = catalog.find(id);
   if (!model) throw CliError(2, "no model named '" + id + "'", model_hint(catalog, id));
+  CliOptions request_options = options;
+  std::optional<std::string> local_weights;
+  for (auto it = request_options.params.begin(); it != request_options.params.end();) {
+    if (it->name != "weights") { ++it; continue; }
+    if (options.command != "run" || model->id != "whisper-turbo")
+      throw CliError(1, "--set weights is only supported by multimodal run whisper-turbo", "choose Whisper and run a recording");
+    if (local_weights) throw CliError(1, "--set weights was given more than once", "give one local weights file");
+    local_weights = it->value;
+    it = request_options.params.erase(it);
+  }
   const bool listening = options.command == "listen";
   if (const auto live = model->features.value("live_microphone", ""); listening && live != "now" && live != "partial")
     throw CliError(1, model->id + " cannot write down a microphone", "use a model such as whisper-turbo");
@@ -538,13 +548,22 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   }
 
   check_architecture(*model, precision, device, id);
+  fs::path weights_path;
+  if (local_weights) {
+    if (!device.phone.empty()) throw CliError(1, "local Whisper weights cannot be used on a phone", "choose a local device");
+    std::error_code error;
+    weights_path = fs::absolute(utf8_path(*local_weights), error);
+    if (local_weights->empty() || error || !fs::is_regular_file(weights_path, error) || error ||
+        !std::ifstream(weights_path, std::ios::binary))
+      throw CliError(1, "cannot read local Whisper weights '" + *local_weights + "'", "provide a readable regular file");
+  }
   if (show_stages && !device.cpu_reason.empty()) std::cerr << "note     " << label << " runs on the CPU: " << device.cpu_reason << '\n';
   // A `multimodal serve` on this computer keeps models loaded between commands, so `run` sends its work there.
   // --verbose shows this command's own model log, and a phone takes its model from the command that started it.
   const bool started_before = kept && kept->port != 0;
   std::optional<int> server;
 #ifdef MM_HAVE_SERVE
-  if (options.command == "run" && !started_before && !options.verbose && device.phone.empty()) {
+  if (options.command == "run" && !local_weights && !started_before && !options.verbose && device.phone.empty()) {
     std::string why;
     server = local_server(options, home, *model, precision.tag, device, why);
     if (!server && !why.empty() && show_stages)
@@ -559,7 +578,7 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   std::string prompt, task, output = options.output;
   bool live = false;  // --play of piped text
   if (options.command == "run") {
-    const auto voiced = with_saved_voice(*model, options);
+    const auto voiced = with_saved_voice(*model, request_options);
     params = parse_params(*model, voiced.params);
     prompt = prepare_inputs(*model, voiced, inputs, &live);
     task = resolve_task(*model, options, inputs);
@@ -731,7 +750,7 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   download.offline = std::getenv("MULTIMODAL_MCP_CALL");
   // Converted models run from the copied pack; their release entries (e.g. an archive the converter unpacks) are not
   // needed and would need the network.
-  const auto pull = needs_conversion(*model, precision) ? PullResult{}
+  const auto pull = (local_weights || needs_conversion(*model, precision)) ? PullResult{}
                                                         : pull_files(model_files, precision.files, download);
   const double pull_seconds = elapsed(pulling);
   timings["pull"] = pull_seconds;
@@ -769,20 +788,41 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   }
   RunnerHandle own;
   RunnerHandle& runner = kept ? *kept : own;
-  if (show_stages && !started_before) stage(pull.downloaded ? "pulled" : "cached", label, pull_seconds);
+  if (show_stages && !started_before && !local_weights) stage(pull.downloaded ? "pulled" : "cached", label, pull_seconds);
   if (server && show_stages) std::cerr << "using    multimodal serve at " << address << '\n';
   const auto device_detail = label + " on " + device.label;
   // Starts this command's own model runner, unless one is kept from the recording before.
   RunOptions run;
   fs::path path;
+  struct TemporaryConfig {
+    fs::path dir;
+    ~TemporaryConfig() { if (!dir.empty()) { std::error_code ignored; fs::remove_all(dir, ignored); } }
+  } temporary_config;
   const auto load = [&] {
     json config = runner_config(*model, precision, device.backend, model_files);
     select_gpu(config, device.backend, device.index);
     auto& model_config = config["models"].at(0);
+    if (local_weights) model_config["pack"] = utf8(weights_path);
     if (options.threads != 0) set_threads(model_config, options.threads);
     set_offload(model_config, offload, device);
     if (const auto chosen = load_options(*model, params); !chosen.empty()) model_config["options"].update(chosen);
-    if (!started_before) path = write_config(home, key, config);
+    if (!started_before) {
+      if (local_weights) {
+        const auto base = fs::temp_directory_path();
+        const auto relative = fs::weakly_canonical(base).lexically_relative(fs::weakly_canonical(home));
+        if (!relative.empty() && *relative.begin() != "..")
+          throw CliError(4, "the temporary directory is inside MULTIMODAL_HOME", "choose a temporary directory outside the model cache");
+        const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+        for (int attempt = 0; attempt != 100 && temporary_config.dir.empty(); ++attempt) {
+          auto candidate = base / ("multimodal-whisper-" + std::to_string(nonce) + "-" + std::to_string(attempt));
+          std::error_code error;
+          if (fs::create_directory(candidate, error)) temporary_config.dir = std::move(candidate);
+          else if (error) throw CliError(4, "could not create temporary runner directory", error.message());
+        }
+        if (temporary_config.dir.empty()) throw CliError(4, "could not create temporary runner directory", "retry the run");
+        path = write_config(temporary_config.dir, key, config);
+      } else path = write_config(home, key, config);
+    }
     run.home = home;
     run.threads = options.threads;
     run.verbose = options.verbose;
