@@ -36,6 +36,7 @@
 
 #include "../backend.h"
 #include "../frontend/g2p_helper.h"
+#include "../prosody_only.h"
 #include "vc/registry.h"
 #include "mm_kokoro.h"
 
@@ -284,6 +285,18 @@ class ArmInstance final : public vc::ModelInstance {
           running_ = 0;
         }
         done(j.h.id, MM_ERR_SPEECH_GENERATION_FAILED, gs.message.c_str());
+        continue;
+      }
+      if (!j.text.empty() && reject_prosody_only(chunks, j.text)) {
+        int cancelled;
+        {
+          std::lock_guard<std::mutex> lk(mu_);
+          cancelled = running_cancelled_;
+          running_ = 0;
+          ++completed_;
+        }
+        done(j.h.id, cancelled ? (cancelled == 2 ? MM_ERR_DEADLINE_EXCEEDED : MM_ERR_CANCELLED) : MM_ERR_INVALID_INPUT,
+             cancelled ? "cancelled" : "the input has no speakable text");
         continue;
       }
       std::vector<std::pair<std::vector<int>, int>> parts;  // (ids, style row)
