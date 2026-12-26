@@ -97,6 +97,14 @@ class InstallTest(unittest.TestCase):
                "PATH": f"{root / 'stubs'}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(root), **(system or {})}
         return subprocess.run(["sh", str(INSTALLER), *options], env=env, capture_output=True, text=True, timeout=60)
 
+    def test_prebuilt_stage_ignores_inherited_source_label(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            result = self.install(root, "v1", "echo v1", system={"source_label": "inherited"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            target = os.readlink(root / "prefix/bin/multimodal")
+            self.assertIn("/releases/v1-linux-arm64-cpu.", target)
+
     def build(self, root, *options, system=None, stubs={}, build=BUILD, script=INSTALLER):
         """Run install.sh --only with stand-ins for the sources, the build tools and the build."""
         releases = root / "build-inputs"

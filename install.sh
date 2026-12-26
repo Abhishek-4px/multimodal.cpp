@@ -10,6 +10,7 @@ tag=
 backend=
 variant=
 only=
+source_label=
 usage='usage: sh install.sh [--backend cpu|cuda|rocm] [--kitten] [release-tag]
        sh install.sh --only NAME,NAME [--backend cpu|cuda|rocm] [branch, tag or commit]'
 
