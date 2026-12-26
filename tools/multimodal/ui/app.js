@@ -391,13 +391,30 @@ const soundOf = async take => unsaved.get(take.id) ?? await records("readonly", 
 
 // Sound. A stream is scheduled piece by piece as it arrives. Afterwards one player reads the stored file.
 const audio = new Audio();
-const live = {ctx: null, nodes: new Set(), take: null, next: 0, start: 0};
+const live = {ctx: null, gain: null, nodes: new Set(), take: null, next: 0, start: 0};
 const now = {take: null, url: ""};
 // How fast to listen, kept for the next visit. Sound that is being made plays as it is, and goes on at this speed once done.
 const SPEEDS = [.75, 1, 1.25, 1.5, 2];
 audio.defaultPlaybackRate = audio.playbackRate = SPEEDS.find(speed => String(speed) === store.get("speed")) ?? 1;
+// Some browsers expose volume but leave it fixed at 1 (for example on mobile).
+const storedVolume = store.get("volume");
+let volume = storedVolume !== null && storedVolume !== "" && Number.isFinite(Number(storedVolume)) ? Math.max(0, Math.min(1, Number(storedVolume))) : 1;
+let nativeVolume = false;
+try { audio.volume = .5; nativeVolume = audio.volume === .5; audio.volume = nativeVolume ? volume : 1; } catch { /* use device controls for stored sound */ }
+function setVolume(value) {
+  volume = Math.max(0, Math.min(1, Number(value)));
+  store.set("volume", String(volume));
+  if (nativeVolume) audio.volume = volume;
+  if (live.gain) live.gain.gain.value = volume;
+}
 function openLive(rate) {
-  if (live.ctx?.sampleRate !== rate) { live.ctx?.close(); live.ctx = new AudioContext({sampleRate: rate}); }
+  if (live.ctx?.sampleRate !== rate) {
+    live.ctx?.close();
+    live.ctx = new AudioContext({sampleRate: rate});
+    live.gain = live.ctx.createGain();
+    live.gain.gain.value = volume;
+    live.gain.connect(live.ctx.destination);
+  }
   live.ctx.resume();
 }
 function endLive() {
@@ -413,7 +430,7 @@ function hear(take, samples, at) { // `at`: seconds already received
   const {ctx} = live, buffer = ctx.createBuffer(1, samples.length, take.rate), node = ctx.createBufferSource();
   buffer.copyToChannel(samples, 0);
   node.buffer = buffer;
-  node.connect(ctx.destination);
+  node.connect(live.gain);
   const when = Math.max(ctx.currentTime + .04, live.next);
   node.start(when);
   live.next = when + samples.length / take.rate;
@@ -661,6 +678,7 @@ function drawPlayer() {
   el.dataset.tone = take.tone;
   const line = `<svg viewBox="0 0 ${(take.done ? take.bars.length : BARS) * 4} 40" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="${path(take.bars)}"/></svg>`;
   swap(el, (seen ? `<b>${esc(take.text)}</b>` : `<button type="button" class="round" id="tool-play" data-tool="play"></button><div class="wave" id="seek" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0" aria-valuemax="${take.seconds.toFixed(1)}">${line}${line}</div><time></time>${take.done ? `<select id="speed" aria-label="Playback speed" title="Playback speed">${SPEEDS.map(speed => `<option value="${speed}"${speed === audio.defaultPlaybackRate ? " selected" : ""}>${speed}×</option>`).join("")}</select>` : "<span></span>"}`)
+    + (seen ? "" : `<label class="volume">Volume <input id="volume" type="range" min="0" max="100" value="${Math.round(volume * 100)}" aria-label="${nativeVolume ? "Playback volume" : "Live playback volume; use device controls for saved sound"}">${nativeVolume ? "" : "<span>Use device controls for saved sound</span>"}</label>`)
     + (!take.done ? `<div class="tools"></div>` : S.asking === take.id ? `<div class="tools"><span>Delete it?</span><button type="button" class="chip danger" data-tool="delete">Delete</button><button type="button" class="chip" id="tool-keep" data-tool="keep">Keep</button></div>`
       : `<div class="tools">${seen ? pictureTools(take) : take.kind === "speech" ? tool("again", "Say it again") + tool("edit", "Edit the text") + tool("save", `Save ${take.format.toUpperCase()}`)
         : tool("again", "Transcribe again") + (take.lines.length ? tool("edit", "Correct the text", `aria-pressed="${S.editing === take.id}"`) + tool("copy", "Copy the text") : "") + tool("save", "Save", menuOf("save"))}${tool("star", take.star ? "Remove from favourites" : "Keep in favourites", `aria-pressed="${!!take.star}"`)}${tool("code", "Command and API request", menuOf("code"))}${tool("bin", "Delete")}</div>`)
@@ -1023,6 +1041,7 @@ document.addEventListener("input", ({target: el}) => {
   const name = el.dataset.param;
   if (el === box) grow();
   else if (el.dataset.line) correct(el);
+  else if (el.id === "volume") setVolume(Number(el.value) / 100);
   else if (el.id === "look") search(el.value);
   else if (el.id === "find") { S.find = el.value; drawRows(); }
   else if (el.id === "go-to") { $("#places").innerHTML = drawPlaces(el.value); markPlace(0); }
