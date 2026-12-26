@@ -38,6 +38,10 @@
 #include <utility>
 #include <thread>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 namespace vc::media {
 namespace {
 
@@ -99,19 +103,25 @@ Buffer allocate(ggml_context* context, ggml_backend_t backend) {
 // most of a matmul's time on a Mac is the read of FP32 activations.
 ggml_cgraph* build_graph(ggml_backend_t backend, ggml_context* context, ggml_tensor* output, bool float_inputs,
                          bool cast_weights = false, std::span<ggml_tensor* const> extra_outputs = {}, bool bf16_weight_gemm = false,
-                         size_t nodes = 8192, bool float16_sums = false, bool denoiser = false) {
+                         size_t nodes = 8192, bool float16_sums = false, bool denoiser = false, bool extras_first = false) {
   const auto expand = [&] {
     auto* graph = ggml_new_graph_custom(context, nodes, false);
-    ggml_set_output(output);
-    ggml_build_forward_expand(graph, output);
-    for (auto* extra : extra_outputs) {
-      ggml_set_output(extra);
-      ggml_build_forward_expand(graph, extra);
-    }
+    const auto add = [&](ggml_tensor* node) {
+      ggml_set_output(node);
+      ggml_build_forward_expand(graph, node);
+    };
+    if (!extras_first) add(output);
+    for (auto* extra : extra_outputs) add(extra);
+    if (extras_first) add(output);
     return graph;
   };
   const bool rocm = std::string_view(ggml_backend_name(backend)).starts_with("ROCm");
+#if defined(__APPLE__) && TARGET_OS_OSX
   const bool narrow = denoiser && std::string_view(ggml_backend_name(backend)).starts_with("MTL");
+#else
+  (void) denoiser;
+  constexpr bool narrow = false;
+#endif
   auto* graph = expand();
   for (int i = 0; i < ggml_graph_n_nodes(graph); ++i) {
     auto* node = ggml_graph_node(graph, i);
@@ -1089,8 +1099,10 @@ struct QwenImage21Pipeline::Model {
           prefix_outputs.push_back(branch.conditioning.modulation[i]);
         }
         const auto& mod = branch.staged.modulation;
+        // Metal streams its blocks from the mapped file. All scores at once do not fit a 16 GB Mac for an edit.
         auto* attended = qwen_image_21_attention(operations.get(), branch.hidden, mod[0], mod[1], input->coordinates,
-                                                 input->mask, staged_block->attention);
+                                                 input->mask, staged_block->attention, nullptr, {}, false, false, false,
+                                                 nullptr, transformer.uses_mapped_blocks() ? size_t(1) << 30 : 0);
         branch.output = qwen_image_21_feed_forward(operations.get(), attended, mod[2], mod[3], staged_block->feed_forward);
         block_outputs.push_back(branch.output);
         branches.push_back(branch);
@@ -1119,8 +1131,10 @@ struct QwenImage21Pipeline::Model {
       return step_rounded(ctx, ggml_add(ctx, latents, step_rounded(ctx, ggml_mul(ctx, velocity, delta))));
     };
     auto* next = advance(operations.get(), target, prediction);
+    // The captures copy each block's keys and values into the prefix cache. Ordered first, each copy runs right after its
+    // block, which frees them; behind the output, every block's keys and values would stay until the end (4 GiB at 1024x1024).
     auto* graph = build_graph(backend, operations.get(), next, float_denoise_inputs, cast_denoise_weights, captures,
-                              bf16_denoise_gemm, 8192, false, true);
+                              bf16_denoise_gemm, 8192, false, true, true);
     Context cached_operations(nullptr, &ggml_free);
     ggml_cgraph* cached = nullptr;  // the cached-prefix step
     ggml_tensor* cached_next = nullptr;

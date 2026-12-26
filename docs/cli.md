@@ -135,7 +135,7 @@ speaker_0: Shall we start?
 speaker_1: Yes, go ahead.
 ```
 
-The words are still the speech model's. The [diarization model](models/nemotron-diar.md) tells up to eight speakers apart and runs on Linux x86-64 only. Times of words are not exact, so a word next to a change of speaker can get the other speaker.
+The words are still the speech model's. The [diarization model](models/nemotron-diar.md) tells up to eight speakers apart and runs on Linux x86-64 and Windows. Times of words are not exact, so a word next to a change of speaker can get the other speaker.
 
 ## Your microphone
 
@@ -172,6 +172,12 @@ multimodal run whisper-turbo talks/*.mp3 -o subtitles/.srt
 In PowerShell, write `(dir talks\*.mp3).FullName` in place of `talks/*.mp3`.
 
 Without `-o`, the texts go to standard output, each under a line with the name of its file. With `--json`, each recording is one line with its name in `input`. A recording that fails does not stop the others. The last line on standard error names it, and the exit code is that of the first failure.
+
+The recordings can also come from a list, in the two forms that the publishers' tools read. A `.scp` file, as Kaldi and WeSpeaker write it, has a name and a file on each line. A `.json` or `.jsonl` file, a NeMo manifest, has one JSON object on each line with `audio_filepath`, and optionally `uniq_id` for the name and `offset` and `duration` in seconds for a part of the file (a part needs ffmpeg). Each result takes its recording's name (`name` in `--json`), with `_` for a character that a file name cannot have. A part's times are those of the whole file, as NeMo's diarizer gives them. A relative path is looked for from the current folder, then beside the list. A missing file stops the run before it starts, and a Kaldi command in place of a file is not run.
+
+```sh
+multimodal run nemotron-3-diarization meetings.jsonl -o results/.srt
+```
 
 ## Errors and exit codes
 
@@ -267,7 +273,7 @@ multimodal run kokoro "Hello" -o hello.wav
 multimodal run kokoro "Hello again" -o again.wav
 ```
 
-`run` loads the model itself, as without a server, when the server cannot do exactly what you asked: it was started with another `--device`, `--offload` or `--threads`, it is another version, or its GPU settings such as `CUDA_VISIBLE_DEVICES` differ from your terminal's. The same goes for `--verbose`, `--device iphone` and a server that listens on a network address. If the server is busy with that model, `run` waits its turn. Ctrl-C cancels your command and leaves the server running.
+`run` loads the model itself, as without a server, when the server cannot do exactly what you asked: it was started with another `--device`, `--offload` or `--threads`, it is another version, or its GPU settings such as `CUDA_VISIBLE_DEVICES` differ from your terminal's. The same goes for `--verbose`, `--device iphone` and a server that listens on a network address. If the server is busy with that model, or with others that leave no memory for it, `run` waits its turn. Ctrl-C cancels your command and leaves the server running.
 
 ## Pauses in speech
 
