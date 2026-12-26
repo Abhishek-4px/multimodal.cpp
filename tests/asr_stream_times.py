@@ -167,6 +167,11 @@ def check_speech_only(port):
     speech = voice(2)
     recording = [0] * 48000 + speech + [0] * 80000 + speech + [0] * 16000
     heard = ask(recording)
+    explicit = ask(recording, vad_threshold="0.5")
+    assert (explicit["text"], explicit["segments"]) == (heard["text"], heard["segments"]), explicit
+    for value in ("nan", "inf", "-0.01", "1.1", "bad"):
+        assert json.loads(post(port, [recording], vad="true", vad_threshold=value, status=400))["error"]["param"] == "vad_threshold"
+    assert json.loads(post(port, [recording], vad="false", vad_threshold="0.6", status=400))["error"]["param"] == "vad_threshold"
     assert [(s["start"], s["end"]) for s in heard["segments"]] == [(2.608, 5.456), (9.616, 12.432)], heard
     texts = [f"stub transcript: {n} samples at 16000 Hz" for n in (45568, 45056)]
     assert heard["text"] == " ".join(texts) and heard["duration"] == 13, heard
@@ -207,6 +212,11 @@ def check_turns(port):
         done = events[-1]
         assert (done["text"], done["effective"]["audio_duration_s"]) == (" ".join(texts), 14), done
         assert [(s["start"], s["end"]) for s in done["segments"]] == [(2.608, 5.456), (9.616, 12.432)], done
+    explicit = live(port, audio, 1600, vad=True, vad_threshold=0.5)
+    assert [(e["start"], e["end"], e["text"]) for e in explicit if e["type"] == "transcript.text.turn"] == [
+        (2.608, 5.456, texts[0]), (9.616, 12.432, texts[1])], explicit
+    for value in ("bad", -0.01, 1.1):
+        assert live(port, audio[:16000], 1600, vad=True, vad_threshold=value)[-1]["error"]["param"] == "vad_threshold"
     # The client stops in the middle of a word, or before anybody spoke, or gives up.
     cut = live(port, audio[:64000], 1600, vad=True)
     assert [e["type"] for e in cut if "speech_" in e["type"]] == ["input_audio.speech_started", "input_audio.speech_stopped"], cut

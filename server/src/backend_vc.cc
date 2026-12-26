@@ -451,7 +451,7 @@ class VcBackend final : public Backend {
     req->tts = false;
     req->asr_stream = req->open = stream;
     req->input_samples = p.pcm.size();
-    if (p.detector) req->finder.emplace(*p.detector, p.pause);
+    if (p.detector) req->finder.emplace(*p.detector, p.pause, p.vad_threshold);
     // KittenASR cuts a recording itself when max_chunk_sec says how.
     const size_t limit = stream || p.control.contains("max_chunk_sec") ? 0 : size_t(at_once(p.partial_text)) * 16000;
     const bool too_long = limit && p.sample_rate == 16000 && p.pcm.size() > limit;

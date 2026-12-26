@@ -115,7 +115,7 @@ multimodal run flux "A red kite over a grassy field" -n 4 -o kite.png
 
 ## Silence and noise in a recording
 
-A speech recognition model can write words where nobody speaks, such as "Thank you." for the hum of a fan. `--set vad=true` gives it only the parts with speech.
+A speech recognition model can write words where nobody speaks, such as "Thank you." for the hum of a fan. `--set vad=true` gives it only the parts with speech. With it, `--set vad_threshold=0.6` changes the speech threshold (0 to 1; default 0.5).
 
 ```sh
 multimodal run whisper-turbo meeting.m4a --set vad=true

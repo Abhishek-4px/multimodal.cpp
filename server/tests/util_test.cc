@@ -753,12 +753,30 @@ static void speech_finder_limits_test() {
   CHECK(explicit_default.start == normal.start && explicit_default.end == normal.end);
   const auto changed = vc::SpeechFinder::limits(0.7f);
   CHECK(changed.start == 0.7f && changed.end == 0.7f - 0.15f);
-  CHECK(!vc::SpeechFinder::valid_threshold(0.15));
-  CHECK(vc::SpeechFinder::valid_threshold(0.15001));
+  CHECK(vc::SpeechFinder::valid_threshold(0));
+  CHECK(!vc::SpeechFinder::valid_threshold(-0.01));
+  CHECK(vc::SpeechFinder::limits(0.1f).end == 0.05f);
+  CHECK(vc::SpeechFinder::limits(0.f).end == 0.f);
   CHECK(vc::SpeechFinder::valid_threshold(1));
   CHECK(!vc::SpeechFinder::valid_threshold(1.01));
   CHECK(!vc::SpeechFinder::valid_threshold(std::numeric_limits<double>::infinity()));
   CHECK(!vc::SpeechFinder::valid_threshold(std::numeric_limits<double>::quiet_NaN()));
+  vc::VoiceDetector detector;
+  vc::SpeechFinder base(detector, 512), explicit_base(detector, 512, 0.5f), high(detector, 512, 0.7f);
+  for (int i = 0; i < 8; ++i) {
+    CHECK(base.next_probability(0.6f) == explicit_base.next_probability(0.6f));
+    CHECK(high.next_probability(0.6f) == vc::SpeechFinder::Change::kNone);
+  }
+  CHECK(base.speaking() && explicit_base.speaking() && !high.speaking());
+  CHECK(base.next_probability(0.4f) == vc::SpeechFinder::Change::kNone);  // hysteresis holds
+  CHECK(base.next_probability(0.2f) == vc::SpeechFinder::Change::kNone);
+  CHECK(base.next_probability(0.2f) == vc::SpeechFinder::Change::kEnded);
+  vc::SpeechFinder low(detector, 512, 0.1f);
+  for (int i = 0; i < 8; ++i) low.next_probability(0.12f);
+  CHECK(low.speaking());
+  CHECK(low.next_probability(0.08f) == vc::SpeechFinder::Change::kNone);
+  CHECK(low.next_probability(0.04f) == vc::SpeechFinder::Change::kNone);
+  CHECK(low.next_probability(0.04f) == vc::SpeechFinder::Change::kEnded);
 }
 
 // The expected times are silero-vad's get_speech_timestamps_from_probs(..., return_seconds=True) on the same values.

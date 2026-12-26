@@ -143,10 +143,13 @@ float VoiceDetector::probability(State& state, std::span<const float, kWindow> w
 }
 
 SpeechFinder::Change SpeechFinder::next(std::span<const float, VoiceDetector::kWindow> window) {
+  return next_probability(detector_->probability(state_, window));
+}
+
+SpeechFinder::Change SpeechFinder::next_probability(float likely) {
   // Speech lasts for a quarter of a second or more; the default limits remain 0.5 and 0.35.
   constexpr size_t kShortest = 4000;
-  const float likely = detector_->probability(state_, window);
-  const size_t at = std::exchange(at_, at_ + window.size());
+  const size_t at = std::exchange(at_, at_ + VoiceDetector::kWindow);
   voice_ = likely >= limits_.start;
   if (voice_) {
     if (!std::exchange(heard_, true)) begin_ = at;

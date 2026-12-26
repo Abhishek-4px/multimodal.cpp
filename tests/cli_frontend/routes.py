@@ -124,6 +124,8 @@ class Runner(BaseHTTPRequestHandler):
         assert parts["model"] in (b"fake-whisper", b"fake-kitten-asr-tiny", b"fake-diar") and parts["file"] == wav_bytes(), parts.keys()
         if parts["model"] == b"fake-diar":
             return self.json_reply({"text": "speaker_0", "segments": [{"speaker": "speaker_0", "start": 0.1, "end": 0.5}]})
+        if "vad_threshold" in parts:
+            assert parts["vad_threshold"] == b"0.6" and parts["vad"] == b"true", parts
         if "speaker_turns" in parts:  # of a recording list's part: the turns are on the part's clock
             turn = json.loads(parts["speaker_turns"])["turns"][0]
             assert (turn["start"], turn["end"]) == (0.1, 0.5), turn
@@ -213,7 +215,9 @@ def fixtures(root):
              {"ref_text": dict(type="string", server="reference_text")}, ["wav"])
     manifest(catalog, "whisper", "transcription", "/v1/audio/transcriptions", ["transcribe", "translate"],
              {"audio": dict(audio, main=True)}, {"language": dict(type="string", flag="--language"),
-                                                 "diarizer": dict(type="enum", values=["diar"], server="diarizer")},
+                                                 "diarizer": dict(type="enum", values=["diar"], server="diarizer"),
+                                                 "vad": dict(type="bool", server="vad"),
+                                                 "vad_threshold": dict(type="float", min=0, max=1, server="vad_threshold")},
              ["text", "srt"], True)
     manifest(catalog, "diar", "transcription", "/v1/audio/transcriptions", ["transcribe"],
              {"audio": dict(audio, main=True)}, {}, ["verbose_json"])
@@ -355,6 +359,7 @@ def test(executable, root):
     result = cli("whisper", "ref.wav", "--stream", "--json", "-o", "-")
     payload = json.loads(result.stdout)
     assert payload["text"] == "hello world" and payload["timings"]["first_output"] > 0
+    cli("whisper", "ref.wav", "--set", "vad=true", "--set", "vad_threshold=0.6", "-o", "vad.txt")
     print("PASS multipart translation and streamed transcription JSON")
 
     # A part that a manifest names, with speaker labels: the part's turns go to the speech model as they are, and the
