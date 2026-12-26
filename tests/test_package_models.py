@@ -14,14 +14,6 @@ SYSTEMS = {"linux-x64": "linux-x86_64", "linux-arm64": "linux-arm64", "macos-arm
 GAPS = {
     ("linux-x64-cpu", "ast-audioset", "q8_0"),
 
-
-
-
-
-
-
-
-
     ("linux-arm64-cpu", "ast-audioset", "f32"),
     ("linux-arm64-cpu", "ast-audioset", "f16"),
     ("linux-arm64-cpu", "ast-audioset", "bf16"),
@@ -29,9 +21,7 @@ GAPS = {
 
 
 
-
     ("linux-arm64-cpu", "kitten-tts-2-gguf", "ternary"),
-
 
 
     ("linux-arm64-cpu", "moonshine-streaming-medium", "f32"),
@@ -78,7 +68,6 @@ GAPS = {
     ("linux-arm64-cpu", "wespeaker-resnet34-lm", "f32"),
     ("linux-arm64-cpu", "wespeaker-resnet34-lm", "f16"),
     ("linux-arm64-cpu", "wespeaker-resnet34-lm", "bf16"),
-
 
 
     ("macos-arm64-metal", "flux-2-klein-4b", "f32"),
@@ -146,8 +135,6 @@ GAPS = {
     ("macos-arm64-cpu", "ast-audioset", "f16"),
     ("macos-arm64-cpu", "ast-audioset", "bf16"),
     ("macos-arm64-cpu", "ast-audioset", "q8_0"),
-
-
 
     ("macos-arm64-cpu", "cohere-transcribe-2.0", "bf16"),
     ("macos-arm64-cpu", "cohere-transcribe-2.0", "q8_0"),
@@ -223,83 +210,8 @@ GAPS = {
     ("macos-arm64-cpu", "z-image-turbo", "q8_0"),
     ("macos-arm64-cpu", "z-image-turbo", "q4_k"),
 
-    ("windows-x64-cpu", "ast-audioset", "f32"),
-    ("windows-x64-cpu", "ast-audioset", "f16"),
-    ("windows-x64-cpu", "ast-audioset", "bf16"),
     ("windows-x64-cpu", "ast-audioset", "q8_0"),
 
-
-
-
-    ("windows-x64-cpu", "moonshine-streaming-medium", "f32"),
-    ("windows-x64-cpu", "moonshine-streaming-medium", "bf16"),
-    ("windows-x64-cpu", "moonshine-streaming-medium", "f16"),
-    ("windows-x64-cpu", "moonshine-streaming-medium", "q8_0"),
-
-    ("windows-x64-cpu", "moonshine-streaming-small", "f32"),
-    ("windows-x64-cpu", "moonshine-streaming-small", "bf16"),
-    ("windows-x64-cpu", "moonshine-streaming-small", "f16"),
-    ("windows-x64-cpu", "moonshine-streaming-small", "q8_0"),
-
-    ("windows-x64-cpu", "moonshine-streaming-tiny", "f32"),
-    ("windows-x64-cpu", "moonshine-streaming-tiny", "bf16"),
-    ("windows-x64-cpu", "moonshine-streaming-tiny", "f16"),
-    ("windows-x64-cpu", "moonshine-streaming-tiny", "q8_0"),
-
-    ("windows-x64-cpu", "nemotron-3-diarization", "f32"),
-    ("windows-x64-cpu", "nemotron-3-diarization", "bf16"),
-    ("windows-x64-cpu", "nemotron-3-diarization", "f16"),
-    ("windows-x64-cpu", "nemotron-3-diarization", "q8_0"),
-
-    ("windows-x64-cpu", "nemotron-3.5-asr-streaming", "f32"),
-    ("windows-x64-cpu", "nemotron-3.5-asr-streaming", "f16"),
-    ("windows-x64-cpu", "nemotron-3.5-asr-streaming", "bf16"),
-    ("windows-x64-cpu", "nemotron-3.5-asr-streaming", "q8_0"),
-
-
-
-    ("windows-x64-cpu", "wespeaker-resnet34-lm", "f32"),
-    ("windows-x64-cpu", "wespeaker-resnet34-lm", "f16"),
-    ("windows-x64-cpu", "wespeaker-resnet34-lm", "bf16"),
-
-
-    ("windows-x64-cuda", "ast-audioset", "f32"),
-    ("windows-x64-cuda", "ast-audioset", "f16"),
-    ("windows-x64-cuda", "ast-audioset", "bf16"),
-    ("windows-x64-cuda", "ast-audioset", "q8_0"),
-
-
-
-    ("windows-x64-cuda", "moonshine-streaming-medium", "f32"),
-    ("windows-x64-cuda", "moonshine-streaming-medium", "bf16"),
-    ("windows-x64-cuda", "moonshine-streaming-medium", "f16"),
-    ("windows-x64-cuda", "moonshine-streaming-medium", "q8_0"),
-
-    ("windows-x64-cuda", "moonshine-streaming-small", "f32"),
-    ("windows-x64-cuda", "moonshine-streaming-small", "bf16"),
-    ("windows-x64-cuda", "moonshine-streaming-small", "f16"),
-    ("windows-x64-cuda", "moonshine-streaming-small", "q8_0"),
-
-    ("windows-x64-cuda", "moonshine-streaming-tiny", "f32"),
-    ("windows-x64-cuda", "moonshine-streaming-tiny", "bf16"),
-    ("windows-x64-cuda", "moonshine-streaming-tiny", "f16"),
-    ("windows-x64-cuda", "moonshine-streaming-tiny", "q8_0"),
-
-    ("windows-x64-cuda", "nemotron-3-diarization", "f32"),
-    ("windows-x64-cuda", "nemotron-3-diarization", "bf16"),
-    ("windows-x64-cuda", "nemotron-3-diarization", "f16"),
-    ("windows-x64-cuda", "nemotron-3-diarization", "q8_0"),
-
-    ("windows-x64-cuda", "nemotron-3.5-asr-streaming", "f32"),
-    ("windows-x64-cuda", "nemotron-3.5-asr-streaming", "f16"),
-    ("windows-x64-cuda", "nemotron-3.5-asr-streaming", "bf16"),
-    ("windows-x64-cuda", "nemotron-3.5-asr-streaming", "q8_0"),
-
-
-
-    ("windows-x64-cuda", "wespeaker-resnet34-lm", "f32"),
-    ("windows-x64-cuda", "wespeaker-resnet34-lm", "f16"),
-    ("windows-x64-cuda", "wespeaker-resnet34-lm", "bf16"),
 
 
     ("android-arm64", "chatterbox-turbo-clone", "f32"),
@@ -328,7 +240,6 @@ GAPS = {
 
     ("android-arm64", "ltx-2.5-distilled", "bf16"),
     ("android-arm64", "ltx-2.5-distilled", "q8_0"),
-
 
     ("android-arm64", "moonshine-streaming-medium", "f32"),
     ("android-arm64", "moonshine-streaming-medium", "bf16"),
