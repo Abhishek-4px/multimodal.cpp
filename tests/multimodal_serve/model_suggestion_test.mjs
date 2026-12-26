@@ -14,8 +14,8 @@ const suggest = runInNewContext(source.slice(start, end) + "\nmodelSuggestion", 
 const before = JSON.stringify({image: S.image, saved: [...values]});
 assert.equal(suggest("image")?.id, "smaller");
 assert.equal(JSON.stringify({image: S.image, saved: [...values]}), before); // advisory only
-small.pulled = true;
-assert.equal(suggest("image")?.id, "small"); // pulled first
+small.pulled = true; small.pulled_precisions = ["q8"];
+assert.equal(suggest("image")?.id, "small"); // selected precision pulled first
 values.set("image-model", "large"); assert.equal(suggest("image"), undefined);
 values.set("image-model", "other"); assert.equal(suggest("image")?.id, "small"); // wrong-kind saved id
 values.clear(); S.image.chosen = true; assert.equal(suggest("image"), undefined); delete S.image.chosen;
@@ -32,7 +32,17 @@ small.precisions[0].memory_gb = undefined; smaller.precisions[0].memory_gb = und
 small.precisions[0].memory_gb = 3; smaller.precisions[0].memory_gb = 2;
 S.computer.disk_free_gb = .1; assert.equal(suggest("image"), undefined); S.computer.disk_free_gb = 100;
 // A small alternative precision does not make the model safe if the chosen precision is too large.
-small.precisions.push({id: "tiny", available: true, memory_gb: 1}); small.precisions[0].memory_gb = 30;
+small.precisions.push({id: "tiny", available: true, memory_gb: 1, download_bytes: 1e9, missing_bytes: 1e9}); small.precisions[0].memory_gb = 30;
 assert.equal(suggest("image")?.id, "smaller");
-S.picked.small = "tiny"; assert.equal(suggest("image")?.id, "small");
+S.picked.small = "tiny";
+smaller.pulled = true; smaller.pulled_precisions = ["q8"];
+assert.equal(suggest("image")?.id, "smaller"); // small has a cached q8, but its selected tiny precision is not cached
+small.pulled_precisions = ["q8", "tiny"];
+assert.equal(suggest("image")?.id, "small"); // both selected precisions cached, smaller memory wins
+small.pulled_precisions = []; smaller.pulled_precisions = [];
+assert.equal(suggest("image")?.id, "small"); // no selected precision cached
+small.pulled_precisions = undefined; smaller.pulled_precisions = undefined;
+assert.equal(suggest("image")?.id, "small"); // missing cache data is treated as not cached
+S.computer.disk_free_gb = .1;
+assert.equal(suggest("image"), undefined); // uncached downloads still obey disk accounting
 console.log("PASS first-run model suggestion boundaries");

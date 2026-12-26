@@ -63,11 +63,11 @@ async function* eventsOf(response) {
 
 // Models and precisions
 const list = kind => [...S.models.values()].filter(m => m.kind === kind);
-const has = (id, tag) => S.models.get(id).pulled_precisions.includes(tag);
+const has = (id, tag) => S.models.get(id).pulled_precisions?.includes(tag) ?? false;
 const usable = m => m.precisions.filter(p => p.available && !p.needs_conversion);
 function tagOf(id) {
   const m = S.models.get(id), first = m.default_precision, picked = m.precisions.find(p => p.id === S.picked[id] && p.available)?.id;
-  return picked ?? (first && has(id, first) ? first : m.pulled_precisions.find(tag => m.precisions.some(p => p.id === tag && p.available && !p.device)) ?? first) ?? (m.precisions.find(p => p.available) ?? m.precisions[0]).id;
+  return picked ?? (first && has(id, first) ? first : m.pulled_precisions?.find(tag => m.precisions.some(p => p.id === tag && p.available && !p.device)) ?? first) ?? (m.precisions.find(p => p.available) ?? m.precisions[0]).id;
 }
 // The hardware: what the server chose by itself, unless the user chose for this model.
 const deviceField = id => S.runOn[id] ? {device: S.runOn[id]} : {};
@@ -110,7 +110,7 @@ function modelSuggestion(kind) {
   const candidates = list(kind).filter(m => m.id !== model.id && !WORDLESS.includes(m.id) && m.precisions?.length)
     .map(m => ({model: m, precision: precisionOf(m.id)}))
     .filter(({model: m, precision: p}) => p && p.available && !p.needs_conversion && known(p) && hasMemory(m, p) && !short(m, p))
-    .sort((a, b) => Number(!!b.model.pulled) - Number(!!a.model.pulled) || memory(a.precision) - memory(b.precision));
+    .sort((a, b) => Number(has(b.model.id, b.precision.id)) - Number(has(a.model.id, a.precision.id)) || memory(a.precision) - memory(b.precision));
   return candidates[0]?.model;
 }
 function advice(m) {
