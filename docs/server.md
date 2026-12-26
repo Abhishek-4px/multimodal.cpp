@@ -251,20 +251,20 @@ with client.realtime.connect(extra_query={"intent": "transcription"}) as connect
             raise SystemExit(event.error.message)
 ```
 
-`"turn_detection": None` means that the client ends each turn with a commit. Leave it out for server VAD, the default: the server ends a turn at a pause and sends its text, so a client that streams a microphone only reads events.
+`"turn_detection": None` means that the client ends each turn with a commit. Leave it out for server VAD, the default: the server ends a turn at a pause and sends its text, so a client that streams a microphone only reads events. A new `turn_detection` object resets any omitted threshold and silence duration to their defaults.
 
 The server takes these events:
 
 | Event | What you can set |
 |---|---|
-| `session.update` | `session.type` `"transcription"`. In `audio.input`: `transcription` with `model`, `language` and `prompt`; `turn_detection` `server_vad` with `silence_duration_ms` from 200 to 5000 (default 500), or `null`; `format` `audio/pcm` at 24000 Hz. Send it before audio, or after a commit. |
+| `session.update` | `session.type` `"transcription"`. In `audio.input`: `transcription` with `model`, `language` and `prompt`; `turn_detection` `server_vad` with `silence_duration_ms` from 200 to 5000 (default 500) and `threshold` from 0 to 1 (default 0.5), or `null`; `format` `audio/pcm` at 24000 Hz. Send it before audio, or after a commit. |
 | `input_audio_buffer.append` | `audio`: 16-bit mono PCM at 24 kHz in base64, at most 8 MiB in one event |
 | `input_audio_buffer.commit` | ends the turn |
 | `input_audio_buffer.clear` | drops the audio of the turn |
 
 It sends `session.created`, `session.updated`, `input_audio_buffer.speech_started`, `speech_stopped`, `committed` and `cleared`, `conversation.item.input_audio_transcription.delta`, `completed` and `failed`, and `error`. A model that writes while it hears sends `delta` events during the turn; other models send the text when the turn ends. A delta cannot take a word back, so if a model changes one, the transcript in `completed` is the right one.
 
-Any other event, such as `response.create`, gets an `error` with the code `unsupported_event`, and the session goes on. There are no conversation sessions, `semantic_vad`, G.711 audio or log probabilities. `noise_reduction`, `threshold`, `prefix_padding_ms` and `include` are accepted and change nothing.
+Any other event, such as `response.create`, gets an `error` with the code `unsupported_event`, and the session goes on. There are no conversation sessions, `semantic_vad`, G.711 audio or log probabilities. `noise_reduction`, `prefix_padding_ms` and `include` are accepted and change nothing.
 
 ## Errors
 

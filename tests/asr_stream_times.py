@@ -343,6 +343,24 @@ def check_realtime(port):
         send("session.update", session=update(transcription={"model": "stub-long"}))
         assert until("error")[-1]["error"]["param"] == "session.audio.input.transcription.model"
 
+    # A zero threshold treats even silent windows as speech: this proves session settings reach the actual finder.
+    with realtime(port) as (send, until):
+        until("session.created")
+        send("session.update", session=update(transcription={"model": "stub-asr"},
+                                              turn_detection={"type": "server_vad", "threshold": 0}))
+        configured = until("session.updated")[-1]["session"]["audio"]["input"]["turn_detection"]
+        assert configured["threshold"] == 0, configured
+        send("session.update", session=update(transcription={"prompt": "changed"},
+                                              turn_detection={"threshold": 1.1}))
+        assert until("error")[-1]["error"]["param"] == "session.audio.input.turn_detection.threshold"
+        send("session.update", session=update(transcription={"language": "en"}))
+        configured = until("session.updated")[-1]["session"]["audio"]["input"]
+        assert configured["turn_detection"]["threshold"] == 0 and "prompt" not in configured["transcription"], configured
+        append(send, bytes(24000))
+        assert until("input_audio_buffer.speech_started")[-1]["audio_start_ms"] == 0
+        send("input_audio_buffer.clear")
+        until("input_audio_buffer.cleared")
+
     # With turn detection, which is the default, the server commits each turn itself.
     spoken = voice(2)
     spoken = array("h", (spoken[i * 2 // 3] for i in range(len(spoken) * 3 // 2))).tobytes()  # at 24 kHz

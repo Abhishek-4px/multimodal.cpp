@@ -812,7 +812,32 @@ static void joint_test() {
 
 // A model that revises its guesses: the deltas of the Realtime API only ever add, between whole characters.
 static void realtime_test() {
+  using json = vc::json;
   vc::Realtime session("a", "");
+  const auto update = [](json turns, const char* language = "en") {
+    return json{{"audio", {{"input", {{"transcription", {{"language", language}}}, {"turn_detection", std::move(turns)}}}}}};
+  };
+  const auto turn = [&] { return session.session()["audio"]["input"]["turn_detection"]; };
+  CHECK(!session.config().contains("vad_threshold") && !turn().contains("threshold"));
+  CHECK(!session.update(update({{"type", "server_vad"}, {"threshold", 0.25}})));
+  CHECK(turn()["threshold"] == 0.25 && session.config()["vad_threshold"] == 0.25);
+  const auto before = session.session();
+  for (const json invalid : {json("bad"), json(nullptr), json(-0.01), json(1.01),
+                             json(std::numeric_limits<double>::infinity()), json(std::numeric_limits<double>::quiet_NaN())}) {
+    const auto error = session.update(update({{"threshold", invalid}}, "fr"));
+    CHECK(error.param == "session.audio.input.turn_detection.threshold");
+    CHECK(session.session() == before && session.config()["vad_threshold"] == 0.25);
+  }
+  CHECK(!session.update({{"audio", {{"input", {{"transcription", {{"prompt", "kept"}}}}}}}}));
+  CHECK(turn()["threshold"] == 0.25 && session.config()["vad_threshold"] == 0.25);
+  CHECK(!session.update(update(nullptr)) && turn().is_null() && !session.config().contains("vad_threshold"));
+  CHECK(!session.update(update({{"type", "server_vad"}})));
+  CHECK(!turn().contains("threshold") && !session.config().contains("vad_threshold"));
+  CHECK(!session.update(update({{"threshold", 0}})));
+  CHECK(turn()["threshold"] == 0 && session.config()["vad_threshold"] == 0);
+  CHECK(!session.update(update({{"threshold", 1}})));
+  CHECK(turn()["threshold"] == 1 && session.config()["vad_threshold"] == 1);
+  CHECK(!session.update(update({{"type", "server_vad"}})) && !session.config().contains("vad_threshold"));
   const auto told = [&](const std::string& text) {
     std::string deltas;
     for (const auto& event : session.events({{"type", "transcript.text.snapshot"}, {"text", text}, {"snapshot", 1}}))
