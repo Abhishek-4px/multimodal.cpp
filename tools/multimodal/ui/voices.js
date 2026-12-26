@@ -1,5 +1,5 @@
 // Voices to copy: saved ones, and a new one from a file or the microphone.
-import {$, S, TONES, WORDLESS, amend, api, clock, decode, drawBox, drawTake, esc, glyph, hush, icon, isRefText, keyOf, letters, list, measure, meterOf, note, path, ready, refRequired, refRole, select, wavHeader} from "./app.js";
+import {$, S, TONES, WORDLESS, amend, api, clock, decode, download, drawBox, drawTake, esc, glyph, hush, icon, isRefText, keyOf, letters, list, measure, meterOf, note, path, ready, refRequired, refRole, select, wavHeader} from "./app.js";
 import {micOpen, openMic} from "./transcribe.js";
 import {microphoneChoice} from "./microphone.js";
 
@@ -31,7 +31,7 @@ export function drawCopy(m) {
   const {ref} = S, name = copied(m), words = [...Object.values(m.params), ...Object.values(m.inputs)].some(isRefText);
   const cards = S.saved.map(x => `<button type="button" id="v-${esc(x)}" data-copy="${esc(x)}" data-tone="${letters(x) % TONES}" aria-pressed="${x === name}"><span><b>${esc(x)}</b></span>${glyph(x)}</button>`).join("");
   const chosen = name && (asking ? `<div class="ref"><span>Delete ${esc(name)} and its recording?</span><button type="button" class="chip danger" id="voice-delete" data-voices="delete">Delete</button><button type="button" class="chip" data-voices="keep">Keep</button></div>`
-    : `<div class="ref"><span>${esc(name)}</span>${hearButton()}<button type="button" class="chip" id="voice-ask" data-voices="ask" aria-label="Delete ${esc(name)}" title="Delete">${icon("bin")}</button></div>`);
+    : `<div class="ref saved-voice"><span>${esc(name)}</span>${hearButton()}<button type="button" class="chip" data-voices="download">Download reference audio</button><button type="button" class="chip" id="voice-ask" data-voices="ask" aria-label="Delete ${esc(name)}" title="Delete">${icon("bin")}</button></div>`);
   const body = mic ? `<div class="ref"><svg id="level" viewBox="0 0 400 40" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke"/></svg><time id="mic-time">0:00</time><button type="button" class="chip" id="voice-stop" data-voices="stop">${icon("stop")}Stop</button></div><p class="words">Speak as you normally do. 5 to 30 seconds is enough.</p>`
     : ref ? `<div class="ref"><span>${esc(ref.name)}, ${ref.seconds.toFixed(1)} s</span>${hearButton()}<button type="button" class="chip" data-voices="remove">Remove</button></div>
       <label class="words">Words spoken in it<textarea id="ref-text" rows="2" placeholder="${ref.listening ? "Listening for the words…" : words ? "Makes the copy closer. Some models need them" : "Optional. This model does not use them"}">${esc(S.refText)}</textarea></label>
@@ -125,12 +125,25 @@ async function saveVoice() {
     document.getElementById("v-" + name)?.focus();
   } catch (error) { ref.saving = false; failed(error); }
 }
+async function voiceAudio(name) {
+  const response = await api(`/v1/audio/voices/${encodeURIComponent(name)}/audio`);
+  return response.blob();
+}
+async function downloadVoice(m) {
+  const name = copied(m);
+  if (!name) return;
+  try {
+    download(await voiceAudio(name), name, "wav");
+  } catch (error) {
+    if (error.name !== "AbortError") note(error.message || "The reference audio could not be downloaded.");
+  }
+}
 async function hear() {
   if (!sample.paused) return sample.pause();
   if (micOpen()) return note("Stop the recording first, then play it.");
   hush();
   try {
-    const sound = S.ref ? S.ref.wav : await (await api(`/v1/audio/voices/${encodeURIComponent(copied(S.manifests[S.speech.model]))}/audio`)).blob();
+    const sound = S.ref ? S.ref.wav : await voiceAudio(copied(S.manifests[S.speech.model]));
     URL.revokeObjectURL(sample.src);
     sample.src = URL.createObjectURL(sound);
     await sample.play();
@@ -153,6 +166,7 @@ export function useVoices(act, m) {
   if (act === "record") record();
   else if (act === "stop") mic?.stop();
   else if (act === "hear") hear();
+  else if (act === "download") return downloadVoice(m);
   else if (act === "save") saveVoice();
   else if (act === "delete") remove(m);
   else if (act === "remove") { S.ref = null; S.refText = ""; quiet(); drawBox(); $("#ref").focus(); }
