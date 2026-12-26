@@ -28,8 +28,8 @@
           "memory_gb_source": "measured"
         },
         "rocm": {
-          "memory_gb": 3.1,
-          "memory_gb_source": "estimate"
+          "memory_gb": 3.7,
+          "memory_gb_source": "measured"
         },
         "metal": {
           "memory_gb": 2.5,
@@ -48,7 +48,7 @@
           "linux": {"options": {"threads": "$cpu_limit:quota"}},
           "windows": {"options": {"threads": "$cpu_limit:quota"}}
         },
-        "$backend": {"cuda": {"options": {"decode_on_cpu": false}}, "rocm": {"options": {"decode_on_cpu": false}}}
+        "$backend": {"cuda": {"options": {"decode_on_cpu": false}}, "rocm": {"max_inflight": 64, "options": {"decode_on_cpu": false}}}
       }
     },
     "bf16": {
@@ -70,7 +70,7 @@
           "linux": {"options": {"threads": "$cpu_limit:quota"}},
           "windows": {"options": {"threads": "$cpu_limit:quota"}}
         },
-        "$backend": {"cuda": {"options": {"decode_on_cpu": false}}, "rocm": {"options": {"decode_on_cpu": false}}}
+        "$backend": {"cuda": {"options": {"decode_on_cpu": false}}, "rocm": {"max_inflight": 64, "options": {"decode_on_cpu": false}}}
       }
     },
     "f16": {
@@ -78,7 +78,7 @@
       "default_on": [],
       "files": ["Parakeet-TDT-0.6B-v3-GGUF/parakeet-tdt-0.6b-v3-f16.gguf"],
       "memory_gb": 0,
-      "memory_by_backend": {"cpu": {"memory_gb": 1.4, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 1.4}, "cuda": {"memory_gb": 1.9, "memory_gb_source": "measured"}, "rocm": {"memory_gb": 1.9, "memory_gb_source": "estimate"}},
+      "memory_by_backend": {"cpu": {"memory_gb": 1.4, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 1.4}, "cuda": {"memory_gb": 1.9, "memory_gb_source": "measured"}, "rocm": {"memory_gb": 2.5, "memory_gb_source": "measured"}},
       "server_config": {
         "name": "parakeet",
         "backend": "multimodal",
@@ -91,7 +91,7 @@
           "linux": {"options": {"threads": "$cpu_limit:quota"}},
           "windows": {"options": {"threads": "$cpu_limit:quota"}}
         },
-        "$backend": {"cuda": {"options": {"decode_on_cpu": false}}, "rocm": {"options": {"decode_on_cpu": false}}}
+        "$backend": {"cuda": {"options": {"decode_on_cpu": false}}, "rocm": {"max_inflight": 64, "options": {"decode_on_cpu": false}}}
       }
     },
     "q8_0": {
@@ -99,7 +99,7 @@
       "default_on": ["cpu", "cuda", "rocm", "metal"],
       "files": ["Parakeet-TDT-0.6B-v3-GGUF/parakeet-tdt-0.6b-v3-q8_0.gguf"],
       "memory_gb": 0,
-      "memory_by_backend": {"cpu": {"memory_gb": 0.9, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 0.9}, "cuda": {"memory_gb": 1.4, "memory_gb_source": "measured"}, "rocm": {"memory_gb": 1.4, "memory_gb_source": "estimate"}},
+      "memory_by_backend": {"cpu": {"memory_gb": 0.9, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 0.9}, "cuda": {"memory_gb": 1.4, "memory_gb_source": "measured"}, "rocm": {"memory_gb": 2.0, "memory_gb_source": "measured"}},
       "server_config": {
         "name": "parakeet",
         "backend": "multimodal",
@@ -112,7 +112,7 @@
           "linux": {"options": {"threads": "$cpu_limit:quota"}},
           "windows": {"options": {"threads": "$cpu_limit:quota"}}
         },
-        "$backend": {"cuda": {"options": {"decode_on_cpu": false}}, "rocm": {"options": {"decode_on_cpu": false}}}
+        "$backend": {"cuda": {"options": {"decode_on_cpu": false}}, "rocm": {"max_inflight": 64, "options": {"decode_on_cpu": false}}}
       }
     },
     "q4_k": {
@@ -120,7 +120,7 @@
       "default_on": [],
       "files": ["Parakeet-TDT-0.6B-v3-GGUF/parakeet-tdt-0.6b-v3-q4_k.gguf"],
       "memory_gb": 0,
-      "memory_by_backend": {"cpu": {"memory_gb": 0.6, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 0.6}, "cuda": {"memory_gb": 1.1, "memory_gb_source": "measured"}, "rocm": {"memory_gb": 1.1, "memory_gb_source": "estimate"}},
+      "memory_by_backend": {"cpu": {"memory_gb": 0.6, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 0.6}, "cuda": {"memory_gb": 1.1, "memory_gb_source": "measured"}, "rocm": {"memory_gb": 1.7, "memory_gb_source": "measured"}},
       "server_config": {
         "name": "parakeet",
         "backend": "multimodal",
@@ -133,7 +133,7 @@
           "linux": {"options": {"threads": "$cpu_limit:quota"}},
           "windows": {"options": {"threads": "$cpu_limit:quota"}}
         },
-        "$backend": {"cuda": {"options": {"decode_on_cpu": false}}, "rocm": {"options": {"decode_on_cpu": false}}}
+        "$backend": {"cuda": {"options": {"decode_on_cpu": false}}, "rocm": {"max_inflight": 64, "options": {"decode_on_cpu": false}}}
       }
     }
   },
