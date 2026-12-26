@@ -86,6 +86,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DKITTEN_BUILD_C_LIBRARY=ON \
             -DENABLE_OPENMP=OFF -DENABLE_NATIVE_ARCH=OFF -DENABLE_X86_AVX2=ON -DENABLE_CUDA=OFF
           cmake --build build/lite-sdk-build --target kitten_tts08 --parallel 2
+          cmake --build build/lite-sdk-build --target kt_x86_isa_test --parallel 2
+          ctest --test-dir build/lite-sdk-build --output-on-failure
           cmake --install build/lite-sdk-build --component c_library --prefix "$sdk"
           cmake --preset cpu -B build/compact -DMM_MODELS='stub;kitten_tts' -DMM_BUILD_TESTS=OFF \
             -DMM_KITTEN_NATIVE_ROOT="$sdk"
@@ -223,8 +225,8 @@ jobs:
       - name: Configure and build the Cohere runner
         run: |
           if [[ $RUNNER_OS == Windows ]]; then preset=windows-cohere-cpu; config=(--config Release); else preset=cpu; config=(); fi
-          models='stub;cohere_asr;moonshine_asr'; if [[ $RUNNER_OS != Windows ]]; then models+=';ast_audioset;nemotron_asr'; fi
-          if [[ $RUNNER_OS == Linux ]]; then models+=';wespeaker;nemotron_diar'; fi
+          models='stub;cohere_asr;moonshine_asr;ast_audioset;nemotron_asr'
+          if [[ $RUNNER_OS != macOS ]]; then models+=';wespeaker;nemotron_diar'; fi
           cmake --preset "$preset" -B build/cohere -DMM_MODELS="$models" -DCMAKE_PREFIX_PATH="$PWD/build/ggml-sdk" \
             ${{ matrix.cohere_options }}
           cmake --build build/cohere "${config[@]}" --parallel ${{ matrix.jobs }}
