@@ -157,7 +157,7 @@ class Graph {
     for (;;) {
       auto* lent = memory_.lent;
       const bool places = !blocks_ || !lent || lent->reserve_places();
-      const char* missing = places ? memory_.kept->prepare(data, {&graph_, 1}) : "weights";
+      const char* missing = places ? memory_.kept->prepare(data, {&graph_, 1}, blocks_ && lent) : "weights";
       if (!missing || !lent) return missing;
       if (!places && !released) {  // the memory kept for the last phase may hold the room
         memory_.kept->release();

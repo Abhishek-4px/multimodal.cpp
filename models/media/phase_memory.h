@@ -27,7 +27,7 @@ class PhaseMemory {
 
   // Gives every tensor of `context` its place, and the graphs their scratch. The graphs run one after another; the results
   // they pass on live in the tensors. Returns what the device has no memory for, or null.
-  const char* prepare(ggml_context* context, std::span<ggml_cgraph* const> graphs) {
+  const char* prepare(ggml_context* context, std::span<ggml_cgraph* const> graphs, bool reserve_q8_mmq = false) {
     ggml_backend_synchronize(backend_);  // a cancelled request may still be running in this memory
     const auto forget_places = [&] {
       for (auto* tensor = ggml_get_first_tensor(context); tensor; tensor = ggml_get_next_tensor(context, tensor)) {
@@ -41,7 +41,16 @@ class PhaseMemory {
       forget_places();  // of a call that failed
       if (!place(context, bytes)) return "tensor";
       if (!reserve(graphs)) return "graph workspace";
-      return pool_.fits(graphs) ? nullptr : "graph scratch";
+      if (!pool_.fits(graphs)) return "graph scratch";
+      if (reserve_q8_mmq && nvidia_) {
+        auto* device = ggml_backend_get_device(backend_);
+        const auto reserve = reinterpret_cast<bool (*)(ggml_backend_t, const ggml_cgraph*)>(
+            ggml_backend_reg_get_proc_address(ggml_backend_dev_backend_reg(device), "ggml_backend_cuda_reserve_q8_mmq"));
+        if (reserve)
+          for (auto* graph : graphs)
+            if (!reserve(backend_, graph)) return "quantized matmul scratch";
+      }
+      return nullptr;
     };
     // Memory kept from another phase or a larger request may be in the way. Linux refuses memory on a full card; WSL never
     // does, and moves the model weights out instead.
