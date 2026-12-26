@@ -366,7 +366,8 @@ def test(executable, root):
     assert payload["text"] == "hello world" and payload["timings"]["first_output"] > 0
     print("PASS multipart translation and streamed transcription JSON")
 
-    weights = root / "local-whisper.gguf"
+    weights = root / "local models" / "local-whisper.gguf"
+    weights.parent.mkdir()
     weights.write_bytes(b"local fixture")
     receipt = root / "weights-config.json"
     env["TEST_WEIGHTS_RECEIPT"] = str(receipt)
@@ -376,20 +377,23 @@ def test(executable, root):
     old_tmp = env.get("TMPDIR")
     env["TMPDIR"] = str(scratch)
     local = cli("whisper-local-test:f32", "ref.wav", "--set", "weights=" + str(weights), "--json", "-o", "-")
-    assert json.loads(local.stdout)["cache_hit"] is None, local.stdout
+    result = json.loads(local.stdout)
+    assert result["cache_hit"] is None and result["text"] == "hello world", result
     saved = json.loads(receipt.read_text())
     assert saved["config"]["models"][0]["pack"] == str(weights), saved
     assert not Path(saved["directory"]).exists(), saved
     if os.name != "nt":
         assert saved["mode"] == 0o700 and saved["owner"] == os.geteuid(), saved
     many = cli("whisper-local-test:f32", "ref.wav", "ref.wav", "--set", "weights=" + str(weights), "--json", "-o", "-")
-    assert all(json.loads(line)["cache_hit"] is None for line in many.stdout.splitlines()), many.stdout
+    results = [json.loads(line) for line in many.stdout.splitlines()]
+    assert len(results) == 2 and all(item["cache_hit"] is None and item["text"] == "hello world"
+                                     for item in results), results
     assert not Path(json.loads(receipt.read_text())["directory"]).exists()
     if old_tmp is None:
         del env["TMPDIR"]
     else:
         env["TMPDIR"] = old_tmp
-    assert not (root / "cache" / "models" / "not-cached" / "whisper.gguf").exists()
+    assert not list((root / "cache" / "models").rglob("whisper.gguf"))
     assert b"cannot read local Whisper weights" in cli("whisper-turbo", "ref.wav", "--set", "weights=missing", code=1).stderr
     assert b"only supported" in cli("voice", "hello", "--set", "weights=" + str(weights), code=1).stderr
     assert b"more than once" in cli("whisper-turbo", "ref.wav", "--set", "weights=" + str(weights),
