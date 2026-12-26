@@ -1,7 +1,9 @@
 // The same browser microphone is used for transcripts and voice references.
 const key = "microphone";
-const get = () => { try { return localStorage.getItem(key) || ""; } catch { return ""; } };
-const put = id => { try { localStorage.setItem(key, id); } catch { /* private window */ } };
+let selected = "";
+try { selected = localStorage.getItem(key) || ""; } catch { /* private window */ }
+const get = () => selected;
+const put = id => { selected = id; try { localStorage.setItem(key, id); } catch { /* keep it for this tab */ } };
 let devices = null, message = "", choosing = false;
 const escape = text => String(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 

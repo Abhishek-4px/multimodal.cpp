@@ -196,7 +196,7 @@ export async function record() {
   hush();
   try { close = await openMic(RATE, data => heard(data), stop); } catch (error) { at.problem = error; return drawDock(); }
   if (!close) return;
-  if (at.job) return close(); // a file was dropped before the microphone opened
+  if (at.job || S.page !== "transcribe" || S.kind !== "transcription" || at.model !== m.id) return close(); // the user went on while it opened
   const take = begin("Recording", "Listening"), {job} = at, parts = [], meter = meterOf(RATE), live = take.translate || !asTheyCome(m) ? null : listen(take, m);
   job.stop = {abort: stop};
   heard = data => {

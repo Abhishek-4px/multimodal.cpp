@@ -4,10 +4,15 @@ import {File} from "node:buffer"; // not a global before Node 20
 import {readFileSync} from "node:fs";
 const source = readFileSync(new URL("../../tools/multimodal/ui/transcribe.js", import.meta.url), "utf8").replace(/^import .*$/gm, "");
 const S = {transcription: {model: "asr", job: null, on: null, problem: null}, takes: [], values: {}, runOn: {}, files: [], manifests: {asr: {id: "asr", name: "ASR"}}};
-const element = {innerHTML: "", textContent: ""};
+const element = {innerHTML: "", textContent: ""}, microphone = {innerHTML: "", firstElementChild: null, hidden: false};
+// Load the real chooser in this data-URL harness; only the browser environment stands in.
+globalThis.document = {addEventListener() {}};
+globalThis.localStorage = {getItem() { return null; }};
+const microphoneSource = readFileSync(new URL("../../tools/multimodal/ui/microphone.js", import.meta.url), "utf8");
+const {getMicrophone, microphoneChoice, microphoneReason} = await import("data:text/javascript," + encodeURIComponent(microphoneSource));
 let saving = () => {}, downloaded = true, sent = [], answer = () => ({text: "words"});
 Object.assign(globalThis, {
-  S, TONES: 8, $: () => element, $$: () => [], esc: String, icon: () => "", clock: String, listed: () => [], note() {},
+  S, TONES: 8, $: selector => selector === "#transcribe-microphone" ? microphone : element, getMicrophone, microphoneChoice, microphoneReason, $$: () => [], esc: String, icon: () => "", clock: String, listed: () => [], note() {},
   letters: () => 0, keyOf: id => id, params: () => ({}), fields: () => ({}), translates: () => false, ready: () => downloaded,
   select: take => { S.transcription.on = take?.id; }, tick() {}, isCold() {}, drop: take => S.takes.splice(S.takes.indexOf(take), 1), keep: async () => saving(),
   drawBox: () => drawDrop(), manifest: async () => S.manifests.asr, tagOf: () => "f32", textInPieces: () => false, transcriptOptions: () => ({}),
@@ -15,11 +20,19 @@ Object.assign(globalThis, {
   // A file whose length the page cannot read is sent as it is.
   Audio: class { set src(_) { queueMicrotask(() => this.onerror()); } },
 });
-const {useFiles, drawDrop} = await import("data:text/javascript," + encodeURIComponent(source));
+const {useFiles, drawDrop, record, micOpen} = await import("data:text/javascript," + encodeURIComponent(source));
 const files = ["one.wav", "two.wav", "three.wav"].map(name => new File(["sound"], name));
 const reset = () => { S.takes = []; sent = []; };
 
 await useFiles(files);
+assert.match(microphone.innerHTML, /Choose microphone/);
+assert.equal(microphone.hidden, false);
+S.transcription.job = {doing: "Listening"};
+drawDrop();
+assert.equal(microphone.hidden, true);
+S.transcription.job = null;
+drawDrop();
+assert.equal(microphone.hidden, false);
 assert.equal(S.takes.length, 3);
 assert.equal(S.transcription.problem, null);
 
@@ -63,3 +76,28 @@ saving = () => S.transcription.job?.stop.abort();
 await useFiles(files);
 assert.equal(sent.length, 1);
 saving = () => {};
+
+// Leaving Transcribe while browser permission is pending closes the stream without starting a hidden recording.
+let resolveMic, stopped = false, closed = false;
+Object.defineProperty(globalThis, "navigator", {configurable: true, value: {mediaDevices: {
+  getUserMedia: () => new Promise(resolve => { resolveMic = resolve; }),
+}}});
+Object.assign(globalThis, {
+  hush() {},
+  AudioContext: class {
+    audioWorklet = {addModule: async () => {}};
+    createMediaStreamSource() { return {connect() {}}; }
+    close() { closed = true; }
+  },
+  AudioWorkletNode: class { port = {}; },
+});
+S.page = "transcribe"; S.kind = "transcription"; S.transcription.job = null;
+const opening = record();
+assert.equal(micOpen(), true);
+S.page = "create"; S.kind = "speech";
+resolveMic({getTracks: () => [{stop() { stopped = true; }}]});
+await opening;
+assert.equal(stopped, true);
+assert.equal(closed, true);
+assert.equal(micOpen(), false);
+assert.equal(S.transcription.job, null);
