@@ -478,17 +478,19 @@ struct ZImage::Impl {
     }
     streamed_text = host != nullptr;
     if (streamed_text && SharedLayers::supported(device)) {
-      // Each further layer that takes turns takes its bytes off the card. Every second layer at most: the next one is copied
-      // in while the layer between them computes.
-      size_t layer = 0;
-      for (const char* part : {"attention.to_q", "attention.to_k", "attention.to_v", "attention.to_out.0", "feed_forward.w1",
-                               "feed_forward.w2", "feed_forward.w3", "adaLN_modulation.0"})
-        layer += denoiser.source("layers.0." + std::string(part) + ".weight").bytes;
-      // The free memory gets the margin: under WSL2 the driver reports more than it can give.
-      const size_t whole = std::filesystem::file_size(transformer) + std::filesystem::file_size(vae_path) +
-                           (offload_budget_mib > 0 ? kWorkspaceTurns : workspace);
       int count = kSharedLayers;
-      while (count < kLayers / 2 && whole > room + size_t(count - 1) * layer) ++count;
+      if (denoiser.source("layers.0.attention.to_q.weight").type == GGML_TYPE_F32) {
+        // Each further layer that takes turns takes its bytes off the card. Every second layer at most: the next one is copied
+        // in while the layer between them computes.
+        size_t layer = 0;
+        for (const char* part : {"attention.to_q", "attention.to_k", "attention.to_v", "attention.to_out.0", "feed_forward.w1",
+                                 "feed_forward.w2", "feed_forward.w3", "adaLN_modulation.0"})
+          layer += denoiser.source("layers.0." + std::string(part) + ".weight").bytes;
+        // The free memory gets the margin: under WSL2 the driver reports more than it can give.
+        const size_t whole = std::filesystem::file_size(transformer) + std::filesystem::file_size(vae_path) +
+                             (offload_budget_mib > 0 ? kWorkspaceTurns : workspace);
+        while (count < kLayers / 2 && whole > room + size_t(count - 1) * layer) ++count;
+      }
       turns = SharedLayers::positions(count, kLayers);
     }
     offloaded = !streamed_text || !turns.empty() ? 0 : hip ? kOffloadedLayersHip : kOffloadedLayers;
