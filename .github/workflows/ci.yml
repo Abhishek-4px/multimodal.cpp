@@ -127,7 +127,8 @@ jobs:
     # build other model sets, so a platform-only compile break in this runner reaches main without this job.
     name: cohere (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    # The additional KittenTTS 2 engine build can exceed 45 minutes on Windows.
+    timeout-minutes: ${{ matrix.name == 'windows-x64' && 60 || 45 }}
     strategy:
       fail-fast: false
       matrix:
