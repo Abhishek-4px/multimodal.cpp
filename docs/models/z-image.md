@@ -1,8 +1,9 @@
 # Z-Image Turbo
 
 Text to image, image to image and inpainting with [Tongyi-MAI/Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0). Text to image is verified
-on NVIDIA GPUs with 24 GB, AMD GPUs with 16 and 24 GB and on x86-64 CPUs, image to image and inpainting on NVIDIA GPUs and
-x86-64 CPUs. The release packages include it for x86-64 Linux, and for Windows on the CPU.
+on NVIDIA GPUs with 24 GB, AMD GPUs with 16 and 24 GB and on x86-64 and ARM64 CPUs. Image to image and
+inpainting are verified on NVIDIA GPUs and x86-64 and ARM64 CPUs. The release packages include it
+for x86-64 and ARM64 Linux, and for Windows on the CPU.
 
 ## Run it
 
@@ -119,8 +120,10 @@ when what stays on the card exceeds the requested size. On a CPU the option does
   pipeline with everything on the card runs out of memory there too).
 - `bf16` and `f16` do not fit a 16 GB AMD card by default; with `--offload auto` they do.
 - On 8 cores of an AMD EPYC 9V74 a 256x256 picture takes about 22 seconds and 20 GB of RAM (`bf16`), 18 seconds with `q4_k`.
+- On an ARM64 Linux CPU the default is `q4_k`, so that it fits a 16 GB machine: a 1024x1024 picture takes about 13 GiB of
+  memory (`q8_0` 16 GiB, `bf16` 21 GiB) and about 54 minutes on 8 Neoverse V3 cores.
 - On a Windows CPU a 512x512 picture peaks at about 25 GiB of resident memory with `bf16` and `f16`, 24 GiB with `q8_0` and
   20 GiB with `q4_k` (the server's peak working set, measured on a 32 GB machine).
 - With the Linux x86-64 ROCm package on an RX 7900 XTX, run `z-image:f32` with `--offload auto`. Default F32 placement
   needs more than 24 GB of GPU memory. F32 also runs on a CPU.
-- macOS and Arm Linux packages do not include it yet. Windows packages run it on the CPU only.
+- macOS packages do not include it yet. Windows packages run it on the CPU only.
