@@ -40,7 +40,7 @@ export PATH="${MULTIMODAL_PREFIX:-$HOME/.local}/bin:$PATH"
 multimodal run kokoro "Hello" -o hello.wav
 ```
 
-`kokoro` can be any runner from the table below or any model name. The script builds from `main`; put a branch, tag or commit after the names to build that instead. It replaces what was installed before, and keeps its sources in `~/.cache/multimodal-build` so a rerun is quicker. Allow 10 GB of free disk, or 30 GB for a GPU.
+`kokoro` can be any runner from the table below or any model name. Separate multiple names with commas. The script builds from `main`; put a branch, tag or commit after the names to build that instead. It replaces what was installed before, and keeps its sources in `~/.cache/multimodal-build` so a rerun is quicker. Allow 10 GB of free disk, or 30 GB for a GPU.
 
 | Computer | Needs | Tried on |
 |---|---|---|
@@ -143,7 +143,7 @@ For NVIDIA on Windows, write `cuda` instead of `cpu`. An NVIDIA build also write
 | `mithi` | Mithi |
 | `qwen-tts` | Qwen3-TTS |
 | `sano` | Sano |
-| `turbo` | Chatterbox Turbo; Chatterbox Turbo voice cloning (`chatterbox-turbo-clone`; Linux and macOS packages on the CPU, and the iPhone framework with Metal) |
+| `turbo` | Chatterbox Turbo; Chatterbox Turbo voice cloning (`chatterbox-turbo-clone`; Linux, macOS and Windows packages on the CPU, and the iPhone framework with Metal) |
 | `video` | Wan2.2 TI2V-5B, LTX-2.5 |
 | `vieneu` | VieNeu |
 
