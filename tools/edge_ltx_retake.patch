@@ -352,12 +352,13 @@ index e797389..1613d12 100644
          sd::Tensor<float> model_input = denoise_mask.empty()
                                              ? x
                                              : x * denoise_mask + init_latent * (1.f - denoise_mask);
-@@ -1463,7 +1677,7 @@ sd::Tensor<float> LTX2Pipeline::sample(const ed_video_generation_params_t& param
+@@ -1463,8 +1677,8 @@ sd::Tensor<float> LTX2Pipeline::sample(const ed_video_generation_params_t& param
                  prediction = uncond + (prediction - uncond) * cfg;
              }
          }
--        if (params.sample.sampler == ED_SAMPLER_EULER_A) {
-+        if (params.sample.sampler == ED_SAMPLER_EULER_A && !retake_) {  // the publisher's retake is plain Euler
+         // With the caller's audio the publisher runs the distilled model with plain Euler (its IC-LoRA pipeline).
+-        if (params.sample.sampler == ED_SAMPLER_EULER_A && !frozen_audio_) {
++        if (params.sample.sampler == ED_SAMPLER_EULER_A && !frozen_audio_ && !retake_) {
              // Ancestral Euler as the publisher runs it: down to sigma_down, then fresh noise back up to sigma_next. With a
              // start image it blends the clean latent into the prediction, and model_input above blends it into the noised state.
              const auto blend = [&](const sd::Tensor<float>& t) {

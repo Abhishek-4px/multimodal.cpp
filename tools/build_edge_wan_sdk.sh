@@ -461,10 +461,7 @@ fi
 # LTX end images with two passes, and keyframes on the fused denoiser on CUDA. Written against the rest.
 patches+=(edge_ltx_keyframe_two_pass.patch)
 [[ $gpu == cuda && " ${patches[*]} " == *" edge_ltx_fused_dit.patch "* ]] && patches+=(edge_ltx_fused_keyframes.patch)
-# Retake: redo a time range of a source video, as the publisher's RetakePipeline does (both VAE encoders, a denoise mask
-# per latent, plain Euler, one timestep per audio latent). Linux only: not built or run on Windows. Last: written against
-# the keyframe patches too.
-[[ $windows != 1 && " ${patches[*]} " == *" edge_ltx_fused_wsl.patch "* ]] && patches+=(edge_ltx_retake.patch)
+# Retake is written against the keyframe and distilled-audio patches; apply it after both below.
 for patch in "${patches[@]}"; do
     git -C "$source_dir" apply --check "$tools/$patch"
     git -C "$source_dir" apply "$tools/$patch"
@@ -487,6 +484,12 @@ fi
 # LTX audio input with the distilled recipe, in the builds that have that recipe.
 if grep -q ED_SAMPLER_EULER_A "$source_dir/src/dit_models/pipelines/ltx2_pipeline.cpp"; then
     git -C "$source_dir" apply -C1 "$tools/edge_ltx_audio_two_pass.patch"
+fi
+
+# Retake: one-pass source video editing, Linux compact CUDA only (the existing fused WSL gate).
+if [[ $windows != 1 && " ${patches[*]} " == *" edge_ltx_fused_wsl.patch "* ]]; then
+    git -C "$source_dir" apply --check "$tools/edge_ltx_retake.patch"
+    git -C "$source_dir" apply "$tools/edge_ltx_retake.patch"
 fi
 
 build="$source_dir/build"
