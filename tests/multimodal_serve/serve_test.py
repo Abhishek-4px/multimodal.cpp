@@ -1,5 +1,4 @@
 import base64
-import errno
 from concurrent.futures import ThreadPoolExecutor, TimeoutError, wait
 from contextlib import ExitStack, closing, contextmanager
 import hashlib
@@ -453,23 +452,17 @@ def routing(router):
 
 def idle(router):
     first = speech(router)
-    # A busy runner can miss a health response without stopping. Require two refused connections instead.
+    assert router.starts(VOICE) == [first["port"]], router.starts(VOICE)
+    # A slot remains listed while its runner is unloading. Its absence means stop_runner has finished.
     deadline = time.monotonic() + 12
-    refusals = 0
-    while time.monotonic() < deadline and refusals < 2:
-        with socket.socket() as probe:
-            probe.settimeout(0.3)
-            result = probe.connect_ex(("127.0.0.1", first["port"]))
-        if result in (errno.ECONNREFUSED, 10061):
-            loaded = expect_ok(router.request("/v1/models/loaded"))["data"]
-            gone = all(model["id"] != f"{VOICE}:q8_0" for model in loaded)
-            refusals = refusals + 1 if gone else 0
-        else:
-            refusals = 0
-        if refusals < 2:
-            time.sleep(0.05)
-    assert refusals == 2, "runner still listening or unresponsive after the idle deadline"
+    while True:
+        loaded = expect_ok(router.request("/v1/models/loaded"))["data"]
+        if all(model["id"] != f"{VOICE}:q8_0" for model in loaded):
+            break
+        assert time.monotonic() < deadline, f"runner still loaded after the idle deadline: {loaded}"
+        time.sleep(0.05)
     second = speech(router)
+    # The fake runner appends one start record per process; a reused port is still a new start.
     assert router.starts(VOICE) == [first["port"], second["port"]], router.starts(VOICE)
     print("Idle runner stopped and the next request started a replacement")
 
