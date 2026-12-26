@@ -34,7 +34,7 @@ These models run on Metal.
 | Video | LTX-2.5, Wan2.2 TI2V-5B |
 | Sound classification | AST AudioSet |
 
-These models run on the CPU: KittenTTS 0.8 and KittenTTS 2 Mini, Nano and Pico, Mithi V1 Flash †, Sano and MiniMax-H3-Image †.
+These models run on the CPU: KittenTTS 0.8 and KittenTTS 2 Mini, Nano and Pico, IndicConformer NeMo Hindi, Mithi V1 Flash †, Sano and MiniMax-H3-Image †.
 
 Kyutai TTS 1.6B also runs on the CPU.
 
@@ -60,7 +60,7 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | Whisper large-v3-turbo | Apple M6 Mac GPU | 16-bit | Multimodal.cpp<br>audio.cpp | 870 ms<br>**785 ms** |
 | Qwen3-ASR 0.6B | Apple M6 Mac CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **1.92 s**<br>5.39 s<br>1.99 s |
 | Qwen3-ASR 0.6B | Apple M6 Mac GPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **1.20 s**<br>1.36 s<br>2.44 s |
-| Parakeet TDT 0.6B v3 | Apple M6 Mac CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **389 ms**<br>1.52 s<br>584 ms |
+| Parakeet TDT 0.6B v3 | Apple M6 Mac CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **408 ms**<br>786 ms<br>554 ms |
 | Parakeet TDT 0.6B v3 | Apple M6 Mac GPU | 32-bit | Multimodal.cpp<br>audio.cpp | 131 ms<br>**125 ms** |
 | Nemotron 3.5 ASR | Apple M6 Mac CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **385 ms**<br>672 ms<br>423 ms |
 | Nemotron 3.5 ASR | Apple M6 Mac CPU | 16-bit, F16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | 749 ms<br>**647 ms**<br>– |

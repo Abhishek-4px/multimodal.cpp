@@ -48,8 +48,6 @@ GAPS = {
     ("linux-arm64-cpu", "kitten-tts-2-gguf", "ternary"),
 
 
-    ("linux-arm64-cpu", "ltx-2.5-distilled", "bf16"),
-    ("linux-arm64-cpu", "ltx-2.5-distilled", "q8_0"),
 
     ("linux-arm64-cpu", "moonshine-streaming-medium", "f32"),
     ("linux-arm64-cpu", "moonshine-streaming-medium", "bf16"),
@@ -123,8 +121,6 @@ GAPS = {
     ("macos-arm64-metal", "flux-2-klein-4b", "q4_0"),
     ("macos-arm64-metal", "flux-2-klein-4b", "q3_k"),
     ("macos-arm64-metal", "flux-2-klein-4b", "q2_k"),
-
-    ("macos-arm64-metal", "indic-conformer-nemo-hi", "f32"),
 
     ("macos-arm64-metal", "kitten-tts-2-gguf", "ternary"),
 
@@ -202,8 +198,6 @@ GAPS = {
     ("macos-arm64-cpu", "flux-2-klein-4b", "q3_k"),
     ("macos-arm64-cpu", "flux-2-klein-4b", "q2_k"),
 
-    ("macos-arm64-cpu", "indic-conformer-nemo-hi", "f32"),
-
     ("macos-arm64-cpu", "kitten-tts-2-gguf", "ternary"),
 
 
@@ -261,8 +255,6 @@ GAPS = {
 
 
 
-    ("windows-x64-cpu", "ltx-2.5-distilled", "bf16"),
-    ("windows-x64-cpu", "ltx-2.5-distilled", "q8_0"),
 
     ("windows-x64-cpu", "moonshine-streaming-medium", "f32"),
     ("windows-x64-cpu", "moonshine-streaming-medium", "bf16"),
