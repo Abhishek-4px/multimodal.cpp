@@ -48,6 +48,12 @@ foreach(case stuck recording_seats cpu_recording_seats cpu_seats)
   set_tests_properties(mm_serve_${case} PROPERTIES LABELS "cpu;serve" TIMEOUT 40)
 endforeach()
 
+if(WIN32)
+  # Each fixture can launch several runners. Keep the Windows fixtures from competing for their short deadlines.
+  get_property(serve_tests DIRECTORY PROPERTY TESTS)
+  set_tests_properties(${serve_tests} PROPERTIES RESOURCE_LOCK mm_serve_fake_runner)
+endif()
+
 find_program(MM_NODE node)
 if(MM_NODE)
   add_test(NAME mm_serve_page_commands COMMAND "${MM_NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/commands_test.mjs")
