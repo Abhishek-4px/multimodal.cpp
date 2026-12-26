@@ -7,6 +7,7 @@
 #include <functional>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -745,6 +746,21 @@ static void subtitle_test() {
   CHECK(!lines({{0, 9, std::string(200, '\xe4')}}).empty());
 }
 
+static void speech_finder_limits_test() {
+  const auto normal = vc::SpeechFinder::limits();
+  const auto explicit_default = vc::SpeechFinder::limits(0.5f);
+  CHECK(normal.start == 0.5f && normal.end == 0.35f);
+  CHECK(explicit_default.start == normal.start && explicit_default.end == normal.end);
+  const auto changed = vc::SpeechFinder::limits(0.7f);
+  CHECK(changed.start == 0.7f && changed.end == 0.7f - 0.15f);
+  CHECK(!vc::SpeechFinder::valid_threshold(0.15));
+  CHECK(vc::SpeechFinder::valid_threshold(0.15001));
+  CHECK(vc::SpeechFinder::valid_threshold(1));
+  CHECK(!vc::SpeechFinder::valid_threshold(1.01));
+  CHECK(!vc::SpeechFinder::valid_threshold(std::numeric_limits<double>::infinity()));
+  CHECK(!vc::SpeechFinder::valid_threshold(std::numeric_limits<double>::quiet_NaN()));
+}
+
 // The expected times are silero-vad's get_speech_timestamps_from_probs(..., return_seconds=True) on the same values.
 static void speech_timestamps_test() {
   const auto times = [](const std::vector<std::pair<int, float>>& runs) {
@@ -821,6 +837,7 @@ int main() {
   media_reply_test();
   client_json_test();
   joint_test();
+  speech_finder_limits_test();
   speech_timestamps_test();
   subtitle_test();
 #ifdef MM_TEST_EDGE_MP4

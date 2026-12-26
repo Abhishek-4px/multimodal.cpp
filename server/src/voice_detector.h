@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <span>
@@ -32,7 +33,8 @@ class VoiceDetector {
 
   // The stretches of a recording with speech, each with a margin. A pause has to last two seconds to end one.
   // `pauses` gets all the stretches without a voice, however short.
-  std::vector<AudioPiece> speech(std::span<const float> pcm, std::vector<AudioPiece>* pauses = nullptr) const;
+  std::vector<AudioPiece> speech(std::span<const float> pcm, std::vector<AudioPiece>* pauses = nullptr,
+                                 std::optional<float> threshold = std::nullopt) const;
 
   // The stretches with speech as speech_timestamps gives them, with the samples multiplied by `gain` first.
   std::vector<std::pair<double, double>> timestamps(std::span<const float> pcm, float gain = 1) const;
@@ -54,8 +56,17 @@ class SpeechFinder {
  public:
   static constexpr size_t kMargin = 6400;  // of the sound before and after a stretch, which belongs to it
 
-  // `pause` is how many samples without speech end a stretch.
-  SpeechFinder(const VoiceDetector& detector, size_t pause) : detector_(&detector), pause_(pause) {}
+  // The end stays 0.15 below the start. The explicit default preserves the existing float literal exactly.
+  struct Limits { float start, end; };
+  static bool valid_threshold(double threshold) { return std::isfinite(threshold) && static_cast<float>(threshold) > 0.15f && threshold <= 1; }
+  static Limits limits(std::optional<float> threshold = std::nullopt) {
+    if (!threshold || *threshold == 0.5f) return {0.5f, 0.35f};
+    return {*threshold, *threshold - 0.15f};
+  }
+
+  // `pause` is how many samples without speech end a stretch. Validate a supplied threshold before construction.
+  SpeechFinder(const VoiceDetector& detector, size_t pause, std::optional<float> threshold = std::nullopt)
+      : detector_(&detector), limits_(limits(threshold)), pause_(pause) {}
 
   enum class Change { kNone, kBegan, kEnded };
   Change next(std::span<const float, VoiceDetector::kWindow> window);
@@ -67,6 +78,7 @@ class SpeechFinder {
 
  private:
   const VoiceDetector* detector_;
+  Limits limits_;
   VoiceDetector::State state_;
   size_t pause_, at_ = 0, begin_ = 0;
   std::optional<size_t> quiet_;  // where the speech may have ended
