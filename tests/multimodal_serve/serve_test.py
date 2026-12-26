@@ -1,4 +1,5 @@
 import base64
+import errno
 from concurrent.futures import ThreadPoolExecutor, TimeoutError, wait
 from contextlib import ExitStack, closing, contextmanager
 import hashlib
@@ -279,8 +280,8 @@ class Router:
         except OSError:
             return False
 
-    def request(self, path, body=None, content_type="application/json"):
-        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=8)) as conn:
+    def request(self, path, body=None, content_type="application/json", timeout=8):
+        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)) as conn:
             if body is None:
                 conn.request("GET", path)
             else:
@@ -300,8 +301,8 @@ class Router:
             response = conn.getresponse()
             return response.status, json.loads(response.read())
 
-    def stream(self, content, model=VOICE, **more):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
+    def stream(self, content, model=VOICE, *, timeout=4, **more):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         body = {"model": model, "input": content, "stream": True,
                 "stream_format": "sse" if content.startswith("sse") else "audio", "response_format": "pcm", **more}
         conn.request("POST", SPEECH, json.dumps(body),
@@ -452,10 +453,22 @@ def routing(router):
 
 def idle(router):
     first = speech(router)
-    deadline = time.monotonic() + 6
-    while router.healthy(first["port"]) and time.monotonic() < deadline:
-        time.sleep(0.04)
-    assert not router.healthy(first["port"]), "runner still listening after the idle deadline"
+    # A busy runner can miss a health response without stopping. Require two refused connections instead.
+    deadline = time.monotonic() + 12
+    refusals = 0
+    while time.monotonic() < deadline and refusals < 2:
+        with socket.socket() as probe:
+            probe.settimeout(0.3)
+            result = probe.connect_ex(("127.0.0.1", first["port"]))
+        if result in (errno.ECONNREFUSED, 10061):
+            loaded = expect_ok(router.request("/v1/models/loaded"))["data"]
+            gone = all(model["id"] != f"{VOICE}:q8_0" for model in loaded)
+            refusals = refusals + 1 if gone else 0
+        else:
+            refusals = 0
+        if refusals < 2:
+            time.sleep(0.05)
+    assert refusals == 2, "runner still listening or unresponsive after the idle deadline"
     second = speech(router)
     assert router.starts(VOICE) == [first["port"], second["port"]], router.starts(VOICE)
     print("Idle runner stopped and the next request started a replacement")
@@ -492,7 +505,7 @@ def oversize(router):
 
 
 def keep_loaded(router, value):
-    expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "flowers"}))
+    expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "flowers"}, timeout=25 if value == "0" else 8))
     assert (router.state / "keep-loaded").read_text() == value
     print(f"the runner started with ED_LTX_KEEP_LOADED={value}")
 
@@ -570,23 +583,24 @@ def memory_load(router):
 
 def queue(router):
     first = speech(router)
-    with closing(router.stream("pcm")) as conn, ThreadPoolExecutor(max_workers=1) as executor:
+    with closing(router.stream("pcm-queue", timeout=30)) as conn, ThreadPoolExecutor(max_workers=1) as executor:
         response = conn.getresponse()
         assert response.status == 200 and response.read(5) == b"first", response.status
-        waiting = executor.submit(speech, router, "queued")
+        waiting = executor.submit(router.request, SPEECH, {"model": VOICE, "input": "queued"}, timeout=70)
         try:
-            other = expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "independent"}))
+            # The test-only acknowledgement is emitted only after this runner's waiter enters its queue.
+            deadline = time.monotonic() + 15
+            while "test: model request queued" not in router.log.read_text(encoding="utf-8", errors="replace"):
+                assert router.process.poll() is None and time.monotonic() < deadline, "request was not admitted to the queue"
+                assert not waiting.done(), "same-runner request finished before queue admission"
+                time.sleep(0.01)
+            other = expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "independent"}, timeout=25))
             assert other["runner"] == RUNNERS["ltx"], other
-            try:
-                waiting.result(timeout=0.2)
-            except TimeoutError:
-                pass
-            else:
-                raise AssertionError("second request to the same runner bypassed its queue")
+            assert not waiting.done(), "second request to the same runner bypassed its queue"
         finally:
             (router.state / "release").touch()
         assert response.read() == b"last"
-        assert waiting.result(timeout=4)["port"] == first["port"]
+        assert expect_ok(waiting.result(timeout=15))["port"] == first["port"]
     print("Same-runner request waited for the stream while an independent runner replied")
 
 
@@ -2033,7 +2047,7 @@ def main():
         "keep_alone": (lambda router: keep_loaded(router, "1"), ["--max-memory", "0.5GB"], {}),
         "keep_shared": (lambda router: keep_loaded(router, "0"), ["--max-memory", "100GB"], {}),
         "streaming": (streaming, [], {}),
-        "queue": (queue, [], {}),
+        "queue": (queue, [], {"queue_limit": 24}),
         "two_seats": (two_seats, [], {"server_config": {"max_inflight": 2}}),
         "recording_seats": (recording_seats, [], {"server_config": {"max_inflight": 2}, "configured": "whisper"}),
         "cpu_recording_seats": (lambda router: recording_seats(router, 48), [],

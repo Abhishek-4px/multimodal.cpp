@@ -28,6 +28,7 @@ foreach(case routing idle lru budget oversize keep_alone keep_shared streaming q
       "${PROJECT_SOURCE_DIR}/tools/gguf-release.json")
   set_tests_properties(mm_serve_${case} PROPERTIES LABELS "cpu;serve" TIMEOUT 40)
 endforeach()
+set_tests_properties(mm_serve_queue PROPERTIES TIMEOUT 90)  # its held-stream failsafe is 60 seconds
 set_tests_properties(mm_serve_page PROPERTIES TIMEOUT 90)  # it starts a browser, and waits up to a minute for it
 
 if(NOT WIN32)  # the two graphics cards are a stand-in nvidia-smi, a script
