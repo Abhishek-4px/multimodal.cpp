@@ -243,25 +243,30 @@ struct MayaImpl {
 
   struct Span { int prio; size_t s, e; U32 rep; };
 
-  void m_english_ordinal(const LangT& L, const U32& text, int prio, std::vector<Span>* out) {
+  U32 english_ordinal(const LangT& L, long long n) {
     static const std::map<long long, U32> irregular = {
         {1, U"first"}, {2, U"second"}, {3, U"third"}, {5, U"fifth"},
         {8, U"eighth"}, {9, U"ninth"}, {12, U"twelfth"}};
-    for (const auto& m : R("\\b(\\d{1,18})-?(?:st|nd|rd|th)(?![A-Za-z0-9])", PCRE2_CASELESS).finditer(text)) {
-      const long long n = to_ll(m.group(text, 1));
-      U32 word = L.cardinal(n);
-      if (const auto it = irregular.find(n); it != irregular.end()) {
-        word = it->second;
-      } else if (const auto tail = irregular.find(n % 10); n >= 20 && n < 100 && tail != irregular.end()) {
-        word = L.cardinal(n - n % 10) + U" " + tail->second;
-      } else if (n < 100 && word.back() == U'y') {
-        word.pop_back();
-        word += U"ieth";
-      } else {
-        word += U"th";
-      }
-      out->push_back({prio, m.s, m.e, std::move(word)});
+    if (n >= 100) {
+      const long long scale = n >= 1000 ? 1000 : 100;
+      const U32& scale_word = scale == 1000 ? L.thousand : L.hundred;
+      U32 head = L.cardinal(n / scale) + U" " + scale_word;
+      const long long rest = n % scale;
+      return rest ? head + U" " + english_ordinal(L, rest) : head + U"th";
     }
+    if (const auto it = irregular.find(n); it != irregular.end()) return it->second;
+    if (const auto tail = irregular.find(n % 10); n >= 20 && tail != irregular.end())
+      return L.cardinal(n - n % 10) + U" " + tail->second;
+    U32 word = L.cardinal(n);
+    if (!word.empty() && word.back() == U'y') return word.substr(0, word.size() - 1) + U"ieth";
+    return word + U"th";
+  }
+
+  void m_english_ordinal(const LangT& L, const U32& text, int prio, std::vector<Span>* out) {
+    // Read standalone ordinals within the existing cardinal table, leaving grouped and decimal numbers intact.
+    const auto& pattern = R("(?<!\\d[.,])\\b(\\d{1,4})-?(?:st|nd|rd|th)(?![A-Za-z0-9])", PCRE2_CASELESS);
+    for (const auto& m : pattern.finditer(text))
+      out->push_back({prio, m.s, m.e, english_ordinal(L, to_ll(m.group(text, 1)))});
   }
 
   void m_int(const LangT& L, const U32& text, int prio, std::vector<Span>* out) {
