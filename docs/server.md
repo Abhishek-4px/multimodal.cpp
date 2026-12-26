@@ -27,6 +27,8 @@ A model loads on its first request, and that answer has a `Server-Timing: load;d
 
 Requests wait in FIFO order for their model and precision until served or disconnected, with HTTP 429 and `Retry-After: 1` when 512 requests are already waiting server-wide.
 
+Models that do not fit under `--max-memory` together take turns. A request for a model that has no room waits until the models at work have finished their requests, and new requests for those wait behind it. A model that had to load for its turn takes new requests for at least as long as loading took, unless it has nothing to do for 0.25 seconds. Models that fit are not held up. If a request has waited 5 minutes for memory, it gets HTTP 503 with the code `memory_busy` and `Retry-After: 1`. A live WebSocket session keeps its model until it ends. Raise `--max-memory` to keep more models loaded if your device has the memory.
+
 ## Choose the hardware
 
 On the page, **Run on** (in a model's settings and on the Models screen) offers Automatic, each graphics card and the processor. It offers only what this installation can run that model on. A program names the same in `device`, such as `cpu`, `cuda:1`, `rocm:0` or `metal`:
@@ -178,7 +180,7 @@ Returns a PNG in `image_b64`, repeated as `data[0].b64_json` for OpenAI clients.
 
 ### POST /v1/images/edits
 
-Send `image` as a base64 PNG or JPEG, or as an ordered array of up to 10 of them. OpenAI clients can upload `multipart/form-data` instead, with one `image` file or several `image[]` files. JPEG EXIF orientation is applied. A request holds about 18 MiB of images, uploaded or as base64, and an image up to 64 megapixels; one with a side over 4096 pixels is scaled down to that first. Models with inpainting ([Z-Image](models/z-image.md#image-to-image-and-inpainting)) also take `mask` and `strength`; the others refuse a mask. Some models accept `output_resolution`.
+Send `image` as a base64 PNG or JPEG, or as an ordered array of up to 10 of them. OpenAI clients can upload `multipart/form-data` instead, with one `image` file or several `image[]` files. JPEG EXIF orientation is applied. A request holds about 18 MiB of images, uploaded or as base64, and an image up to 64 megapixels; one with a side over 4096 pixels is scaled down to that first. Models with inpainting ([Z-Image](models/z-image.md#image-to-image-and-inpainting), [FLUX.2 Klein](models/flux2.md#inpainting)) also take `mask` and `strength`; the others refuse a mask. Some models accept `output_resolution`.
 
 ### POST /v1/clips and /v1/videos
 
