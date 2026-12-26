@@ -283,7 +283,8 @@ class ArmInstance final : public vc::ModelInstance {
           std::lock_guard<std::mutex> lk(mu_);
           running_ = 0;
         }
-        done(j.h.id, MM_ERR_SPEECH_GENERATION_FAILED, gs.message.c_str());
+        const int32_t status = gs.code == MM_ERR_INVALID_INPUT ? MM_ERR_INVALID_INPUT : MM_ERR_SPEECH_GENERATION_FAILED;
+        done(j.h.id, status, gs.message.c_str());
         continue;
       }
       std::vector<std::pair<std::vector<int>, int>> parts;  // (ids, style row)
