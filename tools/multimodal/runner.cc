@@ -570,12 +570,13 @@ RunnerHandle::RunnerHandle() = default;
 RunnerHandle::~RunnerHandle() { stop_runner(*this); }
 
 RunnerHandle::RunnerHandle(RunnerHandle&& other) noexcept
-    : port(std::exchange(other.port, 0)), log_path(std::move(other.log_path)), process_(std::move(other.process_)),
+    : port(std::exchange(other.port, 0)), log_path(std::move(other.log_path)), config_lifetime(std::move(other.config_lifetime)), process_(std::move(other.process_)),
       remote_(std::move(other.remote_)) {}
 
 RunnerHandle& RunnerHandle::operator=(RunnerHandle&& other) noexcept {
     if (this != &other) {
         stop_runner(*this);
+        config_lifetime = std::move(other.config_lifetime);
         port = std::exchange(other.port, 0);
         log_path = std::move(other.log_path);
         process_ = std::move(other.process_);

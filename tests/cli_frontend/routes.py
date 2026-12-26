@@ -116,6 +116,9 @@ class Runner(BaseHTTPRequestHandler):
             self.reply(wav_bytes(), "audio/wav")
 
     def transcribe(self, body):
+        if os.environ.get("TEST_WEIGHTS_RECEIPT"):
+            assert self.config_path.is_file(), "runner config was removed while the runner was live"
+            assert os.environ["TEST_LOCAL_WEIGHT"].encode() not in body, "local weights path leaked into request"
         mime = ("Content-Type: " + self.headers["Content-Type"] + "\r\n\r\n").encode()
         form = BytesParser(policy=policy.default).parsebytes(mime + body)
         parts = {}
@@ -367,16 +370,32 @@ def test(executable, root):
     weights.write_bytes(b"local fixture")
     receipt = root / "weights-config.json"
     env["TEST_WEIGHTS_RECEIPT"] = str(receipt)
-    local = cli("whisper-local-test:f32", "ref.wav", "--set", "weights=" + str(weights), "-o", "-")
-    assert local.stdout == b"hello world\n", local
-    config = json.loads(receipt.read_text())
-    assert config["models"][0]["pack"] == str(weights), config
+    env["TEST_LOCAL_WEIGHT"] = str(weights)
+    scratch = root / "cache" / "scratch"
+    scratch.mkdir(parents=True, exist_ok=True)
+    old_tmp = env.get("TMPDIR")
+    env["TMPDIR"] = str(scratch)
+    local = cli("whisper-local-test:f32", "ref.wav", "--set", "weights=" + str(weights), "--json", "-o", "-")
+    assert json.loads(local.stdout)["cache_hit"] is None, local.stdout
+    saved = json.loads(receipt.read_text())
+    assert saved["config"]["models"][0]["pack"] == str(weights), saved
+    assert not Path(saved["directory"]).exists(), saved
+    if os.name != "nt":
+        assert saved["mode"] == 0o700 and saved["owner"] == os.geteuid(), saved
+    many = cli("whisper-local-test:f32", "ref.wav", "ref.wav", "--set", "weights=" + str(weights), "--json", "-o", "-")
+    assert all(json.loads(line)["cache_hit"] is None for line in many.stdout.splitlines()), many.stdout
+    assert not Path(json.loads(receipt.read_text())["directory"]).exists()
+    if old_tmp is None:
+        del env["TMPDIR"]
+    else:
+        env["TMPDIR"] = old_tmp
     assert not (root / "cache" / "models" / "not-cached" / "whisper.gguf").exists()
     assert b"cannot read local Whisper weights" in cli("whisper-turbo", "ref.wav", "--set", "weights=missing", code=1).stderr
     assert b"only supported" in cli("voice", "hello", "--set", "weights=" + str(weights), code=1).stderr
     assert b"more than once" in cli("whisper-turbo", "ref.wav", "--set", "weights=" + str(weights),
                                     "--set", "weights=" + str(weights), code=1).stderr
     del env["TEST_WEIGHTS_RECEIPT"]
+    del env["TEST_LOCAL_WEIGHT"]
     print("PASS local Whisper weights stay in the private runner config")
 
     # A part that a manifest names, with speaker labels: the part's turns go to the speech model as they are, and the
@@ -734,7 +753,13 @@ if __name__ == "__main__":
         parser.add_argument("--config", type=Path, required=True)
         args, _ = parser.parse_known_args()
         if os.environ.get("TEST_WEIGHTS_RECEIPT"):
-            Path(os.environ["TEST_WEIGHTS_RECEIPT"]).write_text(args.config.read_text())
+            Runner.config_path = args.config
+            private = args.config.parent.parent
+            info = private.stat()
+            Path(os.environ["TEST_WEIGHTS_RECEIPT"]).write_text(json.dumps({
+                "config": json.loads(args.config.read_text()), "directory": str(private),
+                "mode": info.st_mode & 0o777, "owner": info.st_uid,
+            }))
         runner_dir = Path(sys.argv[0]).parent
         if runner_dir.name == "fake-cpu":
             runtime = runner_dir.with_name("runtime")

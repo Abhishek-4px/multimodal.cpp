@@ -10,6 +10,7 @@
 #include "android.h"
 #include "../../server/src/util.h"
 #include "vc/words.h"
+#include "vc/data_archive.h"
 
 #ifdef MM_HAVE_SERVE
 #include "serve.h"
@@ -19,6 +20,7 @@
 #include <io.h>
 #include <process.h>
 #include <windows.h>
+#include <sddl.h>
 #else
 #include <dlfcn.h>
 #include <poll.h>
@@ -262,6 +264,49 @@ fs::path write_config(const fs::path& home, const std::string& key, const json& 
   file.close();
   if (!file) throw CliError(4, "could not write runner config " + path.string(), "check space and permissions in MULTIMODAL_HOME");
   return path;
+}
+
+// A runner config can contain a user-selected local path. Keep it private until its runner exits.
+struct PrivateConfigDir {
+  fs::path path;
+  ~PrivateConfigDir() { if (!path.empty()) { std::error_code ignored; fs::remove_all(path, ignored); } }
+};
+
+fs::path private_config_dir() {
+  const auto base = fs::absolute(fs::temp_directory_path() / "multimodal-whisper");
+#ifdef _WIN32
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+    throw CliError(4, "could not identify the current user", "check temporary directory permissions");
+  DWORD bytes = 0;
+  GetTokenInformation(token, TokenUser, nullptr, 0, &bytes);
+  std::vector<unsigned char> user(bytes);
+  if (!bytes || !GetTokenInformation(token, TokenUser, user.data(), bytes, &bytes)) {
+    CloseHandle(token);
+    throw CliError(4, "could not identify the current user", "check temporary directory permissions");
+  }
+  CloseHandle(token);
+  LPWSTR sid = nullptr;
+  if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid, &sid))
+    throw CliError(4, "could not identify the current user", "check temporary directory permissions");
+  const std::wstring acl = std::wstring(L"D:P(A;OICI;FA;;;") + sid + L")";
+  LocalFree(sid);
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(acl.c_str(), SDDL_REVISION_1, &descriptor, nullptr))
+    throw CliError(4, "could not create a private runner directory", "check temporary directory permissions");
+  SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor, FALSE};
+  std::random_device random;
+  fs::path result;
+  for (int attempt = 0; attempt != 16; ++attempt) {
+    const auto candidate = base.wstring() + L".tmp-" + std::to_wstring(random()) + L"-" + std::to_wstring(random());
+    if (CreateDirectoryW(candidate.c_str(), &attributes)) { result = candidate; break; }
+    if (GetLastError() != ERROR_ALREADY_EXISTS) break;
+  }
+  LocalFree(descriptor);
+  return result;
+#else
+  return vc::data_archive_detail::make_staging_dir(base);
+#endif
 }
 
 json run_report(const Model& model, const Precision& precision, const Device& device,
@@ -794,10 +839,7 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   // Starts this command's own model runner, unless one is kept from the recording before.
   RunOptions run;
   fs::path path;
-  struct TemporaryConfig {
-    fs::path dir;
-    ~TemporaryConfig() { if (!dir.empty()) { std::error_code ignored; fs::remove_all(dir, ignored); } }
-  } temporary_config;
+  std::shared_ptr<PrivateConfigDir> temporary_config;
   const auto load = [&] {
     json config = runner_config(*model, precision, device.backend, model_files);
     select_gpu(config, device.backend, device.index);
@@ -808,19 +850,10 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
     if (const auto chosen = load_options(*model, params); !chosen.empty()) model_config["options"].update(chosen);
     if (!started_before) {
       if (local_weights) {
-        const auto base = fs::temp_directory_path();
-        const auto relative = fs::weakly_canonical(base).lexically_relative(fs::weakly_canonical(home));
-        if (!relative.empty() && *relative.begin() != "..")
-          throw CliError(4, "the temporary directory is inside MULTIMODAL_HOME", "choose a temporary directory outside the model cache");
-        const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
-        for (int attempt = 0; attempt != 100 && temporary_config.dir.empty(); ++attempt) {
-          auto candidate = base / ("multimodal-whisper-" + std::to_string(nonce) + "-" + std::to_string(attempt));
-          std::error_code error;
-          if (fs::create_directory(candidate, error)) temporary_config.dir = std::move(candidate);
-          else if (error) throw CliError(4, "could not create temporary runner directory", error.message());
-        }
-        if (temporary_config.dir.empty()) throw CliError(4, "could not create temporary runner directory", "retry the run");
-        path = write_config(temporary_config.dir, key, config);
+        temporary_config = std::make_shared<PrivateConfigDir>();
+        temporary_config->path = private_config_dir();
+        if (temporary_config->path.empty()) throw CliError(4, "could not create a private runner directory", "check temporary directory permissions");
+        path = write_config(temporary_config->path, key, config);
       } else path = write_config(home, key, config);
     }
     run.home = home;
@@ -845,7 +878,10 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
       if (!loading_line.empty()) std::cerr << '\r' << std::string(loading_line.size(), ' ') << '\r';
     };
     try {
-      if (!started_before) runner = start_runner(precision.runner, path, run);
+      if (!started_before) {
+        runner = start_runner(precision.runner, path, run);
+        runner.config_lifetime = temporary_config;
+      }
     } catch (const RunnerError& error) {
       clear_loading();
       if (!device.phone.empty())
@@ -1104,7 +1140,8 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   if (options.json) {
     auto json_result = run_report(*model, precision, device, timings,
                                   result.output_path.empty() ? json(nullptr) : json(result.output_path));
-    json_result["cache_hit"] = !pull.downloaded;
+    if (local_weights) json_result["cache_hit"] = nullptr;
+    else json_result["cache_hit"] = !pull.downloaded;
     if (server) json_result["server"] = address;
     if (result.sample_rate > 0) json_result["sample_rate"] = result.sample_rate;
     if (result.random_seed) json_result["seed"] = *result.random_seed;
