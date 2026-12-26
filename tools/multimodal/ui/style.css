@@ -130,6 +130,10 @@ label.shot:hover{background:var(--press);color:var(--ink)}
 #empty h2{color:var(--ink);font-size:22px;line-height:1.2;font-weight:650}
 #paper{max-width:780px;margin:0 auto;padding:12px 18px 60px;font-size:18px;line-height:1.6}
 #paper h2{margin-bottom:12px;overflow-wrap:anywhere}
+#transcript-find{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;padding:6px 0;background:var(--bg);font-size:14px}
+#transcript-find input{flex:1 1 150px;min-height:40px;padding:6px 10px;border:1px solid var(--press);border-radius:10px;background:var(--bg)}
+#transcript-find output:empty{position:absolute}
+#paper mark{background:var(--tone);color:var(--on);border-radius:3px}
 #paper ol{margin:0;padding:0;list-style:none;display:grid;gap:4px}
 #paper .timed li{display:grid;grid-template-columns:62px minmax(0,1fr)}
 #paper li button{align-self:start;min-height:40px;color:var(--dim);font-size:14px;font-variant-numeric:tabular-nums;text-align:left}

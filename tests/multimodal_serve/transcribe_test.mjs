@@ -15,7 +15,16 @@ Object.assign(globalThis, {
   // A file whose length the page cannot read is sent as it is.
   Audio: class { set src(_) { queueMicrotask(() => this.onerror()); } },
 });
-const {useFiles, drawDrop} = await import("data:text/javascript," + encodeURIComponent(source));
+const {useFiles, drawDrop, transcriptMatches} = await import("data:text/javascript," + encodeURIComponent(source));
+// Transcript search counts literal, case-insensitive occurrences at their original offsets.
+assert.deepEqual(transcriptMatches(["One [a+b]. [A+B].", "[a+b]"], "[a+b]"), [
+  {line: 0, start: 4, end: 9},
+  {line: 0, start: 11, end: 16},
+  {line: 1, start: 0, end: 5},
+]);
+assert.deepEqual(transcriptMatches(["🚀 ÉLAN again"], "élan AGAIN"), [{line: 0, start: 3, end: 13}]);
+assert.deepEqual(transcriptMatches(["text"], " "), []);
+assert.deepEqual(transcriptMatches(["text"], "missing"), []);
 const files = ["one.wav", "two.wav", "three.wav"].map(name => new File(["sound"], name));
 const reset = () => { S.takes = []; sent = []; };
 
