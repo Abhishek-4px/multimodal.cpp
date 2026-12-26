@@ -1115,7 +1115,7 @@ void HttpSession::transcriptions() {
              plugin_is(*srv_.host, p.model, "wespeaker-");
   if (p.vad_threshold && (!p.vad.value_or(false) || speaker_))
     return send_error(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "unsupported_parameter",
-                                      "vad_threshold needs generic vad=true, not WeSpeaker vad", "vad_threshold"));
+                                      "vad_threshold requires vad=true with a speech recognition model", "vad_threshold"));
   if (speaker_ && p.control.contains("speech"))
     return send_error(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_request_error",
                                       "speech is not a control: the server finds the speech with vad", "control"));
