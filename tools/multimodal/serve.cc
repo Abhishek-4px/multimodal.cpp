@@ -284,6 +284,8 @@ class RunnerPool {
 
     // Two requests can find that the runner has died. Files that are being deleted load on no device.
     while (slot.loading || removing_.contains(slot.id)) wait_for_change(lock, connected);
+    // A device holds one copy of a precision: an idle one with another text encoder makes way.
+    unload_idle(lock, [&](const Slot& other) { return other.id == slot.id && other.device == slot.device; });
     if (slot.runner && runner_alive(*slot.runner)) {
       start = "warm";
     } else {

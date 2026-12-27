@@ -568,6 +568,9 @@ def generic_text_encoder(router):
     result = expect_ok(router.request("/v1/generate", request))
     assert result["route"] == IMAGES and "text_encoder" not in result["request"], result
     assert result["request"]["prompt"] == "a kite", result
+    # The same precision with its own text encoder takes that runner's place.
+    other = expect_ok(router.request("/v1/generate", {**request, "text_encoder": "bf16"}))
+    assert not router.healthy(result["port"]) and router.healthy(other["port"]), (result, other)
     err = expect_error(router.request("/v1/generate", {**request, "text_encoder": "unknown"}), 400)
     assert "text encoder" in err["message"], err
     err = expect_error(router.request("/v1/generate", {"model": "ltx", "prompt": "flowers", "text_encoder": "q4_k"}), 400)
