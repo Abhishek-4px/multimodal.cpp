@@ -467,18 +467,21 @@ def bundle_windows_ggml(runtime, runners):
 # Windows looks in System32 before PATH, and an older Microsoft C++ runtime there crashes our programs, so each runner
 # keeps this runtime beside its executable.
 MICROSOFT_RUNTIME = ("concrt140", "msvcp140", "vcomp140", "vcruntime140")
+# Keep the C++ and VC runtime families together. The concurrency and OpenMP add-ons
+# are standalone libraries and only their referenced copies are necessary.
+OPTIONAL_MICROSOFT_RUNTIME = {"concrt140.dll", "vcomp140.dll"}
 # VieNeu's CUDA runner loads these by name, and from its own folder only.
 WINDOWS_DLLS_BESIDE_RUNNER = {"sea_g2p_rs.dll", "soxr.dll"}
 
 
 def prune_windows_runtime(runtime, runners, cuda_files):
-    """Each runner keeps the MSVC DLLs referenced in its own dependency set."""
+    """Remove unused copies of the standalone concurrency and OpenMP runtimes."""
     savings = 0
     references = {}
     for name, _, backend in runners:
         folder = runtime.parent / name
         redist = {path.name.lower(): path for path in folder.glob("*.dll")
-                  if path.name.lower().startswith(MICROSOFT_RUNTIME)}
+                  if path.name.lower() in OPTIONAL_MICROSOFT_RUNTIME}
         if not redist:
             continue
         files = [path for path in folder.rglob("*") if path.is_file() and path.suffix.lower() in (".dll", ".exe")

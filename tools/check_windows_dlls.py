@@ -46,11 +46,11 @@ def windows_dll_references(path, candidates):
     with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
         names = set(imported_dlls(data))
         for name in candidates - names:
-            # Forwarders use the module stem followed by a dot. A wide LoadLibrary name
-            # is encoded with the extension. Retain candidates for either kind of reference.
-            prefix = re.escape((name.removesuffix(".dll") + ".").encode("ascii"))
-            wide = re.escape(name.encode("utf-16-le"))
-            if re.search(prefix + b"|" + wide, data, re.IGNORECASE):
+            # Both export forwarders and LoadLibrary may name a module without its extension.
+            stem = name.removesuffix(".dll")
+            ascii_name = re.escape(stem.encode("ascii"))
+            wide_name = re.escape(stem.encode("utf-16-le"))
+            if re.search(ascii_name + b"|" + wide_name, data, re.IGNORECASE):
                 names.add(name)
         return names
 

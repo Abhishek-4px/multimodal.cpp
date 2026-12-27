@@ -118,7 +118,7 @@ with TemporaryDirectory(prefix="mm-dlls-") as tmp:
     (runner / "engine.dll").write_bytes(
         pe_file(["MSVCP140.dll"], ["VCRUNTIME140_1.dll"])
         + b"concrt140.ForwardedSymbol\0"
-        + "VcOmP140.DlL\0".encode("utf-16-le")
+        + "VcOmP140\0".encode("utf-16-le")
     )
     assert check_windows_dlls.windows_dll_references(
         runner / "engine.dll", {"concrt140.dll", "msvcp140_2.dll", "vcomp140.dll"}
@@ -312,7 +312,7 @@ with TemporaryDirectory() as directory:
     runtime.mkdir()
     vendor = runtime / "cublas64_13.dll"
     vendor.touch()
-    names = ("concrt140.dll", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll")
+    names = ("concrt140.dll", "vcomp140.dll", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll")
     for runner in ("cpu", "cuda", "unknown"):
         local = root / runner
         local.mkdir()
@@ -322,7 +322,7 @@ with TemporaryDirectory() as directory:
             (local / dll).write_bytes(b"x")
 
     def references(path, candidates):
-        assert candidates == set(names)
+        assert candidates == {"concrt140.dll", "vcomp140.dll"}
         if path.parent.name == "unknown":
             raise ValueError("unreadable DLL table")
         if path == vendor:
@@ -330,9 +330,7 @@ with TemporaryDirectory() as directory:
         if path.name == "multimodal-server.exe":
             return {"msvcp140.dll"}
         if path.name == "plugin.dll":
-            return {"vcruntime140.dll"}
-        if path.name == "msvcp140.dll":
-            return {"msvcp140_1.dll"}
+            return {"vcomp140.dll"}
         return set()
 
     with mock.patch("package_release.windows_dll_references", side_effect=references):
