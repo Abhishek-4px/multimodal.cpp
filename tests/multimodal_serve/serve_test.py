@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import io
 import itertools
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -158,7 +159,7 @@ class Mirror(ThreadingHTTPServer):
 
 class Router:
     def __init__(self, cli, runner, release, state, args, missing=(), crash="", pressure="", queue_limit=None, server_config=None,
-                 configured="flux", mirror=False, gpus=False, old_card=False, driver=None, video_gb=None):
+                 configured="flux", mirror=False, gpus=False, old_card=False, driver=None, card_mib=None, video_gb=None):
         self.cli = cli
         self.state = state
         self.catalog = state / "catalog"
@@ -248,6 +249,8 @@ class Router:
             env.update(MULTIMODAL_TEST_BACKEND="cuda", PATH=str(smi.parent) + os.pathsep + env["PATH"])
         if gpus:  # a computer with two unlike cards, where CUDA counts the card in the second slot first
             env["MULTIMODAL_TEST_CUDA_ORDER"] = "GPU-fast,GPU-slow"
+            if card_mib:  # both cards with this much memory
+                env["MM_SERVE_TEST_CARD_MIB"] = str(card_mib)
         if driver:
             env.update(MULTIMODAL_TEST_PLATFORM="linux-x86_64", MULTIMODAL_TEST_DRIVER_WAIT_MS="1000")
         if mirror:
@@ -2303,10 +2306,11 @@ def get(router, path):
 
 
 # nvidia-smi for two unlike cards, which it lists by slot.
-STAND_IN_SMI = """import sys
+STAND_IN_SMI = """import os, sys
 cards = [{"uuid": "GPU-slow", "name": "Small GPU", "memory.total": "8192", "memory.free": "8000", "compute_cap": "8.6"},
          {"uuid": "GPU-fast", "name": "Big GPU", "memory.total": "24564", "memory.free": "24000", "compute_cap": "8.9"}]
 for card in cards:
+    card["memory.total"] = os.environ.get("MM_SERVE_TEST_CARD_MIB", card["memory.total"])
     print(", ".join(card[field] for field in sys.argv[1].split("=", 1)[1].split(",")))
 """
 
@@ -2513,6 +2517,15 @@ def page(router):
                 tab.wait()
 
 
+def default_budget(router):
+    """Without --max-memory: 24 GB, or what this computer has when that is less. Its cards count together."""
+    system = expect_ok(router.request("/v1/system"))
+    want = min(24, max(system["ram_gb"], sum(device.get("memory_gb", 0) for device in system["devices"])))
+    step = 10 ** (math.floor(math.log10(want)) - 1)  # the banner shows two digits
+    said = float(re.search(r"runner memory (\S+) GB", router.log.read_text()).group(1))
+    assert abs(said - round(want / step) * step) < 1e-6, (said, system)
+
+
 def page_off(router):
     assert get(router, "/")[0] == get(router, "/ui/app.js")[0] == 404
     expect_ok(router.request("/v1/models"))
@@ -2673,6 +2686,10 @@ def main():
         "devices_cpu": (lambda router: devices_held(router, "cpu", None, ["cuda:0", "cuda:1"]),
                         ["--device", "cpu"], {"gpus": True}),
         "page_off": (page_off, ["--no-ui"], {}),
+        "default_budget": (default_budget, [], {}),
+        # Two 12 GiB cards: 24 GB together, and one of them alone for the server that only uses that one.
+        "default_budget_cards": (default_budget, [], {"gpus": True, "card_mib": 12288}),
+        "default_budget_card": (default_budget, ["--device", "cuda:1"], {"gpus": True, "card_mib": 12288}),
         "memory_turns": (memory_turns, ["--max-memory", "2GB"], {"missing": {"ltx"}}),
         "memory_batch": (memory_batch, ["--max-memory", "2GB"], {"crash": RUNNERS["ltx"]}),
         "memory_one_by_one": (memory_one_by_one, ["--max-memory", "2GB"], {}),
