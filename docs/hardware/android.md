@@ -76,13 +76,15 @@ Run the command on the computer, then copy the folder it prints to the path in t
 
 ## Models
 
-Every catalog model runs on the phone's CPU except Chatterbox Turbo cloning (`chatterbox-turbo-clone`), VieNeu V3 Turbo, Nemotron 3 Diarization (`nemotron-3-diarization`), WeSpeaker (`wespeaker-resnet34-lm`) and the distilled LTX-2.5 (`ltx-2.5-distilled`). `multimodal` refuses these before it downloads anything.
+Every catalog model runs on the phone's CPU except Chatterbox Turbo cloning (`chatterbox-turbo-clone`), VieNeu V3 Turbo, FLUX.2 Klein 4B, Qwen Image 2.1 Turbo, Z-Image Turbo and the distilled LTX-2.5 (`ltx-2.5-distilled`). `multimodal` refuses these before it downloads anything.
 
 | Kind | Models |
 |---|---|
 | Speech | BreezeTTS 2, Chatterbox Turbo, Drama3 Small, KittenTTS 0.8 and 2, Kokoro, Kyutai TTS, Mithi V1 Flash ‡, OmniVoice, Qwen3-TTS Base and CustomVoice, Sano |
-| Transcription | Cohere Transcribe 2.0 and 2.0 Nano, IndicConformer 600M and NeMo Hindi, KittenASR Tiny, Small Enhanced and Medium Enhanced, Nemotron 3.5 ASR, Parakeet TDT 0.6B v3, Qwen3-ASR 0.6B, Whisper large-v3-turbo |
+| Transcription | Cohere Transcribe 2.0 and 2.0 Nano, IndicConformer 600M and NeMo Hindi, KittenASR Tiny, Small Enhanced and Medium Enhanced, Moonshine Streaming, Nemotron 3.5 ASR, Parakeet TDT 0.6B v3, Qwen3-ASR 0.6B, Whisper large-v3-turbo |
+| Speaker diarization | Nemotron 3 Diarization |
 | Sound classification | AST AudioSet |
+| Speaker embedding | WeSpeaker ResNet34-LM |
 | Image | FLUX.3 Klein, MiniMax-H3-Image ‡, Qwen Image 2.1 |
 | Video | LTX-2.5, Wan2.2 TI2V-5B |
 
@@ -126,6 +128,7 @@ Seconds for one `multimodal run` on the phone's CPU, after `pull`. Transcription
 | Chatterbox Turbo | tts (q4_k) | 8.7 s | 14.1 s | 11.9 s | 18.3 s | 50.1 s |
 | Drama3 Small | tts (iq3_xxs) | — | — | — | × | × |
 | KittenTTS 2 GGUF | tts (q8_0) | — | — | — | 396.1 s | — |
+| KittenTTS 2 GGUF | tts (ternary) | 10.6 s | 14.4 s | 10.2 s | 21.1 s | 40.8 s |
 | KittenTTS 2 Mini | tts (int4) | — | — | — | 6.3 s | — |
 | KittenTTS 2 Nano | tts (int4) | — | — | — | 2.2 s | — |
 | KittenTTS 2 Pico | tts (int4) | — | — | — | 1.7 s | — |
@@ -142,6 +145,13 @@ Seconds for one `multimodal run` on the phone's CPU, after `pull`. Transcription
 | Qwen Image 2.1 | t2i (q4_k) | × | × | × | × | × |
 | LTX-2.5 | t2v (q4_k) | × | × | × | × | × |
 | Wan2.2 TI2V-5B | t2v (q4_k) | 683.4 s | — | — | — | — |
+
+`kitten-tts-2-gguf:ternary` streams on a phone, but none of these phones keeps up reliably, so playback pauses. Making 11 seconds of speech with a running `multimodal serve`:
+
+| | Galaxy S25 | Pixel 9 | Galaxy S24 | Galaxy A36 | Galaxy A16 |
+|---|---|---|---|---|---|
+| Time to first audio | 0.6 to 1.1 s | 1.3 s | 0.9 s | 1.5 s | 3.8 s |
+| Time to finish | 9 to 14 s | 17 s | 13 s | 23 s | 47 s |
 
 ## Benchmarks
 

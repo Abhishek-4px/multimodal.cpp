@@ -135,7 +135,7 @@ speaker_0: Shall we start?
 speaker_1: Yes, go ahead.
 ```
 
-The words are still the speech model's. The [diarization model](models/nemotron-diar.md) tells up to eight speakers apart and runs on Linux x86-64 only. Times of words are not exact, so a word next to a change of speaker can get the other speaker.
+The words are still the speech model's. The [diarization model](models/nemotron-diar.md) tells up to eight speakers apart and runs on Linux x86-64, Android, Apple silicon Macs and Windows. Times of words are not exact, so a word next to a change of speaker can get the other speaker.
 
 ## Your microphone
 
@@ -226,7 +226,7 @@ error: --set frames=9999 is out of range (1-625) for ltx-2.5
 hint: valid --set keys: audio, audio_start_time, flow_shift, fps, frames, guidance, height, negative, seed, size, steps, strength, width
 ```
 
-When a model's CUDA or ROCm memory estimate exceeds free GPU memory, `run` warns and continues.
+When a model's CUDA or ROCm memory estimate exceeds free GPU memory, `run` warns and continues. On a CPU or a Mac, `run` warns when the estimate exceeds the computer's memory. `pull` warns too, against the computer's or the GPU's whole memory. These CPU, Mac and `pull` warnings are left out for a model that by default streams its weights, or reads them from the file, on that hardware, unless a measured CPU figure says what it needs.
 
 ```sh
 multimodal run ltx-2.5:q8_0 "A red kite sways over a grassy field" --device cuda:0
