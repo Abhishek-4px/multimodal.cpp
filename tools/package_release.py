@@ -11,13 +11,16 @@ import re
 import shlex
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import zipfile
 
 from check_glibc_floor import check_glibc_floor
-from check_windows_dlls import check_windows_dlls
+from check_windows_dlls import check_windows_dlls, windows_dll_references
 from iphone_tools import stage_iphone
 from package_runtime import bundle_release, link_duplicate_libraries, prepare_runtimes, sha256_stream
 
@@ -468,6 +471,43 @@ MICROSOFT_RUNTIME = ("concrt140", "msvcp140", "vcomp140", "vcruntime140")
 WINDOWS_DLLS_BESIDE_RUNNER = {"sea_g2p_rs.dll", "soxr.dll"}
 
 
+def prune_windows_runtime(runtime, runners, cuda_files):
+    """Each runner keeps the MSVC DLLs referenced in its own dependency set."""
+    savings = 0
+    references = {}
+    for name, _, backend in runners:
+        folder = runtime.parent / name
+        redist = {path.name.lower(): path for path in folder.glob("*.dll")
+                  if path.name.lower().startswith(MICROSOFT_RUNTIME)}
+        if not redist:
+            continue
+        files = [path for path in folder.rglob("*") if path.is_file() and path.suffix.lower() in (".dll", ".exe")
+                 and path not in redist.values()]
+        if backend == "cuda":
+            files.extend(cuda_files)
+        candidates = frozenset(redist)
+        needed = set()
+        # Complete dependency discovery before allowing any staged file to be removed.
+        # Every remaining CRT DLL is scanned too, including forwarded exports.
+        try:
+            while files:
+                path = files.pop()
+                key = (path, candidates)
+                if key not in references:
+                    references[key] = windows_dll_references(path, candidates)
+                added = candidates.intersection(references[key]) - needed
+                needed.update(added)
+                files.extend(redist[library] for library in added)
+        except (OSError, ValueError, StopIteration, struct.error) as error:
+            print(f"  {name:<14} retained its full Microsoft runtime ({error})", flush=True)
+            continue
+        for library in sorted(candidates - needed):
+            path = redist[library]
+            savings += path.stat().st_size
+            path.unlink()
+    return savings
+
+
 def bundle_duplicate_windows_dlls(runtime, runners):
     groups = {}
     for name, _, _ in runners:
@@ -599,7 +639,20 @@ def split_cuda_runtime(stage, companion, paths):
 
 def archive_release(output, name, stage, windows, backend, jobs, quick=False):
     if windows:
-        return [Path(shutil.make_archive(str(output / name), "zip", stage))]
+        path = output / f"{name}.zip"
+        started = time.monotonic()
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+            for member in sorted(stage.rglob("*")):
+                archive.write(member, member.relative_to(stage).as_posix())
+            largest = sorted(
+                (entry for entry in archive.infolist() if not entry.is_dir()),
+                key=lambda entry: entry.compress_size, reverse=True,
+            )[:12]
+        print(f"  zip level 9   {path.name} took {time.monotonic() - started:.2f} s", flush=True)
+        for entry in largest:
+            print(f"    {entry.compress_size:>12,} B compressed / {entry.file_size:>12,} B {entry.filename}",
+                  flush=True)
+        return [path]
     if quick:  # for a package installed right where it was built: one archive, compressed lightly
         gzip = output / f"{name}.tar.gz"
         with tarfile.open(gzip, "w:gz", compresslevel=1) as archive:
@@ -976,6 +1029,8 @@ def package(args):
         runtime = stage / "libexec" / "multimodal" / "runtime"
         windows_cuda = os.name == "nt" and args.backend == "cuda"
         if os.name == "nt":
+            savings = prune_windows_runtime(runtime, runners, cuda_files)
+            print(f"  windows        removed {savings:,} staged bytes of unreferenced Microsoft runtime DLLs", flush=True)
             bundle_windows_ggml(runtime, runners)
             bundle_duplicate_windows_dlls(runtime, runners)
         if args.backend == "cuda":

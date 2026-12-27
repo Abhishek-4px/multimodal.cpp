@@ -41,6 +41,20 @@ def imported_dlls(data):
     return names
 
 
+def windows_dll_references(path, candidates):
+    """Imported DLL names and conservative matches for explicit loads and export forwarders."""
+    with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        names = set(imported_dlls(data))
+        for name in candidates - names:
+            # Forwarders use the module stem followed by a dot. A wide LoadLibrary name
+            # is encoded with the extension. Retain candidates for either kind of reference.
+            prefix = re.escape((name.removesuffix(".dll") + ".").encode("ascii"))
+            wide = re.escape(name.encode("utf-16-le"))
+            if re.search(prefix + b"|" + wide, data, re.IGNORECASE):
+                names.add(name)
+        return names
+
+
 def check_windows_dlls(root):
     files = [path for path in sorted(root.rglob("*")) if path.suffix.lower() in (".dll", ".exe")]
     if not files:

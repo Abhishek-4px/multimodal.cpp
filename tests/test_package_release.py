@@ -8,13 +8,14 @@ import struct
 import sys
 from tempfile import TemporaryDirectory
 from unittest import mock
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import check_glibc_floor
 import check_windows_dlls
 from package_runtime import prepare_runtimes
-from package_release import (KITTEN_RUNNERS, ROOT, archive_basename, bundle_duplicate_windows_dlls, ios_runners,
-                             needs_espeak, only_runners, package, package_models, prune_catalog)
+from package_release import (KITTEN_RUNNERS, ROOT, archive_basename, archive_release, bundle_duplicate_windows_dlls, ios_runners,
+                             needs_espeak, only_runners, package, package_models, prune_catalog, prune_windows_runtime)
 
 
 platforms = json.loads((ROOT / "packaging/runners.json").read_text(encoding="utf-8"))["platforms"]
@@ -113,6 +114,29 @@ with TemporaryDirectory(prefix="mm-dlls-") as tmp:
         assert str(error).splitlines()[1:-1] == [
             "video/engine.dll: needs libomp140.x86_64.dll, which neither the package nor Windows has",
             "video/engine.dll: needs vulkan-1.dll, which neither the package nor Windows has"], error
+
+    (runner / "engine.dll").write_bytes(
+        pe_file(["MSVCP140.dll"], ["VCRUNTIME140_1.dll"])
+        + b"concrt140.ForwardedSymbol\0"
+        + "VcOmP140.DlL\0".encode("utf-16-le")
+    )
+    assert check_windows_dlls.windows_dll_references(
+        runner / "engine.dll", {"concrt140.dll", "msvcp140_2.dll", "vcomp140.dll"}
+    ) == {"msvcp140.dll", "vcruntime140_1.dll", "concrt140.dll", "vcomp140.dll"}
+
+# The denser Windows ZIP still has the normal Deflate format, paths and contents.
+with TemporaryDirectory(prefix="mm-windows-zip-") as tmp:
+    root = Path(tmp)
+    package_root = root / "staged"
+    (package_root / "bin").mkdir(parents=True)
+    (package_root / "empty").mkdir()
+    (package_root / "bin" / "multimodal.exe").write_bytes(b"synthetic ordinary zip fixture" * 100)
+    outputs = archive_release(root, "fixture", package_root, True, "cpu", 1)
+    assert outputs == [root / "fixture.zip"]
+    with zipfile.ZipFile(outputs[0]) as archive:
+        assert sorted(archive.namelist()) == ["bin/", "bin/multimodal.exe", "empty/"]
+        assert archive.getinfo("bin/multimodal.exe").compress_type == zipfile.ZIP_DEFLATED
+        assert archive.read("bin/multimodal.exe") == (package_root / "bin" / "multimodal.exe").read_bytes()
 
 # Runners share the DLLs that they have in common, except those that VieNeu loads by name from its own folder.
 with TemporaryDirectory(prefix="mm-shared-dlls-") as tmp:
@@ -280,3 +304,41 @@ with TemporaryDirectory() as directory:
         assert kept == ["MSVCP140.dll", "vcruntime140_1.dll"], kept
         assert (runtime.parent / name / "shared-dlls.txt").read_text() == "1/avcodec-63.dll\n"
     assert (runtime / "dlls/1/avcodec-63.dll").is_file()
+
+# A CPU runner, a CUDA runner and a runner whose binaries cannot be inspected keep distinct app-local CRT sets.
+with TemporaryDirectory() as directory:
+    root = Path(directory)
+    runtime = root / "runtime"
+    runtime.mkdir()
+    vendor = runtime / "cublas64_13.dll"
+    vendor.touch()
+    names = ("concrt140.dll", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll")
+    for runner in ("cpu", "cuda", "unknown"):
+        local = root / runner
+        local.mkdir()
+        (local / "multimodal-server.exe").touch()
+        (local / "plugin.dll").touch()
+        for dll in names:
+            (local / dll).write_bytes(b"x")
+
+    def references(path, candidates):
+        assert candidates == set(names)
+        if path.parent.name == "unknown":
+            raise ValueError("unreadable DLL table")
+        if path == vendor:
+            return {"concrt140.dll"}
+        if path.name == "multimodal-server.exe":
+            return {"msvcp140.dll"}
+        if path.name == "plugin.dll":
+            return {"vcruntime140.dll"}
+        if path.name == "msvcp140.dll":
+            return {"msvcp140_1.dll"}
+        return set()
+
+    with mock.patch("package_release.windows_dll_references", side_effect=references):
+        runners = [("cpu", {}, "cpu"), ("cuda", {}, "cuda"), ("unknown", {}, "cpu")]
+        assert prune_windows_runtime(runtime, runners, [vendor]) == 1
+    assert not (root / "cpu/concrt140.dll").exists()
+    assert (root / "cpu/msvcp140_1.dll").is_file()
+    for runner in ("cuda", "unknown"):
+        assert all((root / runner / dll).is_file() for dll in names)
