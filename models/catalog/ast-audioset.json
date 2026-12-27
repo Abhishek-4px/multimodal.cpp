@@ -158,7 +158,8 @@
       "cpu_platforms": [
         "linux-x86_64",
         "android-arm64",
-        "windows"
+        "windows",
+        "darwin-arm64"
       ],
       "backend_platforms": {
         "cuda": [

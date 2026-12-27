@@ -93,6 +93,8 @@ Q8_0 is the default denoiser precision. The text encoder and VAE use BF16. At 10
 
 On Apple silicon, Metal runs Q8_0 and Q4_K. A 512×512 picture or edit peaked at about 6.5 GB and 4 GB of process footprint, respectively. Mapped weight files add to resident memory, so use a Mac with at least 16 GB. On a 16 GB Mac, editing with a 1024×1024 output runs out of memory in Q8_0. Use Q4_K or a smaller size. See `multimodal show flux` for other precisions.
 
+When an NVIDIA card has too little memory for a request, part of the denoiser waits in system memory and is copied to the card while it runs. A tested RTX 3060 12 GB ran BF16 at 1024×1024 and a ten-reference Q8_0 edit at 512×512. A tested RTX 3070 8 GB ran Q8_0 at 1024×1024. Lent blocks need system memory, up to about 11 GB of weights in BF16 or 6 GB in Q8_0. The tested pictures matched and lending took longer.
+
 ### More memory for faster new prompts
 
 On NVIDIA GPUs, `--offload none` keeps the text encoder on the card. Without it, about 6 GB of weights are copied from system memory for every new prompt.

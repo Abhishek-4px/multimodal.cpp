@@ -21,7 +21,6 @@ GAPS = {
 
 
 
-    ("linux-arm64-cpu", "kitten-tts-2-gguf", "ternary"),
 
 
     ("linux-arm64-cpu", "moonshine-streaming-medium", "f32"),
@@ -74,31 +73,14 @@ GAPS = {
     ("macos-arm64-metal", "flux-2-klein-4b", "fp8"),
     ("macos-arm64-metal", "flux-2-klein-4b", "nvfp4"),
 
-    ("macos-arm64-metal", "kitten-tts-2-gguf", "ternary"),
 
 
     ("macos-arm64-metal", "ltx-2.5-distilled", "bf16"),
     ("macos-arm64-metal", "ltx-2.5-distilled", "q8_0"),
 
-    ("macos-arm64-metal", "moonshine-streaming-medium", "f32"),
-    ("macos-arm64-metal", "moonshine-streaming-medium", "bf16"),
-    ("macos-arm64-metal", "moonshine-streaming-medium", "f16"),
-    ("macos-arm64-metal", "moonshine-streaming-medium", "q8_0"),
 
-    ("macos-arm64-metal", "moonshine-streaming-small", "f32"),
-    ("macos-arm64-metal", "moonshine-streaming-small", "bf16"),
-    ("macos-arm64-metal", "moonshine-streaming-small", "f16"),
-    ("macos-arm64-metal", "moonshine-streaming-small", "q8_0"),
 
-    ("macos-arm64-metal", "moonshine-streaming-tiny", "f32"),
-    ("macos-arm64-metal", "moonshine-streaming-tiny", "bf16"),
-    ("macos-arm64-metal", "moonshine-streaming-tiny", "f16"),
-    ("macos-arm64-metal", "moonshine-streaming-tiny", "q8_0"),
 
-    ("macos-arm64-metal", "nemotron-3-diarization", "f32"),
-    ("macos-arm64-metal", "nemotron-3-diarization", "bf16"),
-    ("macos-arm64-metal", "nemotron-3-diarization", "f16"),
-    ("macos-arm64-metal", "nemotron-3-diarization", "q8_0"),
 
     ("macos-arm64-metal", "qwen-image-2.1-turbo", "f32"),
     ("macos-arm64-metal", "qwen-image-2.1-turbo", "f16"),
@@ -106,57 +88,24 @@ GAPS = {
     ("macos-arm64-metal", "vieneu-v3-turbo", "int8"),
     ("macos-arm64-metal", "vieneu-v3-turbo", "bf16"),
 
-    ("macos-arm64-metal", "wespeaker-resnet34-lm", "f32"),
-    ("macos-arm64-metal", "wespeaker-resnet34-lm", "f16"),
-    ("macos-arm64-metal", "wespeaker-resnet34-lm", "bf16"),
 
-    ("macos-arm64-cpu", "ast-audioset", "f32"),
-    ("macos-arm64-cpu", "ast-audioset", "f16"),
-    ("macos-arm64-cpu", "ast-audioset", "bf16"),
-    ("macos-arm64-cpu", "ast-audioset", "q8_0"),
 
-    ("macos-arm64-cpu", "cohere-transcribe-2.0", "bf16"),
-    ("macos-arm64-cpu", "cohere-transcribe-2.0", "q8_0"),
-    ("macos-arm64-cpu", "cohere-transcribe-2.0", "q4_k"),
 
-    ("macos-arm64-cpu", "cohere-transcribe-2.0-nano", "bf16"),
-    ("macos-arm64-cpu", "cohere-transcribe-2.0-nano", "q8_0"),
-    ("macos-arm64-cpu", "cohere-transcribe-2.0-nano", "q4_k"),
+
 
     ("macos-arm64-cpu", "flux-2-klein-4b", "f32"),
     ("macos-arm64-cpu", "flux-2-klein-4b", "fp8"),
     ("macos-arm64-cpu", "flux-2-klein-4b", "nvfp4"),
 
-    ("macos-arm64-cpu", "kitten-tts-2-gguf", "ternary"),
 
 
     ("macos-arm64-cpu", "ltx-2.5-distilled", "bf16"),
     ("macos-arm64-cpu", "ltx-2.5-distilled", "q8_0"),
 
-    ("macos-arm64-cpu", "moonshine-streaming-medium", "f32"),
-    ("macos-arm64-cpu", "moonshine-streaming-medium", "bf16"),
-    ("macos-arm64-cpu", "moonshine-streaming-medium", "f16"),
-    ("macos-arm64-cpu", "moonshine-streaming-medium", "q8_0"),
 
-    ("macos-arm64-cpu", "moonshine-streaming-small", "f32"),
-    ("macos-arm64-cpu", "moonshine-streaming-small", "bf16"),
-    ("macos-arm64-cpu", "moonshine-streaming-small", "f16"),
-    ("macos-arm64-cpu", "moonshine-streaming-small", "q8_0"),
 
-    ("macos-arm64-cpu", "moonshine-streaming-tiny", "f32"),
-    ("macos-arm64-cpu", "moonshine-streaming-tiny", "bf16"),
-    ("macos-arm64-cpu", "moonshine-streaming-tiny", "f16"),
-    ("macos-arm64-cpu", "moonshine-streaming-tiny", "q8_0"),
 
-    ("macos-arm64-cpu", "nemotron-3-diarization", "f32"),
-    ("macos-arm64-cpu", "nemotron-3-diarization", "bf16"),
-    ("macos-arm64-cpu", "nemotron-3-diarization", "f16"),
-    ("macos-arm64-cpu", "nemotron-3-diarization", "q8_0"),
 
-    ("macos-arm64-cpu", "nemotron-3.5-asr-streaming", "f32"),
-    ("macos-arm64-cpu", "nemotron-3.5-asr-streaming", "f16"),
-    ("macos-arm64-cpu", "nemotron-3.5-asr-streaming", "bf16"),
-    ("macos-arm64-cpu", "nemotron-3.5-asr-streaming", "q8_0"),
 
     ("macos-arm64-cpu", "qwen-image-2.1-turbo", "f32"),
     ("macos-arm64-cpu", "qwen-image-2.1-turbo", "bf16"),
@@ -165,9 +114,6 @@ GAPS = {
     ("macos-arm64-cpu", "vieneu-v3-turbo", "int8"),
     ("macos-arm64-cpu", "vieneu-v3-turbo", "bf16"),
 
-    ("macos-arm64-cpu", "wespeaker-resnet34-lm", "f32"),
-    ("macos-arm64-cpu", "wespeaker-resnet34-lm", "f16"),
-    ("macos-arm64-cpu", "wespeaker-resnet34-lm", "bf16"),
 
     ("macos-arm64-cpu", "z-image-turbo", "bf16"),
     ("macos-arm64-cpu", "z-image-turbo", "f32"),
@@ -188,37 +134,17 @@ GAPS = {
     ("android-arm64", "flux-2-klein-4b", "fp8"),
     ("android-arm64", "flux-2-klein-4b", "nvfp4"),
 
-    ("android-arm64", "kitten-tts-2-gguf", "ternary"),
 
     ("android-arm64", "ltx-2.5-distilled", "bf16"),
     ("android-arm64", "ltx-2.5-distilled", "q8_0"),
 
-    ("android-arm64", "moonshine-streaming-medium", "f32"),
-    ("android-arm64", "moonshine-streaming-medium", "bf16"),
-    ("android-arm64", "moonshine-streaming-medium", "f16"),
-    ("android-arm64", "moonshine-streaming-medium", "q8_0"),
 
-    ("android-arm64", "moonshine-streaming-small", "f32"),
-    ("android-arm64", "moonshine-streaming-small", "bf16"),
-    ("android-arm64", "moonshine-streaming-small", "f16"),
-    ("android-arm64", "moonshine-streaming-small", "q8_0"),
 
-    ("android-arm64", "moonshine-streaming-tiny", "f32"),
-    ("android-arm64", "moonshine-streaming-tiny", "bf16"),
-    ("android-arm64", "moonshine-streaming-tiny", "f16"),
-    ("android-arm64", "moonshine-streaming-tiny", "q8_0"),
 
-    ("android-arm64", "nemotron-3-diarization", "f32"),
-    ("android-arm64", "nemotron-3-diarization", "bf16"),
-    ("android-arm64", "nemotron-3-diarization", "f16"),
-    ("android-arm64", "nemotron-3-diarization", "q8_0"),
 
     ("android-arm64", "vieneu-v3-turbo", "int8"),
     ("android-arm64", "vieneu-v3-turbo", "bf16"),
 
-    ("android-arm64", "wespeaker-resnet34-lm", "f32"),
-    ("android-arm64", "wespeaker-resnet34-lm", "f16"),
-    ("android-arm64", "wespeaker-resnet34-lm", "bf16"),
 
     ("android-arm64", "z-image-turbo", "bf16"),
     ("android-arm64", "z-image-turbo", "f32"),
