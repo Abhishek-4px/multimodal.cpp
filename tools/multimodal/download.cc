@@ -1160,6 +1160,11 @@ DownloadOptions download_options(const Model& model, const Precision& precision)
   options.label = model.id + ":" + precision.tag;
   options.license_url = model.license_url;
   options.cache_key = model.id + "--" + precision.tag;
+  // Its own record, or pulling one text encoder would drop the files of another.
+  if (!precision.text_encoder.empty()) {
+    options.label += " --text-encoder " + precision.text_encoder;
+    options.cache_key += "+" + precision.text_encoder;
+  }
   options.sha256_sidecars = precision.sha256_sidecars;
   options.gated = model.gated;
   return options;
@@ -1428,6 +1433,8 @@ std::size_t remove_weights(const fs::path& home, const fs::path& files_dir, cons
     std::size_t removed = 0;
     for (const auto& old : model.manifest.at("precisions").at(precision.tag).value("aliases", std::vector<std::string>{}))
       removed += remove_files(files_dir, {}, {}, old + "--" + precision.tag, options);
+    for (const auto& [name, other] : precision.other_encoders)  // what was pulled with another text encoder
+      removed += remove_files(files_dir, other->files, {}, download_options(model, *other).cache_key, options);
     return removed + remove_files(files_dir, precision.files, {}, download_options(model, precision).cache_key, options);
   }
   // A converted precision is its own folder; runtimes beside it (converted/.setup) may be shared and stay.

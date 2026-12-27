@@ -156,6 +156,8 @@
     "Z-Image-Turbo-GGUF/z-image-turbo-q4_k.gguf": "7a62d51d881a27bc609776f28c2859f51e0f10ac",
     "Z-Image-Turbo-GGUF/z-image-turbo-q8_0.gguf": "7a62d51d881a27bc609776f28c2859f51e0f10ac",
     "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-bf16.gguf": "7a62d51d881a27bc609776f28c2859f51e0f10ac",
+    "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-q4_k.gguf": "4e6dd4ce13307da7de7ac87012e6bf100ce2fea7",
+    "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-q8_0.gguf": "4e6dd4ce13307da7de7ac87012e6bf100ce2fea7",
     "Z-Image-Turbo-GGUF/z-image-turbo-vae-bf16.gguf": "7a62d51d881a27bc609776f28c2859f51e0f10ac"
   },
   "sha256": {
@@ -463,6 +465,8 @@
     "Z-Image-Turbo-GGUF/z-image-turbo-q4_k.gguf": "5ae7498b7a9291ed6fbaa38aa54f137826284cc4cf15ccea055392279c3685b2",
     "Z-Image-Turbo-GGUF/z-image-turbo-q8_0.gguf": "5b5d3186586043c0720abb038ea7b4c46837ce0a963ae33e692ddc7a9fcceda3",
     "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-bf16.gguf": "f1a6c910272c9095d368e634c5ed9d7156fb89bd1da14e4bce3234662ed07226",
+    "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-q4_k.gguf": "43a7fa20c5e3661eb15cc494f4c61100bbdd65c1f76626ed80254cd950b787a4",
+    "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-q8_0.gguf": "1e094ebf9e77e4b693dbf517d144919e4079f740871cc3c31ccaad664f3e18b8",
     "Z-Image-Turbo-GGUF/z-image-turbo-vae-bf16.gguf": "4663b1e3df0b2ef73dea2dfced9dbd6bb9f316de54f45469254bf1dfb0dc730f",
     "layout-map.json": "0145ee4dda9ea331e871fe873564a97c657a6080abd74029ffec41a77ea0d752",
     "layout-version.txt": "ac8e54b755fb187ee51f1a17a0a6e39b83c5d64f8d69ed1098bcf6cd33e3bc29",
@@ -785,6 +789,8 @@
     "Z-Image-Turbo-GGUF/z-image-turbo-q4_k.gguf": 3468639456,
     "Z-Image-Turbo-GGUF/z-image-turbo-q8_0.gguf": 6544571616,
     "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-bf16.gguf": 8056778912,
+    "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-q4_k.gguf": 2833887520,
+    "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-q8_0.gguf": 4650545440,
     "Z-Image-Turbo-GGUF/z-image-turbo-vae-bf16.gguf": 167658976,
     "layout-map.json": 326121,
     "layout-version.txt": 55,

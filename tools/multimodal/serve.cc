@@ -166,7 +166,8 @@ bool cached(const Precision& precision, const fs::path& files_dir) {
 
 std::string pull_hint(const Model& model, const Precision& precision, const Device& device) {
   if (!precision.convert_command.empty()) return convert_command(precision, device.backend);
-  return "run multimodal pull " + model.id + ":" + precision.tag + " --device " + device.backend;
+  return "run multimodal pull " + model.id + ":" + precision.tag + " --device " + device.backend +
+         (precision.text_encoder.empty() ? "" : " --text-encoder " + precision.text_encoder);
 }
 
 class RunnerPool {
@@ -245,7 +246,7 @@ class RunnerPool {
     }
     // shortcut: --max-memory stays one total, so a processor copy takes room from a card's; split it per device
     // when that unloads models that would have fitted.
-    Slot& slot = slots_[id + ' ' + device.name + ' ' + device.visible];
+    Slot& slot = slots_[id + ' ' + precision.text_encoder + ' ' + device.name + ' ' + device.visible];
     slot.id = id;
     slot.device = device.name;
     if (!open(slot) || !slot.waiters.empty()) {
@@ -324,7 +325,8 @@ class RunnerPool {
       try {
         const auto dir = options_.home / "runners";
         fs::create_directories(dir);
-        const auto path = dir / (config_prefix_ + model.id + "-" + precision.tag + "-" + device.backend +
+        const auto te = precision.text_encoder.empty() ? "" : "-te-" + precision.text_encoder;
+        const auto path = dir / (config_prefix_ + model.id + "-" + precision.tag + te + "-" + device.backend +
                                  std::to_string(device.index) + (device.visible.empty() ? "" : "-only") + ".json");
         auto config = runner_config(model, precision, device.backend, files);
         const int index = device.visible.empty() ? device.index : 0;  // a runner that sees one GPU counts it as 0
@@ -790,9 +792,14 @@ class PullQueue {
   explicit PullQueue(fs::path files_dir)
       : files_dir_(std::move(files_dir)), worker_([this](StopToken stop) { work(stop); }) {}
 
+  // A download's name: model:precision, and the text encoder when it is not the precision's own.
+  static std::string job_key(const Model& model, const Precision& precision) {
+    return model.id + ":" + precision.tag + (precision.text_encoder.empty() ? "" : "+" + precision.text_encoder);
+  }
+
   // Starts a download, or joins the one already waiting or running.
   json start(const Model& model, const Precision& precision) {
-    const auto key = model.id + ":" + precision.tag;
+    const auto key = job_key(model, precision);
     const auto total = download_size(precision.files);
     std::lock_guard lock(mutex_);
     Job& job = jobs_[key];
@@ -1465,7 +1472,8 @@ ForwardRequest generic_request(const httplib::Request& request, const Model& mod
         static constexpr std::array accepted{"model", "task", "prompt", "inputs", "params", "device", "preview"};
         for (const auto& [key, value] : body.items()) {
             const bool no_effect = value.is_null() || key == "user" || (key == "stream" && value == false) ||
-                                   (key == "n" && value == 1) || (key == "response_format" && value == "b64_json");
+                                   (key == "n" && value == 1) || (key == "response_format" && value == "b64_json") ||
+                                   (key == "text_encoder" && model.kind == "image" && !model.text_encoders.empty());
             if (!no_effect && std::find(accepted.begin(), accepted.end(), key) == accepted.end())
                 invalid_proxy_input("'" + key + "' is not a field of this request",
                                     "send settings in params and files in inputs; see GET /v1/models/" + model.id);
@@ -1653,6 +1661,17 @@ void add_form_field(ForwardRequest& forward, const std::string& name, const std:
                     httplib::detail::serialize_multipart_formdata_item_end() + finish;
 }
 
+// The text_encoder field of a picture request, in a form or a JSON body.
+std::string encoder_field(const httplib::Request& request) {
+    if (request.is_multipart_form_data())
+        return request.has_file("text_encoder") ? request.get_file_value("text_encoder").content : std::string();
+    const auto body = json::parse(request.body, nullptr, false);
+    const auto found = body.is_object() ? body.find("text_encoder") : body.end();
+    if (!body.is_object() || found == body.end() || found->is_null()) return {};
+    if (!found->is_string()) invalid_proxy_input("text_encoder must be a name", "see the model at multimodal show");
+    return found->get<std::string>();
+}
+
 ForwardRequest map_request(const httplib::Request& request, const Model& model, const Precision& precision, bool phone) {
     if (request.path == "/v1/generate") return generic_request(request, model, precision, phone);
     const std::string_view path = request.path;
@@ -1720,6 +1739,7 @@ ForwardRequest map_request(const httplib::Request& request, const Model& model, 
                                                            : proxy_json(request);
     body["model"] = model.server_model;
     body.erase("device");
+    body.erase("text_encoder");  // chose the runner
     if (const auto voice = speech ? saved_for(request, model, body) : std::nullopt) {
         const auto copied = voice_fields(model);
         body.erase("voice");
@@ -2827,7 +2847,7 @@ json run_settings(const CliOptions& options) {
   // The time of the file tells a new build of the same version from the server's.
   const auto built = static_cast<std::int64_t>(fs::last_write_time(program, unknown).time_since_epoch().count());
   return {{"version", MM_VERSION}, {"program", utf8(program)}, {"built", built},
-          {"offload", offload_value(options.offload)}, {"threads", options.threads},
+          {"offload", offload_value(options.offload)}, {"threads", options.threads}, {"text_encoder", options.text_encoder},
           {"environment", environment_digest()}};
 }
 
@@ -2858,7 +2878,7 @@ std::optional<int> local_server(const CliOptions& options, const fs::path& home,
       }
       const auto held = server.value("device", std::string());
       // An iPhone is left out first: select_device() would set up this command for the phone.
-      if (differs("offload") || differs("threads") || differs("environment") ||
+      if (differs("offload") || differs("threads") || differs("text_encoder") || differs("environment") ||
           (!held.empty() && (iphone::requested(held) || select_device(held, &model, tag).name != device.name))) {
         why += " was started with other settings";
         continue;
@@ -2931,6 +2951,11 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
       quantity(args.max_memory, "--max-memory",
                {{"", 1}, {"GB", 1 / gib_in_gb}, {"GIB", 1}, {"MB", 0.001 / gib_in_gb}, {"MIB", 1.0 / 1024}}, "24GB");
   const auto allowed = allowed_models(catalog, args.models);
+  if (const auto models = catalog.all(); !args.text_encoder.empty() && std::none_of(models.begin(), models.end(), [&](const Model* model) {
+        return (allowed.empty() || allowed.contains(model->id)) &&
+               std::ranges::find(model->text_encoders, args.text_encoder) != model->text_encoders.end();
+      }))
+    throw CliError(1, "no served model has the text encoder '" + args.text_encoder + "'", "see: multimodal show <model>");
   const auto offload = offload_value(args.offload);
   const auto home = multimodal_home();
   const auto files_dir = release_files_dir(home);
@@ -3087,8 +3112,9 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
   };
   // Where a request runs: the device it names, or the one that serve was started with. An explicit --device is a hard
   // limit, and naming the device that is used anyway means the same copy of the model.
-  const auto device_for = [&](const std::string& asked, const Model* model, std::string_view tag = {}) {
-    auto usual = select_device(args.device, model, tag);
+  const auto device_for = [&](const std::string& asked, const Model* model, std::string_view tag = {},
+                              std::string_view encoder = {}) {
+    auto usual = select_device(args.device, model, tag, encoder);
     if (asked.empty()) return usual;
     try {
       // select_device() must not see an iPhone that a request names: it sets the target platform of the process.
@@ -3164,6 +3190,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
                     {"pulled_precisions", std::move(pulled)}, {"precisions", std::move(precisions)},
                     {"device", device.name}, {"devices", std::move(devices)},
                     {"license", model->license}, {"gated", model->gated}};
+      if (!model->text_encoders.empty()) entry["text_encoders"] = model->text_encoders;
       try {
         entry["default_precision"] = select_precision(*model, "", device).tag;
       } catch (const CliError&) {
@@ -3249,8 +3276,10 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
   const auto select = [&](const httplib::Request& req, std::string_view selector, const std::string& asked,
                           std::shared_ptr<RunnerPool::Lease> session = {}) -> PendingRequest {
     const auto [model, tag] = named(selector);
-    auto device = device_for(asked, model, tag);
-    const auto& precision = select_precision(*model, tag, device);
+    auto encoder = model->kind == "image" ? encoder_field(req) : std::string();
+    if (encoder.empty() && !model->text_encoders.empty()) encoder = args.text_encoder;  // the server's own
+    auto device = device_for(asked, model, tag, encoder);
+    const auto& precision = select_text_encoder(*model, select_precision(*model, tag, device), encoder);
     check_phone_precision(*model, precision, device, model->id);
     // A runner this CPU cannot run is refused with that reason, not as a model to pull.
     if (!asked.empty() || !cpu_can_run(precision.runner, device.backend))
@@ -3468,15 +3497,17 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
   };
   // Like the CLI: `rm` takes any precision that is named, `pull` only one that runs on this device.
   const auto managed = [&](const std::string& selector, bool pull,
-                           const std::string& asked = {}) -> std::pair<const Model*, const Precision*> {
+                           const std::string& asked = {},
+                           const std::string& encoder = {}) -> std::pair<const Model*, const Precision*> {
     const auto [model, tag] = named(selector);
-    const auto device = device_for(asked, model, tag);
+    const auto device = device_for(asked, model, tag, encoder);
     if (!device.phone.empty()) {
       throw ServeError{400, "models on the iPhone cannot be managed over HTTP",
                        "run multimodal pull or multimodal rm with --device iphone", "management_disabled"};
     }
     const auto found = model->precisions.find(std::string(tag));
-    const auto& precision = !pull && found != model->precisions.end() ? found->second : select_precision(*model, tag, device);
+    const auto& listed = !pull && found != model->precisions.end() ? found->second : select_precision(*model, tag, device);
+    const auto& precision = select_text_encoder(*model, listed, encoder);
     request_log.model = model->id + ":" + precision.tag;
     if (pull) {
       check_architecture(*model, precision, device, model->id);
@@ -3511,7 +3542,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
       allow_management(req);
       std::string device;
       const auto selector = request_model(req, &device);
-      const auto [model, precision] = managed(selector, true, device);
+      const auto [model, precision] = managed(selector, true, device, encoder_field(req));
       json_response(res, 202, pulls.start(*model, *precision));
     });
   });
@@ -3520,8 +3551,8 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
       allow_management(req);
       std::string device;
       const auto selector = request_model(req, &device);
-      const auto [model, precision] = managed(selector, false, device);
-      json_response(res, 202, pulls.cancel(model->id + ":" + precision->tag));
+      const auto [model, precision] = managed(selector, false, device, encoder_field(req));
+      json_response(res, 202, pulls.cancel(PullQueue::job_key(*model, *precision)));
     });
   });
   server.Delete(R"(/v1/models/([^/]+))", [&](const httplib::Request& req, httplib::Response& res) {

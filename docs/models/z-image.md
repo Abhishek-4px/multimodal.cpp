@@ -73,6 +73,8 @@ cropped around its centre.
 
 ### Precision
 
+The text encoder defaults to BF16. Use `--text-encoder q8_0` or `--text-encoder q4_k` to select a smaller encoder independently of the transformer precision. Output can differ with the encoder.
+
 By default, two shortcuts that change rounding are on:
 
 - GeForce RTX 30, 40 and 50 cards add up the transformer's `bf16` and `f16` matrix products in F16 partial sums (FP32 beyond

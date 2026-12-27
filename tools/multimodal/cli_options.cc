@@ -672,6 +672,7 @@ CliOptions parse_cli(int argc, char** argv) {
       if (list && !iphone::requested(options.device)) usage("list accepts only --device iphone[:UDID]");
     }
     else if (!literal && (run || listen || serve) && arg == "--offload") options.offload = next();
+    else if (!literal && (run || serve || options.command == "pull") && arg == "--text-encoder") options.text_encoder = next();
     else if (!literal && run && (arg == "-o" || arg == "--output")) options.output = next();
     else if (!literal && run && arg == "--task") options.task = next();
     else if (!literal && run && arg == "--stream") options.stream = true;
@@ -734,7 +735,8 @@ bool fits_main_memory(const Precision& precision) {
 
 }  // namespace
 
-Device select_device(const std::string& requested, const Model* model, std::string_view tag) {
+Device select_device(const std::string& requested, const Model* model, std::string_view tag,
+                     std::string_view text_encoder) {
   const std::string build = build_backend();
   Device result;
   if (iphone::requested(requested)) {
@@ -766,7 +768,8 @@ Device select_device(const std::string& requested, const Model* model, std::stri
       const auto asked = model->precisions.find(tag.empty() ? default_precision(*model, "cpu") : std::string(tag));
       if (asked != model->precisions.end() && contains(asked->second.backends, "cpu")) {
         const bool missing = !tag.empty() && !contains(asked->second.backends, build);
-        if ((missing || gpu_too_old(*model, build)) && fits_main_memory(asked->second)) {
+        const auto* selected = with_text_encoder(asked->second, text_encoder);
+        if ((missing || gpu_too_old(*model, build)) && fits_main_memory(selected ? *selected : asked->second)) {
           result.backend = "cpu";
           result.cpu_reason = missing ? "it has no " + device_name(build) + " version" : "this GPU cannot run it";
         }
@@ -962,6 +965,12 @@ bool runs_here(const Model& model, const Precision& precision, const std::string
     return false;
   }
   return runs_on(precision, device);
+}
+
+const Precision& select_text_encoder(const Model& model, const Precision& precision, const std::string& name) {
+  if (const auto* found = with_text_encoder(precision, name)) return *found;
+  usage(model.id + " has no text encoder '" + name + "'",
+        model.text_encoders.empty() ? "leave out the text encoder" : "choose one of: " + joined(model.text_encoders));
 }
 
 const Precision& select_precision(const Model& model, std::string_view tag, const Device& device,

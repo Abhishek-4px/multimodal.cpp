@@ -159,7 +159,8 @@ class Mirror(ThreadingHTTPServer):
 
 class Router:
     def __init__(self, cli, runner, release, state, args, missing=(), crash="", pressure="", queue_limit=None, server_config=None,
-                 configured="flux", mirror=False, gpus=False, old_card=False, driver=None, card_mib=None, video_gb=None, preview_fixture=False):
+                 configured="flux", mirror=False, gpus=False, old_card=False, driver=None, card_mib=None, video_gb=None,
+                 preview_fixture=False, text_encoder=False):
         self.cli = cli
         self.state = state
         self.catalog = state / "catalog"
@@ -173,6 +174,21 @@ class Router:
             preview_model.update(id="flux-3-image-klein", name="flux-3-image-klein", server_model="flux-3-image-klein", aliases=[])
             preview_model["precisions"]["q8_0"]["aliases"] = []
             (self.catalog / "flux-3-image-klein.json").write_text(json.dumps(preview_model), encoding="utf-8")
+        if text_encoder:
+            path = self.catalog / "flux.json"
+            manifest = json.loads(path.read_text())
+            base = "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-bf16.gguf"
+            compact = "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-q4_k.gguf"
+            manifest["text_encoders"] = {"bf16": {"file": base, "memory_gb": 7.5},
+                                         "q4_k": {"file": compact, "memory_gb": 2.6}}
+            manifest["precisions"]["q8_0"]["files"].append(base)
+            manifest["precisions"]["q8_0"]["server_config"]["assets"] = {
+                "text": "$file:" + base, "tokenizer": "$file:" + base}
+            path.write_text(json.dumps(manifest))
+            for asset in (base, compact):
+                file = self.files / asset
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(b"fake GGUF")
         if queue_limit is not None:
             path = self.catalog / f"{VOICE}.json"
             manifest = json.loads(path.read_text())
@@ -545,6 +561,17 @@ def routing(router):
     ):
         expect_error(router.request("/v1/generate", body), 400)
     print("Catalog, lazy start, warm reuse, JSON and multipart routes, and readable errors passed")
+
+
+def generic_text_encoder(router):
+    request = {"model": "flux:q8_0", "prompt": "a kite", "text_encoder": "q4_k"}
+    result = expect_ok(router.request("/v1/generate", request))
+    assert result["route"] == IMAGES and "text_encoder" not in result["request"], result
+    assert result["request"]["prompt"] == "a kite", result
+    err = expect_error(router.request("/v1/generate", {**request, "text_encoder": "unknown"}), 400)
+    assert "text encoder" in err["message"], err
+    err = expect_error(router.request("/v1/generate", {"model": "ltx", "prompt": "flowers", "text_encoder": "q4_k"}), 400)
+    assert "'text_encoder' is not a field" in err["message"], err
 
 
 def idle(router):
@@ -2720,6 +2747,7 @@ def main():
         "image_form": (image_form, [], {}),
         "share_device": (share_device, [], {}),
         "share_device_budget": (share_device_budget, ["--max-memory", "5GB"], {}),
+        "generic_text_encoder": (generic_text_encoder, [], {"text_encoder": True}),
         "load_option": (load_option, [], h3),
         "h3_budget": (lambda router: h3_budget(router, {"offload": "auto"}), [], h3),
         "h3_budget_given": (lambda router: h3_budget(router, {"offload": {"device_budget_mib": 14336}}), ["--max-memory", "14GiB"], h3),

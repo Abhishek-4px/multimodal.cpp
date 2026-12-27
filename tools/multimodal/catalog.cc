@@ -33,6 +33,11 @@ bool contains(const std::vector<std::string>& values, std::string_view value) {
   return std::find(values.begin(), values.end(), value) != values.end();
 }
 
+bool phone_files_cached(const Precision& precision, const std::set<std::string>& files) {
+  return !precision.files.empty() &&
+         std::ranges::all_of(precision.files, [&](const auto& file) { return files.contains(file); });
+}
+
 std::string join(const std::vector<std::string>& values, std::string_view separator = ", ") {
   std::string out;
   for (const auto& value : values) {
@@ -83,6 +88,53 @@ std::string host_python(std::string command) {
   if (command.starts_with("python3 ")) command.erase(6, 1);
 #endif
   return command;
+}
+
+void replace_string(json& value, const std::string& from, const std::string& to) {
+  if (value.is_object() || value.is_array()) {
+    for (auto& item : value) replace_string(item, from, to);
+  } else if (value.is_string() && value.get_ref<const std::string&>() == from) {
+    value = to;
+  }
+}
+
+// text_encoders: {name: {file, memory_gb of its weights}}. A precision's own is the one whose file it lists; a copy of
+// the precision lists another file instead, and needs that much more or less memory.
+void add_text_encoders(Model& model, const json& encoders) {
+  if (!encoders.is_object()) throw std::runtime_error("text_encoders must be an object");
+  for (const auto& [name, encoder] : encoders.items()) model.text_encoders.push_back(name);
+  for (auto& [tag, precision] : model.precisions) {
+    for (const auto& [own, mine] : encoders.items()) {
+      const auto file = mine.at("file").get<std::string>();
+      if (!contains(precision.files, file)) continue;
+      std::map<std::string, std::shared_ptr<const Precision>, std::less<>> others;
+      precision.default_encoder = own;
+      for (const auto& [name, theirs] : encoders.items()) {
+        if (name == own) continue;
+        const auto other = theirs.at("file").get<std::string>();
+        const double more = theirs.at("memory_gb").get<double>() - mine.at("memory_gb").get<double>();
+        auto copy = std::make_shared<Precision>(precision);
+        copy->text_encoder = name;
+        std::replace(copy->files.begin(), copy->files.end(), file, other);
+        replace_string(copy->server_config, "$file:" + file, "$file:" + other);
+        if (copy->memory_gb > 0) {
+          if (copy->memory_gb + more > 0) copy->memory_gb += more;
+          copy->memory_gb_source = "estimate";
+        }
+        for (auto& [backend, peak] : copy->memory_by_backend) {
+          // Metal's measured process footprint uses mapped text weights; subtracting their file size can make it negative.
+          // Retain the baseline when a file-size delta cannot estimate both the peak and any minimum.
+          if (backend != "metal" && peak.gb + more > 0 && (peak.minimum_gb <= 0 || peak.minimum_gb + more > 0)) {
+            peak.gb += more;
+            if (peak.minimum_gb > 0) peak.minimum_gb += more;
+          }
+          peak.source = "estimate";
+        }
+        others.emplace(name, std::move(copy));
+      }
+      precision.other_encoders = std::move(others);
+    }
+  }
 }
 
 Model load_model(const std::filesystem::path& path) {
@@ -253,6 +305,7 @@ Model load_model(const std::filesystem::path& path) {
     }
     model.precisions.emplace(tag, std::move(precision));
   }
+  add_text_encoders(model, doc.value("text_encoders", json::object()));
   model.manifest = std::move(doc);
   return model;
 }
@@ -594,6 +647,43 @@ unsigned cgroup_cpus(unsigned cpus, const std::filesystem::path& system_root) {
     }
   } while (std::getline(groups, line));
   return cpus;
+}
+
+const Precision* with_text_encoder(const Precision& precision, std::string_view name) {
+  if (name.empty() || name == precision.default_encoder) return &precision;
+  const auto found = precision.other_encoders.find(name);
+  return found == precision.other_encoders.end() ? nullptr : found->second.get();
+}
+
+bool phone_precision_cached(const Precision& precision, const std::set<std::string>& files) {
+  return phone_files_cached(precision, files) || std::ranges::any_of(precision.other_encoders, [&](const auto& other) {
+    return phone_files_cached(*other.second, files);
+  });
+}
+
+std::vector<std::string> unshared_phone_files(const Catalog& catalog, const Model& model, const Precision& precision,
+                                             const std::set<std::string>& files) {
+  std::set<std::string> removable;
+  const auto collect = [&](const Precision& pack) {
+    for (const auto& file : pack.files)
+      if (files.contains(file)) removable.insert(file);
+  };
+  collect(precision);
+  for (const auto& [name, other] : precision.other_encoders) collect(*other);
+
+  // One complete pack is enough to keep its files, even if that precision's default encoder is absent.
+  const auto protect = [&](const Precision& pack) {
+    if (phone_files_cached(pack, files))
+      for (const auto& file : pack.files) removable.erase(file);
+  };
+  for (const auto* other : catalog.all()) {
+    for (const auto& [tag, pack] : other->precisions) {
+      if (other == &model && tag == precision.tag) continue;
+      protect(pack);
+      for (const auto& [name, variant] : pack.other_encoders) protect(*variant);
+    }
+  }
+  return {removable.begin(), removable.end()};
 }
 
 std::uint64_t cgroup_ram(std::uint64_t bytes, const std::filesystem::path& system_root) {
@@ -964,6 +1054,7 @@ std::string render_show(const Model& model) {
       {"Runner", join(runners(model))}, {"Tasks", join(model.tasks)}};
   if (!model.aliases.empty()) details.push_back({"Aliases", join(model.aliases)});
   if (!model.license_url.empty()) details.push_back({"License URL", model.license_url});
+  if (!model.text_encoders.empty()) details.push_back({"Text encoders", join(model.text_encoders) + " (--text-encoder)"});
   table(out, details);
 
   out << "\nPRECISIONS\n";

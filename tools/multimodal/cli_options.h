@@ -23,6 +23,7 @@ struct Assignment {
 
 struct CliOptions {
   std::string command, model, positional, output, device, offload, task;
+  std::string text_encoder;  // --text-encoder
   bool has_positional = false;
   std::string host = "127.0.0.1", mic;
   std::vector<std::string> allow_origins;  // pages besides loopback ones that may use `serve`
@@ -62,7 +63,8 @@ std::filesystem::path utf8_path(std::string_view value);
 std::string utf8(const std::filesystem::path& path);
 // tag (a requested precision) matters for --device iphone, which uses the phone's CPU for CPU-only precisions, and with
 // no --device on a GPU that cannot run the model or that precision, which leaves it to the CPU if main memory holds it.
-Device select_device(const std::string& requested, const Model* model = nullptr, std::string_view tag = {});
+Device select_device(const std::string& requested, const Model* model = nullptr, std::string_view tag = {},
+                     std::string_view text_encoder = {});
 // Each GPU (cuda:N, rocm:N or metal) that this package can use, then "cpu". Asked until the drivers answer.
 std::vector<Choice> device_choices();
 // The device that a request names, which has to be one of device_choices().
@@ -76,6 +78,8 @@ json system_info(const Device& device, const std::filesystem::path& home);
 // serve's budget without --max-memory, in GiB, for a server that was started with --device `requested` (empty: none).
 double default_max_memory(const std::string& requested);
 json offload_value(const std::string& value);
+// --text-encoder and the text_encoder request field: the precision with that text encoder, or an error naming them.
+const Precision& select_text_encoder(const Model& model, const Precision& precision, const std::string& name);
 const Precision& select_precision(const Model& model, std::string_view precision, const Device& device,
                                   std::string_view display_id = {});
 // --device iphone: a CPU-only precision of a model that has Metal precisions has no runner in the iPhone app.
