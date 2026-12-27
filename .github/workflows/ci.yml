@@ -20,17 +20,17 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
       - run: sudo apt-get update && sudo apt-get install -y ninja-build libboost-dev nlohmann-json3-dev libpng-dev python3-numpy
       - run: cmake --preset cpu
-      - run: cmake --build --preset cpu --parallel 2
+      - run: cmake --build --preset cpu --parallel 4
       - run: python3 -m unittest tests.test_sano_pack_to_gguf
       - run: python3 verify/models.py --selftest
-      - run: ctest --preset cpu
+      - run: ctest --preset cpu -j 4
       - run: python3 -m unittest tests.test_flux_pack tests.test_wan_pack tests.test_kt2n_to_gguf tests.test_vieneu_rust_build
       - run: python3 -m unittest tests.test_kyutai_to_gguf tests.test_kyutai_ready_pack
       - run: python3 -m unittest tests.test_vieneu_to_gguf
       - run: python3 -m unittest tests.test_mithi_pack_to_gguf
       - run: cmake --preset cpu -B build/stub -DMM_MODELS=stub
-      - run: cmake --build build/stub --parallel 2
-      - run: ctest --test-dir build/stub --output-on-failure
+      - run: cmake --build build/stub --parallel 4
+      - run: ctest --test-dir build/stub --output-on-failure -j 4
 
   sanitizers:
     # AddressSanitizer with UBSan, and ThreadSanitizer, over the tests that need no model files: the command line,
@@ -49,7 +49,7 @@ jobs:
       - run: sudo sysctl vm.mmap_rnd_bits=28
       - run: cmake --preset ${{ matrix.preset }}
       - run: cmake --build build/${{ matrix.preset }} --parallel 4
-      - run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure --timeout 300
+      - run: ctest --test-dir build/${{ matrix.preset }} --output-on-failure --timeout 300 -j 4
         env:
           ASAN_OPTIONS: log_path=${{ github.workspace }}/sanitizer-report
           TSAN_OPTIONS: log_path=${{ github.workspace }}/sanitizer-report
@@ -133,7 +133,7 @@ jobs:
           }
       - run: cmake --preset windows-cpu -DCMAKE_TOOLCHAIN_FILE="$env:RUNNER_TEMP/vcpkg/scripts/buildsystems/vcpkg.cmake"
       - run: cmake --build --preset windows-cpu --parallel 2
-      - run: ctest --preset windows-cpu
+      - run: ctest --preset windows-cpu -j 4
 
   cohere:
     # Cohere Transcribe 2.0: the runner, multimodal-cli and vc-gguf-quantize against the shared ggml SDK on
@@ -187,6 +187,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build libboost-dev nlohmann-json3-dev
           if [[ ${{ matrix.name }} == linux-arm64 ]]; then sudo apt-get install -y gcc-14 g++-14; fi
+          if [[ ${{ matrix.name }} == linux-x64 ]]; then sudo apt-get install -y libicu-dev libpng-dev; fi
       - name: Install macOS build dependencies
         if: runner.os == 'macOS'
         env:
@@ -237,6 +238,9 @@ jobs:
           git -C build/ggml-source apply "$PWD/tools/ggml_cpu_attention_tiles.patch"
           git -C build/ggml-source apply "$PWD/tools/ggml_amx_buffer_free.patch"
           git -C build/ggml-source apply "$PWD/tools/ggml_arm_bf16.patch"
+          if [[ '${{ matrix.name }}' == linux-x64 ]]; then
+            git -C build/ggml-source apply "$PWD/tools/ggml_cpu_type_traits.patch"
+          fi
           if [[ $RUNNER_OS == macOS ]]; then
             git -C build/ggml-source apply "$PWD/tools/ggml_metal_on_demand.patch" "$PWD/tools/ggml_metal_report_failure.patch"
           fi
@@ -273,10 +277,23 @@ jobs:
             config=(-C Release)
             export PATH="$PWD/build/ggml-sdk/bin:$PATH"
           fi
-          ctest --test-dir build/cohere "${config[@]}" -R 'cohere|mm_ast|mm_ggml|mm_moonshine|mm_kitten_text_numbers|wespeaker' --no-tests=error --output-on-failure
+          ctest --test-dir build/cohere "${config[@]}" -R 'cohere|mm_ast|mm_ggml|mm_moonshine|mm_kitten_text_numbers|wespeaker|mm_sha256' --no-tests=error --output-on-failure
       - name: Test the Linux GGUF quantizer
         if: runner.os == 'Linux'
         run: ctest --test-dir build/cohere -R '^gguf_quantize$' --no-tests=error --output-on-failure
+      - name: Test image server CPU fixtures
+        if: matrix.name == 'linux-x64'
+        run: |
+          cmake --preset cpu -B build/image-server-tests -DMM_MODELS=stub -DCMAKE_PREFIX_PATH="$PWD/build/ggml-sdk" \
+            -DMM_SERVER_WITH_QWEN_IMAGE_21=ON -DMM_SERVER_WITH_FLUX_IMAGE_3=ON -DMM_SERVER_WITH_MINIMAX_H3_IMAGE=ON
+          cmake --build build/image-server-tests --parallel 4 --target \
+            mm_image_settings_test mm_qwen_image_cpu_weights_test mm_qwen_image_prefix_test \
+            mm_flux2_klein_test mm_flux_cpu_q8_test mm_flux_fused_block_test mm_flux_conditioning_test \
+            mm_minimax_h3_weights_test mm_phase_memory_test
+          # The SDK's dynamic CPU backends are discovered beside the test executables.
+          cp -- build/ggml-sdk/bin/libggml-cpu-*.so build/image-server-tests/bin/
+          ctest --test-dir build/image-server-tests -j 4 --no-tests=error --output-on-failure \
+            -R '^(image_settings|qwen_image_cpu_weights|qwen_image_prefix|flux2_klein|flux_cpu_q8|flux_fused_block|flux_conditioning|minimax_h3_weights|phase_memory)$'
       - name: Compile the KittenTTS 2 engine on this ggml
         if: runner.os != 'Windows'
         run: |

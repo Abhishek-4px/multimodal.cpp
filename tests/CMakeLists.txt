@@ -43,6 +43,7 @@ mm_add_test(mm_words_test SOURCES words_test.cc LIBS mm_core_iface LABELS cpu)
 mm_add_test(mm_mic_list_test SOURCES mic_list_test.cc LABELS cpu)
 mm_add_test(mm_wan_unipc_test SOURCES wan_unipc_test.cc LABELS cpu)
 target_include_directories(mm_wan_unipc_test PRIVATE "${PROJECT_SOURCE_DIR}/tools")
+mm_add_test(mm_sha256_test SOURCES sha256_test.cc LABELS cpu)
 mm_add_test(mm_nemotron_diar_cache_test SOURCES nemotron_diar_cache_test.cc ../models/nemotron_diar/speaker_cache.cc
   ../models/nemotron_diar/turns.cc LABELS cpu)
 # The Lite engine's int8 GEMM with channel counts that leave a partial vector block, on both copies of the engine and
@@ -245,6 +246,9 @@ if(Python3_Interpreter_FOUND)
       add_test(NAME multimodal_listen COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/cli_frontend/listen.py"
         "$<TARGET_FILE:multimodal>" "$<TARGET_FILE:multimodal-server>")
       set_tests_properties(multimodal_listen PROPERTIES LABELS cpu TIMEOUT 60)
+      if(MM_SANITIZE STREQUAL "thread")
+        set_tests_properties(multimodal_listen PROPERTIES RUN_SERIAL TRUE COST 250)
+      endif()
     endif()
   endif()
   if(TARGET multimodal-server AND TARGET mm_model_stub AND NOT CMAKE_CROSSCOMPILING)
@@ -253,7 +257,9 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(mm_asr_text PROPERTIES LABELS cpu TIMEOUT 120)
     add_test(NAME mm_asr_stream_times COMMAND Python3::Interpreter
       "${CMAKE_CURRENT_SOURCE_DIR}/asr_stream_times.py" "$<TARGET_FILE:multimodal-server>")
-    set_tests_properties(mm_asr_stream_times PROPERTIES LABELS cpu TIMEOUT 300)  # about 110 s under ThreadSanitizer
+    # About 110 s under ThreadSanitizer, where a request takes up to 8 of the 10 s it is given: run it alone, and
+    # first under ctest -j (before anything else is running).
+    set_tests_properties(mm_asr_stream_times PROPERTIES LABELS cpu TIMEOUT 300 RUN_SERIAL TRUE COST 300)
     add_test(NAME mm_speech_slow_reader COMMAND Python3::Interpreter
       "${CMAKE_CURRENT_SOURCE_DIR}/speech_slow_reader.py" "$<TARGET_FILE:multimodal-server>")
     set_tests_properties(mm_speech_slow_reader PROPERTIES LABELS cpu TIMEOUT 60)

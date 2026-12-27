@@ -324,12 +324,15 @@ int main(int argc, char** argv) {
 #endif
     {
       const auto system_root = std::filesystem::absolute("cgroup-test");
-      const auto cpus_with = [&](const std::map<std::string, std::string>& files) {
+      const auto write_groups = [&](const std::map<std::string, std::string>& files) {
         std::filesystem::remove_all(system_root);
         for (const auto& [name, text] : files) {
           std::filesystem::create_directories((system_root / name).parent_path());
           std::ofstream(system_root / name) << text << '\n';
         }
+      };
+      const auto cpus_with = [&](const std::map<std::string, std::string>& files) {
+        write_groups(files);
         return mm::cgroup_cpus(64, system_root);
       };
       const std::string self = "proc/self/cgroup", v2 = "sys/fs/cgroup/", v1 = "sys/fs/cgroup/cpu/";
@@ -347,6 +350,32 @@ int main(int argc, char** argv) {
                          {v1 + "a/cpu.cfs_period_us", "100000"}}) == 64, "a cpuset group is not a CPU limit");
       require(cpus_with({{self, "4:cpuacct,cpu:/docker/x"}, {v1 + "cpu.cfs_quota_us", "-1"},
                          {v1 + "cpu.cfs_period_us", "100000"}}) == 64, "a cgroup v1 quota of -1 is not a limit");
+      const auto ram_with = [&](const std::map<std::string, std::string>& files, std::uint64_t ram = 16384) {
+        write_groups(files);
+        return mm::cgroup_ram(ram, system_root);
+      };
+      const std::string memory_v1 = "sys/fs/cgroup/memory/";
+      require(ram_with({{self, "0::/a.slice/b.service"}, {v2 + "a.slice/b.service/memory.max", "8192"},
+                        {v2 + "a.slice/memory.max", "4096"}, {v2 + "memory.max", "max"}}) == 4096,
+              "a nested v2 memory limit must also respect its ancestors");
+      require(ram_with({{self, "0::/a/b"}, {v2 + "a/b/memory.max", "2048"},
+                        {v2 + "a/memory.max", "4096"}, {v2 + "memory.max", "8192"}}) == 2048,
+              "a tighter v2 leaf limit must count");
+      require(ram_with({{self, "0::/docker/hidden"}, {v2 + "memory.max", "4096"}}, 0) == 4096,
+              "a mount-root limit can supply the budget when physical RAM is unknown");
+      require(ram_with({{self, "4:memory,cpu:/a/b"}, {memory_v1 + "a/b/memory.limit_in_bytes", "8192"},
+                        {memory_v1 + "a/memory.limit_in_bytes", "4096"},
+                        {memory_v1 + "memory.limit_in_bytes", "9223372036854771712"}}) == 4096,
+              "an exact v1 memory controller must count its ancestor limit");
+      require(ram_with({{self, "7:memory_other:/a"}, {memory_v1 + "a/memory.limit_in_bytes", "4096"},
+                        {memory_v1 + "memory.limit_in_bytes", "-1"}}) == 16384,
+              "a similar controller name and the v1 unlimited value must not constrain RAM");
+      require(ram_with({{self, "0::/a/b"}, {v2 + "a/b/memory.max", "4096x"},
+                        {v2 + "a/memory.max", "8192 1"}, {v2 + "memory.max", "max"},
+                        {memory_v1 + "memory.limit_in_bytes", "9223372036854771712"}}, 0) == 0,
+              "malformed and unlimited values must leave unknown RAM unknown");
+      require(ram_with({{memory_v1 + "memory.limit_in_bytes", "32768"}}) == 16384,
+              "a cgroup limit above physical RAM must not increase RAM");
       std::filesystem::remove_all(system_root);
     }
     for (const char* tag : {"bf16", "f16", "f32"}) {
@@ -529,6 +558,7 @@ int main(int argc, char** argv) {
       mm::override_cpu_platform(platform);
       const auto there = mm::Catalog::load(argv[1]);
       mm::override_cpu_platform("");
+      const auto& z_image = find(there, "z-image-turbo");
       for (const std::string tag : {"bf16", "f32", "f16", "q8_0", "q4_k"}) {
         auto expected = std::vector<std::string>{};
         if (platform == "linux-x86_64") expected = {"cpu", "cuda", "rocm"};
@@ -543,11 +573,28 @@ int main(int argc, char** argv) {
           expected = {"cpu"};
           if (tag != "f32") expected.push_back("cuda");  // f32 does not load on a 24 GB card
         }
-        require(find(there, "z-image-turbo").precisions.at(tag).backends == expected,
+        require(z_image.precisions.at(tag).backends == expected,
                 "Z-Image " + tag + " offers the wrong backends on " + platform);
       }
+      for (const auto& [tag, linux_peak, generic_peak] :
+           {std::tuple{std::string("bf16"), 21.6, 20.0}, std::tuple{std::string("f16"), 21.6, 20.0},
+            std::tuple{std::string("f32"), 33.1, 36.0}}) {
+        const auto& precision = z_image.precisions.at(tag);
+        if (platform == "linux-x86_64") {
+          require(mm::memory_gb(precision, "cpu") == linux_peak &&
+                      mm::minimum_memory_gb(precision, "cpu") == linux_peak,
+                  "Z-Image Linux x86-64 memory peak and minimum for " + tag);
+        } else if (platform == "darwin-arm64") {
+          require(mm::memory_gb(precision, "metal") == (tag == "f32" ? 3.9 : 2.2),
+                  "Z-Image Mac Metal memory peak for " + tag);
+          if (tag != "f32")
+            require(mm::memory_gb(precision, "cpu") == 18.9, "Z-Image Mac CPU memory peak for " + tag);
+        } else if (platform == "linux-arm64" || platform == "windows") {
+          require(mm::memory_gb(precision, "cpu") == generic_peak, "Z-Image generic CPU memory figure for " + tag);
+        }
+      }
       if (platform == "darwin-arm64")
-        require(mm::default_precision(find(there, "z-image-turbo"), "cpu") == "q8_0",
+        require(mm::default_precision(z_image, "cpu") == "q8_0",
                 "Z-Image should still default to q8_0 on a Mac's CPU");
     }
     // On a phone, the image models offer the precisions that ran on a 16 GB one, and default to the largest that ran
@@ -638,7 +685,7 @@ int main(int argc, char** argv) {
             "OpenAI model names should resolve");
     require(mm::render_list(catalog, {"kokoro"}).find("kokoro") != std::string::npos,
             "pulled Kokoro missing from list");
-    const auto only_bf16 = [](const mm::Precision& precision) { return precision.tag == "bf16"; };
+    const auto only_bf16 = [](const mm::Model&, const mm::Precision& precision) { return precision.tag == "bf16"; };
     require(mm::render_list(catalog, {"kokoro:bf16"}, false, only_bf16).find("cannot run here") == std::string::npos &&
                 mm::render_list(catalog, {"kokoro:f32"}, false, only_bf16).find("pulled, cannot run here") !=
                     std::string::npos,

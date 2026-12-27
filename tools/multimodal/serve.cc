@@ -606,6 +606,10 @@ class RunnerPool {
         making_room_ = false;
         check_open();
         slot.memory_gb = memory;
+#ifdef MM_TEST_QUEUE_LIMIT
+        if (std::getenv("MULTIMODAL_TEST_QUEUE_LIMIT"))
+          std::fputs(("test: model reserved memory " + key + "\n").c_str(), stderr);
+#endif
         return first;
       }
       if (!idle && !making_room_ && !stopping_) {  // a runner that is being stopped may leave enough
@@ -698,7 +702,13 @@ class RunnerPool {
     if (!last) return;
     // Nobody knows when a live session ends, so nobody else has to wait for it.
     if (live(last)) return hold_none();
-    if (!working.front()->held && !last->loading && Clock::now() >= last->turn_ends) last->held = true;
+    if (!working.front()->held && !last->loading && Clock::now() >= last->turn_ends) {
+      last->held = true;
+#ifdef MM_TEST_QUEUE_LIMIT
+      if (std::getenv("MULTIMODAL_TEST_QUEUE_LIMIT"))
+        std::fputs(("test: model held for memory " + last->id + "\n").c_str(), stderr);
+#endif
+    }
   }
 
   void hold_none() {
@@ -3117,13 +3127,10 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
       }
       for (const auto& [tag, precision] : model->precisions) {
         // A request that names a precision this GPU cannot run goes to the CPU, if select_device() finds room for it.
+        // Available: pull and run accept it on the device that they take for it.
         const auto named = asked.empty() ? device_for(asked, model, tag) : device;
         const auto& place = named.backend == "cpu" ? named : device;
-        const bool available = asked.empty()
-            ? std::find(precision.backends.begin(), precision.backends.end(), place.backend) != precision.backends.end() &&
-                  runner_installed(precision.runner, place.backend, place.phone)
-            : runs_on(precision, device);
-        json entry = {{"id", tag}, {"available", available}};
+        json entry = {{"id", tag}, {"available", runs_on(precision, named)}};
         if (place.name != device.name) entry["device"] = place.name;
         if (needs_conversion(*model, precision)) entry["needs_conversion"] = true;
         else if (const auto bytes = download_size(precision.files)) {

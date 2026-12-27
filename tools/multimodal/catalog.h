@@ -90,6 +90,8 @@ std::string default_precision(const Model&, std::string_view backend);
 void set_target_platform(std::string_view cpu_platform, unsigned cpus);
 // The CPUs that this process's control groups allow (whole CPUs, at least one), or `cpus` without a limit.
 unsigned cgroup_cpus(unsigned cpus, const std::filesystem::path& system_root);
+// Clamp physical RAM (zero when unknown) to the effective limit on standard Linux cgroup mounts.
+std::uint64_t cgroup_ram(std::uint64_t bytes, const std::filesystem::path& system_root);
 // Catalog budgets and device probes use GiB. Text and SI suffixes use decimal GB.
 inline constexpr double gib_in_gb = 1.073741824;
 double memory_gb(const Precision&, std::string_view backend);
@@ -137,7 +139,7 @@ std::string validate_request(const Model&, const json& params, const json& input
 
 // Pulled entries may be model IDs or model:precision pairs.
 std::string render_list(const Catalog&, const std::vector<std::string>& pulled = {}, bool show_all = false,
-                        const std::function<bool(const Precision&)>& runnable = {});
+                        const std::function<bool(const Model&, const Precision&)>& runnable = {});
 std::string render_show(const Model&);
 // The "data" array of GET /v1/models/loaded, for `multimodal ps`.
 std::string render_loaded(const json& models);
