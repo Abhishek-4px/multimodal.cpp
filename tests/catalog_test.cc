@@ -524,6 +524,8 @@ int main(int argc, char** argv) {
         if (platform == "linux-arm64") expected = {"cpu", "cuda", "rocm"};
         if (tag == "f32" && platform == "linux-arm64") expected = {"cpu", "cuda"};
         if (platform == "darwin-arm64" && (tag == "q8_0" || tag == "q4_k")) expected = {"cpu", "metal"};
+        // Metal streams their layers; on a 16 GB Mac's CPU they swap.
+        if (platform == "darwin-arm64" && (tag == "bf16" || tag == "f32" || tag == "f16")) expected = {"metal"};
         if (platform == "android-arm64" && tag == "q4_k") expected = {"cpu"};
         if (platform == "windows") {
           expected = {"cpu"};

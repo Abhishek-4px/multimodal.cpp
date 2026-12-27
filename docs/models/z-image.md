@@ -109,14 +109,19 @@ RX 7900 XTX 7.9 s instead of 7.4 s (512x512: 2.6 s instead of 1.9 s). The weight
 a slow link costs more: at 3.5 GB/s that card takes 10.1 s (512x512: 8.2 s). It also takes system memory: up to 9.6 GiB on AMD
 instead of 1 GiB.
 
-On a Mac with 16 GB, Metal runs `q8_0`, the default there, and `q4_k`: a 1024x1024 picture takes about 1.5 minutes on an
-Apple M6, with the text encoder streamed from the model file (`--offload` is on by itself there). On the CPU
-(`--device cpu`) `q8_0` is also the default, about 3.5 minutes for a 512x512 picture. `bf16` runs out of
-memory on Metal there, and a 512x512 `bf16` picture on its CPU did not finish in an hour; `f16` and `f32` are not offered
-on the Mac.
+On a Mac with 16 GB, Metal runs `q8_0`, the default there, and `q4_k` with the text encoder streamed from the model file
+(`--offload` is on by itself there): a 1024x1024 picture takes about 1.5 minutes on an Apple M6. `bf16`, `f16` and `f32`
+also stream the transformer's main layers from the file: a picture takes about 2 to 3.5 minutes with `bf16` or `f16`, and
+about 4 minutes with `f32`, a 33 GB download.
 
-A size decides whether to offload. For F32 on those Radeon cards, it also guides how many layers take turns. The server logs
-when what stays on the card exceeds the requested size. On a CPU the option does nothing.
+On the CPU (`--device cpu`) `q8_0` is also the default, about 3.5 minutes for a 512x512 picture. `bf16`, `f16` and `f32`
+are not offered on a Mac's CPU. There, on 16 GB, a 512x512 `bf16` or `f16` picture took about 6 minutes but needed 19 GB
+and swapped. An `f32` one was stopped after 15 seconds: its download had left only 3.2 GiB of disk free, and swap was
+filling it.
+
+A size decides whether to offload and, on a Mac, whether to stream the transformer's main layers. For F32 on the Radeon
+cards above, it also guides how many layers take turns. With NVIDIA or AMD offload, the server logs when the part kept
+on the card exceeds the requested size. The CPU ignores the option.
 
 ### On an Android phone
 
@@ -141,5 +146,7 @@ multimodal run z-image 'A red fox in fresh snow at sunrise' --size 512x512 -o fo
   memory (`q8_0` 16 GiB, `bf16` 21 GiB) and about 54 minutes on 8 Neoverse V3 cores.
 - On a Windows CPU a 512x512 picture peaks at about 25 GiB of resident memory with `bf16` and `f16`, 24 GiB with `q8_0` and
   20 GiB with `q4_k` (the server's peak working set, measured on a 32 GB machine).
-- With the Linux x86-64 ROCm package on an RX 7900 XTX, run `z-image:f32` with `--offload auto`. Default F32 placement
-  on that card needs more than 24 GB of GPU memory. On Windows, use `--device cpu` for `f32`. The CUDA package includes that CPU runner.
+- On Windows, use `--device cpu` for `f32`. The CUDA package includes that CPU runner. On a Mac, `f32` runs on Metal
+  by streaming. `f32` needs more than 24 GB on an NVIDIA GPU.
+  With the Linux x86-64 ROCm package on an RX 7900 XTX, use `--offload auto` for `f32`. Default F32 placement on that
+  card needs more than 24 GB of GPU memory.

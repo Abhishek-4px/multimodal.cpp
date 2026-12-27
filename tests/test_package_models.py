@@ -88,9 +88,6 @@ GAPS = {
     ("macos-arm64-metal", "vieneu-v3-turbo", "bf16"),
 
 
-    ("macos-arm64-metal", "z-image-turbo", "bf16"),
-    ("macos-arm64-metal", "z-image-turbo", "f32"),
-    ("macos-arm64-metal", "z-image-turbo", "f16"),
 
 
 
