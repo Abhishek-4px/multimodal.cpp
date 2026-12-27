@@ -119,14 +119,19 @@ int main() {
   set_abort(device, metal.get(), nullptr);
 
   std::puts("-- a kernel cannot be compiled from source");
+  // ROLL uses a fresh shader library and works without SIMD-group reduction on virtual Metal GPUs.
+  const Op roll_one = [](ggml_context* context, ggml_tensor* input) { return ggml_roll(context, input, 1, 0, 0, 0); };
+  const std::array<float, 4> rolled{16, 1, 4, 9};
   no_libraries = true;
   libraries = 0;
-  expect(!run(metal.get(), ggml_cumsum, in, {1, 5, 14, 30}, &right), "a graph that needs it says so");
-  std::printf("   %d compilations, the last ones of every library in full\n", libraries.exchange(0));
-  expect(!run(metal.get(), ggml_cumsum, in, {1, 5, 14, 30}, &right), "and says so again");
+  expect(!run(metal.get(), roll_one, in, rolled, &right), "a graph that needs it says so");
+  const int first_compilations = libraries.exchange(0);
+  std::printf("   %d compilations, the last ones of every library in full\n", first_compilations);
+  expect(first_compilations > 0, "it tried to compile a library from source");
+  expect(!run(metal.get(), roll_one, in, rolled, &right), "and says so again");
   std::printf("   %d compilations\n", libraries.load());
   expect(libraries <= 2, "without compiling every library again");
   no_libraries = false;
-  expect(run(metal.get(), ggml_cumsum, in, {1, 5, 14, 30}, &right) && right, "the next graph compiles it and runs");
+  expect(run(metal.get(), roll_one, in, rolled, &right) && right, "the next graph compiles it and runs");
   return problems != 0;
 }

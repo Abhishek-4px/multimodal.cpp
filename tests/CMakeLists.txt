@@ -68,6 +68,9 @@ if(TARGET mm_model_cohere_asr OR TARGET kt2n_ggml)
   mm_add_test(mm_ggml_cpu_repack_test
     SOURCES ggml_cpu_repack_test.cc ../models/kitten_tts/kt2n/src/ggml/device.cc
     LIBS ggml::ggml mm_platform LABELS cpu)
+  mm_add_test(mm_ggml_cpu_attention_test
+    SOURCES ggml_cpu_attention_test.cc ../models/kitten_tts/kt2n/src/ggml/device.cc
+    LIBS ggml::ggml mm_platform LABELS cpu)
 endif()
 
 if(TARGET mm_model_cohere_asr)
@@ -110,7 +113,10 @@ endif()
 add_executable(mm_header_c_test core/multimodal_h_test.c)
 target_link_libraries(mm_header_c_test PRIVATE multimodal_core)
 set_target_properties(mm_header_c_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+if(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND MSVC)
+  # clang-cl reads -Wall as every warning and does not take -pedantic.
+  target_compile_options(mm_header_c_test PRIVATE /W4 /WX /clang:-pedantic)
+elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(mm_header_c_test PRIVATE -Wall -Wextra -Werror -pedantic)
 endif()
 add_test(NAME mm_header_c_test COMMAND mm_header_c_test)
