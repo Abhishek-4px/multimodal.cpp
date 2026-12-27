@@ -239,7 +239,7 @@ void set_multipart(httplib::Request& request, const json& fields, const json& au
         } else if (key == "diarizer" && value.is_object()) {  // the turns that `run` already asked for
             form.push_back({"speaker_turns", value.dump(), {}, {}});
         } else if (key == "model" || key == "language" || key == "prompt" || key == "temperature" || key == "diarizer" ||
-                   key == "response_format" || key == "stream" || key == "beam_size" || key == "vad" || key == "device") {
+                   key == "response_format" || key == "stream" || key == "beam_size" || key == "vad" || key == "vad_threshold" || key == "device") {
             form.push_back({key, transcript_field(value), {}, {}});
         } else {
             control[key] = value;
@@ -366,7 +366,7 @@ json live_session(const Model& model, const json& params) {
     const auto fields = server_params(model, params);
     for (const auto& [key, value] : fields.items()) {
         if (key == "control") session["control"].update(value);
-        else if (key == "language" || key == "prompt" || key == "vad") session[key] = value;
+        else if (key == "language" || key == "prompt" || key == "vad" || key == "vad_threshold") session[key] = value;
         else if (!key.starts_with("timestamp_granularities")) session["control"][key] = value;
         else if (value != "none") session["timestamp_granularities"] = json::array({value});
     }

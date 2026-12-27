@@ -883,6 +883,10 @@ def package(args):
     if args.only is not None:
         # install.sh builds for this computer and names its AMD GPUs; a release is built for every GPU.
         runners = only_runners(runners, args.only, key)
+        if key == "windows-x64-cuda" and not any(backend == "cuda" for _, _, backend in runners):
+            # Match the installer's CPU selection, including the CLI default and archive name.
+            args = argparse.Namespace(**(vars(args) | {"backend": "cpu"}))
+            key, fallback = "windows-x64-cpu", None
     if args.check_only:  # what install.sh asks before it installs anything: nothing is written
         print(", ".join(dict.fromkeys(name.removesuffix("-cpu") for name, _, _ in runners)))
         return

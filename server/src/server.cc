@@ -1075,6 +1075,15 @@ void HttpSession::transcriptions() {
         return send_error(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_beam_size",
                                           "beam_size must be an integer from 0 (default) to 8 (1 is greedy)", "beam_size"));
     }
+    else if (part.name == "vad_threshold") {
+      char* end = nullptr;
+      const double threshold = std::strtod(part.data.c_str(), &end);
+      if (end == part.data.c_str() || end != part.data.c_str() + part.data.size() ||
+          !vc::SpeechFinder::valid_threshold(threshold))
+        return send_error(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_vad_threshold",
+                                          "vad_threshold must be between 0 and 1", "vad_threshold"));
+      p.vad_threshold = static_cast<float>(threshold);
+    }
     else if (part.name == "vad") {
       if (part.data == "true" || part.data == "1") p.vad = true;
       else if (part.data == "false" || part.data == "0") p.vad = false;
@@ -1135,6 +1144,9 @@ void HttpSession::transcriptions() {
   // Only these need to know the model, and finding out lists every model: other requests pay nothing.
   speaker_ = (p.vad.value_or(false) || p.control.contains("speech") || p.control.contains("diarization")) &&
              plugin_is(*srv_.host, p.model, "wespeaker-");
+  if (p.vad_threshold && (!p.vad.value_or(false) || speaker_))
+    return send_error(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "unsupported_parameter",
+                                      "vad_threshold requires vad=true with a speech recognition model", "vad_threshold"));
   if (speaker_ && p.control.contains("speech"))
     return send_error(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_request_error",
                                       "speech is not a control: the server finds the speech with vad", "control"));
@@ -1287,7 +1299,7 @@ vc::Error HttpSession::decode_upload(const vc::Part& file, vc::AsrParams* p) {
         return vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_audio", "no speech found in the recording", "file");
       p->control["speech"] = std::move(speech);
     } else {
-      p->speech = p->detector->speech(*pcm, &asr_pauses_);  // 2 ms for each second of audio
+      p->speech = p->detector->speech(*pcm, &asr_pauses_, p->vad_threshold);  // 2 ms for each second of audio
     }
   } else if (const auto& detector = voice_detector(srv_.opt); detector && !asr_stream_ && (asr_format_ == "srt" || asr_format_ == "vtt")) {
     detector->speech(*pcm, &asr_pauses_);
@@ -2268,6 +2280,16 @@ void WsSession::feed_audio(const std::string& pcm) {
         return fail(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_vad", "vad must be true or false", "vad"),
                     websocket::close_code::bad_payload);
       p.vad = vad->get<bool>();
+    }
+    if (const auto threshold = cfg_.find("vad_threshold"); threshold != cfg_.end()) {
+      if (!threshold->is_number() || !vc::SpeechFinder::valid_threshold(threshold->get<double>()))
+        return fail(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_vad_threshold",
+                                    "vad_threshold must be between 0 and 1", "vad_threshold"),
+                    websocket::close_code::bad_payload);
+      if (!p.vad.value_or(false))
+        return fail(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "unsupported_parameter",
+                                    "vad_threshold needs vad=true", "vad_threshold"), websocket::close_code::bad_payload);
+      p.vad_threshold = threshold->get<float>();
     }
     if (p.vad.value_or(false)) {
       const auto silence = cfg_.value("silence_ms", json(700));

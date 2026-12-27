@@ -87,6 +87,7 @@ struct AsrParams {
   double source_duration_s = 0.0;
   int beam_size = 0;
   std::optional<bool> vad;
+  std::optional<float> vad_threshold;  // generic Silero speech detection, only when vad is enabled
   std::vector<AudioPiece> speech;  // with vad: the parts of the recording that the model hears
   std::shared_ptr<const VoiceDetector> detector;  // with vad in a live session: finds them while the audio comes
   size_t pause = 0;                               // and how many samples without speech end one
