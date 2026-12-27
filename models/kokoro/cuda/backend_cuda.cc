@@ -391,7 +391,7 @@ class KokoroCuda final : public vc::ModelInstance {
         }
       }
       if (!segs.empty()) finish(job, MM_ERR_CANCELLED, "cancelled");
-      else eng_cv_.notify_one();
+      else eng_cv_.notify_all();  // not notify_one: it could pick an extra engine that may not take this yet
     }
   }
 
@@ -427,13 +427,18 @@ class KokoroCuda final : public vc::ModelInstance {
   }
 
   void engine_loop(kk_engine* eng) {
+    const bool primary = eng == eng_;
     std::vector<Seg> batch;
     for (;;) {
       batch.clear();
       std::vector<std::shared_ptr<Job>> expired;
       {
         std::unique_lock<std::mutex> lk(mu_);
-        eng_cv_.wait(lk, [&] { return stopping_ || !segq_.empty(); });
+        // One request at a time stays on the prewarmed primary engine, so only its arena grows. The extra engines
+        // join while an engine is busy and a second request is unfinished.
+        eng_cv_.wait(lk, [&] {
+          return stopping_ || (!segq_.empty() && (primary || (active_engines_ != 0 && jobs_.size() > 1)));
+        });
         if (stopping_) return;
         const int64_t now = now_ns();
         int tokens = 0;
@@ -459,11 +464,17 @@ class KokoroCuda final : public vc::ModelInstance {
           segq_.erase(std::remove_if(segq_.begin(), segq_.end(), [&](const Seg& s) { return s.job == e; }), segq_.end());
           e->queued = 0;
         }
+        if (!batch.empty()) {
+          ++active_engines_;
+          if (!segq_.empty()) eng_cv_.notify_all();  // the extra engines may take the rest
+        }
       }
       for (auto& e : expired)
         if (e->running == 0) finish(e, MM_ERR_DEADLINE_EXCEEDED, "deadline exceeded");
       if (batch.empty()) continue;
       run_batch(eng, batch);
+      std::lock_guard<std::mutex> lk(mu_);
+      --active_engines_;
     }
   }
 
@@ -601,6 +612,7 @@ class KokoroCuda final : public vc::ModelInstance {
 
   mutable std::mutex mu_;
   std::condition_variable g2p_cv_, eng_cv_;
+  int active_engines_ = 0;  // engines running a batch; guarded by mu_
   std::map<uint64_t, std::shared_ptr<Job>> jobs_;
   std::deque<std::shared_ptr<Job>> g2pq_;
   std::deque<Seg> segq_;
