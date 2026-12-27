@@ -26,6 +26,35 @@ export const lostSound = take => take.ref === MIC ? "That recording was not save
 // A result can name a saved voice that was deleted since.
 export const gone = (m, name) => !!name && !!refRole(m) && !S.saved.includes(name) && !m.params.voice?.values?.includes(name);
 
+// Names can be reused after deletion. Keep save identity and queued text in this tab.
+const savedVoiceTokens = new Map(), queuedReferenceText = new WeakMap();
+export function captureVoiceTokens(names) {
+  return names.map(name => {
+    if (!savedVoiceTokens.has(name)) savedVoiceTokens.set(name, Symbol());
+    return [name, savedVoiceTokens.get(name)];
+  });
+}
+export function checkVoiceTokens(tokens) {
+  const replaced = tokens.find(([name, token]) => savedVoiceTokens.get(name) !== token);
+  if (replaced) throw Error(`The voice ${replaced[0]} was deleted or replaced.`);
+}
+function savedReferenceName(ref, words) {
+  const saved = ref.savedAs;
+  return saved && saved.text === words && savedVoiceTokens.get(saved.name) === saved.token ? saved.name : "";
+}
+function nameReference(take, name) {
+  take.voice = take.values.voice = take.set.voice = name;
+  take.ref = "";
+}
+export function trackReference(take, ref, queuedText) {
+  ref.takes.push(take);
+  if (queuedText !== undefined) queuedReferenceText.set(take, queuedText);
+}
+export function linkQueuedReference(take, ref) {
+  const name = savedReferenceName(ref, queuedReferenceText.get(take));
+  if (name) nameReference(take, name);
+}
+
 export function drawCopy(m) {
   if (!refRole(m)) return "";
   const {ref} = S, name = copied(m), words = [...Object.values(m.params), ...Object.values(m.inputs)].some(isRefText);
@@ -107,17 +136,21 @@ async function saveVoice() {
   S.speech.problem = null;
   drawBox();
   await ref.listening;
+  const text = S.ref === ref ? S.refText.trim() : "";
   body.append("name", name);
-  body.append("text", S.ref === ref ? S.refText.trim() : "");
+  body.append("text", text);
   body.append("audio_sample", ref.wav, "voice.wav");
   try {
     await api("/v1/audio/voices", {body});
+    const token = Symbol();
+    ref.savedAs = {name, text, token};
+    savedVoiceTokens.set(name, token);
     await findVoices(S.manifests[model]);
     (S.values[model] ??= {}).voice = name;
     if (S.ref === ref) { S.ref = null; S.refText = ""; }
     for (const take of ref.takes.filter(t => S.takes.includes(t))) { // what was made with the recording now names the saved voice
-      take.voice = take.values.voice = take.set.voice = name;
-      take.ref = "";
+      if (queuedReferenceText.has(take) && (!take.done || !savedReferenceName(ref, queuedReferenceText.get(take)))) continue;
+      nameReference(take, name);
       if (take.done) { drawTake(take); if (S.on === take.id) select(take); amend(take, {voice: name, values: take.values, set: take.set, ref: ""}); }
     }
     note(`${name} is saved.`);
@@ -155,6 +188,7 @@ async function remove(m) {
   quiet();
   try {
     await api("/v1/audio/voices/" + encodeURIComponent(name), {method: "DELETE"});
+    savedVoiceTokens.delete(name);
     for (const set of Object.values(S.values)) if (set.voice === name) delete set.voice;
     note(`${name} is deleted.`);
   } catch (error) { failed(error); }

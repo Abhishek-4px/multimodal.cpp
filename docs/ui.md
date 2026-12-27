@@ -16,6 +16,8 @@ Open http://127.0.0.1:8000. A new install has no models: each screen offers one 
 
 Pick a model and a voice, type the text and press the arrow. With models that can stream, speech starts to play while it is made. Turn that off with **Play while it is made** in the settings.
 
+While a request is running, type the next text and choose **Queue speech**. Requests run in the order you add them. Use **Cancel** beside a waiting request to remove it, or **Stop** to end the current request.
+
 - Start two or more lines with a voice name, such as `Bella: Hello.`, to read a text with several voices. `[pause:2s]` makes a pause.
 - Models that clone voices copy a recording of one person, from a file or the microphone. 5 to 30 seconds works best. Save the voice to use it again.
 - Play, download, edit, repeat or keep each result as a favourite. **Command and API request** shows how to make a result without the page. A text with several voices gives one for each voice's part, each in its own file.
@@ -32,6 +34,8 @@ In a model's settings, **Run on** chooses the graphics card or the processor. Tu
 ![The Transcribe screen with a finished transcript, a time beside each line](ui/transcribe.png)
 
 Drop sound or video files of up to 250 MB each, or press **Record** and speak. Several files are transcribed one after another, and **Stop** ends them all. With models that support live transcription, words appear as you speak. **Show words as they come**, in the settings, turns the live words off. Download the result as text, and with models that give times also as subtitles (SRT or WebVTT) or JSON. If a long video is refused, save its sound as MP3 and use that.
+
+For models that offer **Speaker labels** in Settings, choose a diarization model and download it from **Models** if needed. Labels appear when the recording is finished and are included when you copy or export the transcript.
 
 The player, here and on the Speech screen, has a **Playback speed** from 0.75× to 2×, to read along faster or to check a word slowly. It changes only what you hear, not the saved file.
 
