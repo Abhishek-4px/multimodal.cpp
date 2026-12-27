@@ -456,11 +456,12 @@ patches+=(edge_wan_unipc.patch)
 [[ $gpu != cuda || $windows == 1 ]] || patches+=(edge_wan_sampling_resident.patch)
 if [[ $windows == 1 ]]; then  # file mappings, reads and setenv: src/utils/windows_files.h
     patches+=(edge_windows.patch "edge_windows_$gpu.patch")
-    [[ $gpu != cpu ]] || ggml_patches+=(edge_windows_cpu_ggml.patch)
+    [[ $gpu != cpu ]] || ggml_patches+=(edge_windows_cpu_ggml.patch ggml_windows_stack_align.patch)
 fi
-# LTX end images with two passes, and keyframes on the fused denoiser on CUDA. Last: written against the rest.
+# LTX end images with two passes, and keyframes on the fused denoiser on CUDA. Written against the rest.
 patches+=(edge_ltx_keyframe_two_pass.patch)
 [[ $gpu == cuda && " ${patches[*]} " == *" edge_ltx_fused_dit.patch "* ]] && patches+=(edge_ltx_fused_keyframes.patch)
+# Retake is written against the keyframe and distilled-audio patches; apply it after both below.
 for patch in "${patches[@]}"; do
     git -C "$source_dir" apply --check "$tools/$patch"
     git -C "$source_dir" apply "$tools/$patch"
@@ -478,6 +479,17 @@ fi
 if [[ $gpu == metal || $gpu == ios ]]; then
     # A graph the GPU could not run (out of memory) fails its own request, and the next one runs.
     git -C "$source_dir/third_party/ggml" apply -C2 "$tools/ggml_metal_report_failure.patch"
+fi
+
+# LTX audio input with the distilled recipe, in the builds that have that recipe.
+if grep -q ED_SAMPLER_EULER_A "$source_dir/src/dit_models/pipelines/ltx2_pipeline.cpp"; then
+    git -C "$source_dir" apply -C1 "$tools/edge_ltx_audio_two_pass.patch"
+fi
+
+# Retake: one-pass source video editing, Linux compact CUDA only (the existing fused WSL gate).
+if [[ $windows != 1 && " ${patches[*]} " == *" edge_ltx_fused_wsl.patch "* ]]; then
+    git -C "$source_dir" apply --check "$tools/edge_ltx_retake.patch"
+    git -C "$source_dir" apply "$tools/edge_ltx_retake.patch"
 fi
 
 build="$source_dir/build"
