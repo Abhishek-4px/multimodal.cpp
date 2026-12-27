@@ -714,6 +714,9 @@ void HttpSession::generate_media(std::string_view task, bool requires_reference)
       return decode_media_reference(text, out, 34u << 20) && vc::photo_to_png(out);  // 25 MiB, all a request may hold
     };
     if (const auto ref = body.find("image"); ref != body.end()) {
+      if (p.preview && ((ref->is_string() && !ref->get_ref<const std::string&>().empty()) ||
+                        (ref->is_array() && !ref->empty())))
+        return send_error(invalid("preview", "previews require streamed image generation without reference images"));
       if (task == "image" && ref->is_array()) {
         if (ref->size() > 10) return send_error(invalid("image", "at most 10 reference images"));
         for (const auto& item : *ref) {

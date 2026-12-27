@@ -73,6 +73,16 @@ def main(server):
                                (EDITS, {"preview": True, "stream": True})):
                 status, _, response = post(port, path, prompt="x", **body)
                 assert status == 400 and json.loads(response.read())["error"]["param"] == "preview", status
+            # Ordinary references are also accepted by the generations route, but cannot opt in to previews.
+            reference = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+            for image in (reference, [reference]):
+                status, _, response = post(port, IMAGES, prompt="a kite", image=image, stream=True, preview=True)
+                assert status == 400 and json.loads(response.read())["error"]["param"] == "preview", status
+            empty_reference = events(port, IMAGES, prompt="a kite", steps=1, image=[], preview=True)
+            assert empty_reference[0]["preview_b64"] == previewed[0]["preview_b64"], empty_reference
+            without_preview = events(port, IMAGES, prompt="a kite", steps=1, image=[reference], preview=False)
+            assert without_preview[-1]["b64_json"] == whole["image_b64"], without_preview
+
             for body in ({"n": 0}, {"n": 11}, {"n": 1.5}, {"n": "2"}):
                 status, _, response = post(port, IMAGES, prompt="x", **body)
                 assert status == 400 and json.loads(response.read())["error"]["param"] == "n", (body, status)
