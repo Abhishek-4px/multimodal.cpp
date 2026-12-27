@@ -2,16 +2,21 @@
 
 from argparse import Namespace
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import mock
+from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import check_glibc_floor
 import check_windows_dlls
+import package_release
+import package_runtime
 from package_runtime import prepare_runtimes
 from package_release import (KITTEN_RUNNERS, ROOT, archive_basename, bundle_duplicate_windows_dlls, ios_runners,
                              needs_espeak, only_runners, package, package_models, prune_catalog)
@@ -252,6 +257,109 @@ for option in ("assemble", "export_runners"):
         assert str(error).startswith("--only cannot be used with"), error
     else:
         raise AssertionError(f"--only with {option} was accepted")
+
+
+def windows_archives(root, backend, only):
+    """Exercise real runtime selection, manifests and packaging with stand-in binaries and ZIP writing."""
+    root.mkdir()
+
+    def file(name, text="test data"):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    for name in ("CMakePresets.json", "packaging/runners.json"):
+        file(name, (ROOT / name).read_text(encoding="utf-8"))
+    shutil.copytree(ROOT / "models/catalog", root / "models/catalog")
+    for name in (
+        "LICENSE", "NOTICE", "tools/multimodal/ui/OFL.txt", "models/sano/NOTICE",
+        "models/sano/hip/third_party/httplib/LICENSE", "packaging/licenses/silero-vad.txt",
+        "packaging/licenses/umap-learn.txt", "packaging/licenses/hdbscan.txt", "packaging/licenses/nlohmann-json.txt",
+        "ffmpeg/bin/ffmpeg.exe", "ffmpeg/share/licenses/ffmpeg/COPYING",
+        "espeak/libespeak-ng.dll", "espeak/espeak-ng-data/phontab", "espeak/share/licenses/espeak-ng/COPYING",
+    ):
+        file(name)
+    libraries = ("cudart64_13.dll", "cublas64_13.dll", "cublasLt64_13.dll", "cufft64_12.dll")
+    for name in libraries:
+        file(f"cuda/bin/{name}")
+
+    def cli(args, _recipes, _build, stage, _env):
+        file(stage / "bin/multimodal.exe", args.backend)
+        shutil.copytree(ROOT / "models/catalog", stage / "share/multimodal/catalog")
+
+    def runner(name, recipe, _profile, _build, _cache, variables, stage, _env, _ffmpeg, _ggml, _vck):
+        destination = stage / "libexec/multimodal" / name
+        file(destination / "multimodal-server.exe", variables["backend"])
+        if recipe.get("shared_ggml"):
+            file(destination / "ggml.dll", variables["backend"])
+
+    def zip_archive(output, name, stage, windows, _backend, _jobs, _quick):
+        assert windows
+        archive = output / f"{name}.zip"
+        with ZipFile(archive, "w") as zipped:
+            for path in stage.rglob("*"):
+                if path.is_file():
+                    zipped.write(path, path.relative_to(stage))
+        return [archive]
+
+    def cuda_notice(command, _env, _log):
+        assert command[0] == "curl" and command[-2] == "-o", command
+        file(command[-1])
+
+    win_os = SimpleNamespace(**vars(os))
+    win_os.name = "nt"
+    fake_program = mock.Mock()
+    fake_program.check_output.return_value = "a" * 40
+    output = root / "output"
+    with (mock.patch("platform.system", return_value="Windows"),
+          mock.patch("platform.machine", return_value="AMD64"),
+          mock.patch.object(package_runtime, "os", win_os),
+          mock.patch.dict(os.environ, {"SYSTEMROOT": str(root), "CUDA_PATH": str(root / "cuda"),
+                                      "MULTIMODAL_FFMPEG_ROOT": str(root / "ffmpeg"),
+                                      "MULTIMODAL_ESPEAK_ROOT": str(root / "espeak")}),
+          mock.patch.multiple(package_release, ROOT=root, os=win_os, subprocess=fake_program,
+                              run=cuda_notice, build_cli=cli, build_runner=runner, archive_release=zip_archive,
+                              check_cli=mock.Mock(), check_installed=mock.Mock(),
+                              check_windows_dlls=mock.Mock(return_value=0), stage_iphone=mock.Mock())):
+        package(Namespace(version="v1", platform="windows-x64", backend=backend, output=output,
+                          only=only, kitten=False, runners=None, assemble=None, export_runners=None,
+                          check_only=False, vck_only=False, vck_sdk=None, preview=False,
+                          quick_archive=False, glibc_floor=None))
+    archives = {}
+    for path in sorted(output.glob("*.zip")):
+        with ZipFile(path) as zipped:
+            archives[path.stem] = {name: zipped.read(name) for name in zipped.namelist()}
+    return archives, libraries
+
+
+with TemporaryDirectory(prefix="mm-windows-archives-") as tmp:
+    fixtures = Path(tmp)
+    cpu_only, _ = windows_archives(fixtures / "cpu-only", "cuda", "indic")
+    assert cpu_only == windows_archives(fixtures / "explicit-cpu", "cpu", "indic")[0]
+    assert list(cpu_only) == ["multimodal-v1-windows-x64-cpu-indic"]
+    cpu_archive = next(iter(cpu_only.values()))
+    assert cpu_archive["bin/multimodal.exe"] == b"cpu"
+    assert not any("cuda-" in name or name.startswith("RUNTIME.txt") for name in cpu_archive)
+    assert cpu_archive["libexec/multimodal/indic/multimodal-server.exe"] == b"cpu"
+
+    for only, suffix in (("image,sano", "-image+sano"), (None, "")):
+        archives, libraries = windows_archives(fixtures / ("selected" if only else "full"), "cuda", only)
+        name = f"multimodal-v1-windows-x64-cuda{suffix}"
+        assert set(archives) == {name, f"{name}-runtime"}
+        app, runtime = archives[name], archives[f"{name}-runtime"]
+        prefix = "libexec/multimodal/"
+        assert app["bin/multimodal.exe"] == b"cuda"
+        assert app[f"{prefix}image/multimodal-server.exe"] == b"cuda"
+        assert app[f"{prefix}image-cpu/multimodal-server.exe"] == b"cpu"
+        assert app[f"{prefix}sano/multimodal-server.exe"] == b"cpu"
+        expected_cuda = {"image"} if only else set(platforms["windows-x64-cuda"])
+        assert set(app[f"{prefix}runtime/cuda-runners.txt"].decode().splitlines()) == expected_cuda
+        assert set(app[f"{prefix}runtime/cuda-libraries.txt"].decode().splitlines()) == {"13000", *libraries}
+        assert all(f"{prefix}runtime/{library}" in runtime and f"{prefix}runtime/{library}" not in app
+                   for library in libraries)
+        if not only:
+            assert app[f"{prefix}indic/multimodal-server.exe"] == b"cpu"
+
 
 # The build page lists every runner.
 page = (ROOT / "docs/build.md").read_text(encoding="utf-8")
