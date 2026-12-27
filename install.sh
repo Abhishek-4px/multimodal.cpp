@@ -10,6 +10,7 @@ tag=
 backend=
 variant=
 only=
+source_label=
 usage='usage: sh install.sh [--backend cpu|cuda|rocm] [--kitten] [release-tag]
        sh install.sh --only NAME,NAME [--backend cpu|cuda|rocm] [branch, tag or commit]'
 
@@ -701,6 +702,9 @@ build_release() {
     fi
     local_gpu_targets
     commit=$(git -C "$sources" rev-parse --short=8 HEAD)
+    source_commit=$(git -C "$sources" rev-parse --verify 'HEAD^{commit}') ||
+        die 'could not identify the checked-out source commit' 'check the source checkout and rerun the installer' 3
+    source_label=source-$(printf '%.12s' "$source_commit")
     case "$ref" in
         v[0-9]*) tag=$ref ;;
         *) tag=$(printf '%s' "$ref" | tr -c 'a-zA-Z0-9._+' '-')-$commit ;;
@@ -741,7 +745,8 @@ bin="$prefix/bin"
 releases="$prefix/lib/multimodal/releases"
 mkdir -p "$bin" "$releases" || die "could not create directories under $prefix" 'check write permissions for the install prefix'
 [ ! -d "$bin/multimodal" ] || die "$bin/multimodal is a directory" 'move the existing directory and rerun the installer'
-installed=$(mktemp -d "$releases/$tag-$package.XXXXXX") ||
+stage_label=${source_label:-$tag}
+installed=$(mktemp -d "$releases/$stage_label-$package.XXXXXX") ||
     die 'could not stage the installation' 'check the permissions and free space in the install prefix'
 stage installing "$prefix"
 extract_archive "$archive"

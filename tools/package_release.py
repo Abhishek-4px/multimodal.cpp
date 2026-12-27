@@ -84,7 +84,8 @@ def shared_ggml_sdk(profile, cache, variables, env, log):
     revision = "4b326040f9303c302abf1ab9703261be2286b167"
     patches = [ROOT / "tools" / name for name in (
         "ggml_cpu_type_traits.patch", "ggml_arm_f16_f32.patch", "ggml_arm_sme_optional.patch",
-        "ggml_cpu_repack.patch", "ggml_arm_tiled_float.patch")]
+        "ggml_cpu_repack.patch", "ggml_arm_tiled_float.patch", "ggml_cpu_f16_activations.patch",
+        "ggml_cpu_attention_tiles.patch", "ggml_amx_buffer_free.patch")]
     if variables["backend"] == "rocm":
         patches += [ROOT / "tools" / name for name in (
             "flux_q8f16_ggml.patch", "ggml_hip_global.patch", "ggml_hip_attention_fp32.patch",
@@ -92,18 +93,23 @@ def shared_ggml_sdk(profile, cache, variables, env, log):
     if variables["backend"] == "cuda":
         patches += [ROOT / "tools" / name for name in (
             "ggml_cuda_f16_sums.patch", "ggml_cuda_conv2d_f32.patch", "ggml_cuda_attention_f32.patch",
-            "ggml_cuda_exact_q.patch", "ggml_cuda_dit_ops.patch", "ggml_cuda_mul_mat_f.patch")]
+            "ggml_cuda_exact_q.patch", "ggml_cuda_dit_ops.patch", "ggml_cuda_graph_part.patch", "ggml_cuda_mul_mat_f.patch")]
         if sys.platform.startswith("linux"):
-            # An opt-in F32 fused attention kernel that takes a mask; only the diarization model asks for it, and only
-            # Linux ships that model.
+            # An opt-in F32 fused attention kernel that takes a mask; only the diarization model asks for it. Not
+            # applied on Windows yet, where that model's exact attention runs as separate matrix multiplies.
             patches.append(ROOT / "tools" / "ggml_cuda_attention_fp32.patch")
     if variables["backend"] == "metal":
         # Compile the Metal kernels a graph uses, not all of them at every start whose kernels macOS has not cached.
         patches.append(ROOT / "tools" / "ggml_metal_on_demand.patch")
         # A graph the GPU could not run (out of memory) fails its own request, and the next one runs.
         patches.append(ROOT / "tools" / "ggml_metal_report_failure.patch")
+    if sys.platform == "win32":
+        # Clang builds ggml-cpu.dll: its matrix kernels align their stack.
+        patches.append(ROOT / "tools" / "ggml_windows_stack_align.patch")
     # Arm kernels for matmuls of BF16 weights, which ggml runs one product at a time.
     patches.append(ROOT / "tools" / "ggml_arm_bf16.patch")
+    if variables["backend"] == "cuda":
+        patches.append(ROOT / "tools" / "ggml_cuda_q8_mmq_admission.patch")
     flags = [expand(flag, variables) for flag in profile]
     system_compiler = False
     if not shutil.which("g++-14", path=env.get("PATH")):
@@ -275,6 +281,8 @@ def build_runner(name, recipe, profile, build_dir, cache, variables, stage, env,
     if os.name == "nt" and name == "kokoro":
         run(["cmake", "--install", build, "--config", "Release", "--prefix", stage,
              "--component", "MultimodalHostRuntime"], env, log)
+    if recipe.get("needs_armv8_2"):  # the CLI refuses this runner on a CPU without them (runner.cc)
+        (stage / "libexec" / "multimodal" / name / "needs-armv8.2").touch()
     print(f"  {name:<14} installed", flush=True)
     if env.get("GITHUB_ACTIONS") == "true" and os.name != "nt":
         scratch = [build, build.with_name(build.name + "-dep")]
@@ -503,7 +511,7 @@ def check_arm_baseline(library):
                 break
     if found:
         raise ValueError(f"{library.name} holds SVE, i8mm or BF16 instructions: {' '.join(found.split())}\n"
-                         "hint: set MM_GGML_TTS_ARM_ARCH in the runner's recipe")
+                         "hint: lower the Arm architecture in the runner's recipe")
     if objdump.returncode:
         raise ValueError(f"objdump could not read {library.name}")
 
@@ -541,6 +549,8 @@ def check_installed(stage, runners, clean_env, log, build_dir, windows_cuda, run
         run([server, "--help"], runner_env, build_dir / f"{name}.log", runner_help=True)
         if name.startswith("gguf-asr") and backend == "cpu":
             library = next(server.parent.rglob("speech.dll" if os.name == "nt" else "libspeech.*"))
+            if platform.machine() == "aarch64":
+                check_arm_baseline(library)
             run([sys.executable, ROOT / "tools" / "check_speech_weight_types.py", library, *recipe["models"]],
                 runner_env, build_dir / f"{name}.log")
         print(f"  {name:<14} passed installed --help", flush=True)
