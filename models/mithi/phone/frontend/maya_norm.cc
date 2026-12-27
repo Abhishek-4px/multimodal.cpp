@@ -10,7 +10,7 @@
 // and year(y) for 1000..2199 per language, so every module's sandhi / combining forms are exact); above 10,000 the
 // LangBase Indian-system composition is used (exact for the Indo-Aryan modules; Dravidian modules override it).
 // NOT ported yet (measured by tools/mithi_fe_cli golden: `norm` identity per corpus): validate_text errors, URL/e-mail
-// identifiers, other time forms, date/currency/percent/non-English ordinal/fraction/ratio/unit-initialism/code/id
+// identifiers, other time forms, other date forms, currency/percent/non-English ordinal/fraction/ratio/unit-initialism/code/id
 // matchers, rules.pre/post,
 // attach_postposition of bn/gu/kn/ml/mr/or/te.
 #include "maya_norm.h"
@@ -175,8 +175,13 @@ struct MayaImpl {
     return *r;
   }
 
+  const Regex32& english_written_date_regex() {
+    return R(R"((?<![\w])(?:(January|February|March|April|May|June|July|August|September|October|November|December)\s+(0?[1-9]|[12][0-9]|3[01]),?\s+([0-9]{4})|(0?[1-9]|[12][0-9]|3[01])\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+([0-9]{4}))(?![\w]))", PCRE2_CASELESS);
+  }
+
   // ---------------------------------------------------------------- Normalizer._preclean
-  U32 preclean(const LangT& L, U32 t, std::vector<size_t>* unit_dashes = nullptr) {
+  U32 preclean(const LangT& L, U32 t, std::vector<size_t>* unit_dashes = nullptr,
+               std::vector<size_t>* date_dashes = nullptr) {
     t = ascii_digits(t);
     t = replace(t, U"\u2212", U"-");
     {
@@ -201,28 +206,40 @@ struct MayaImpl {
     t = emoji->sub(t, U" ");
     t = R("(?<=[\\d])\\s*[\u2013\u2014]\\s*(?=[\\d])").sub(t, U"\u2013");
     t = R("\\s+[\u2013\u2014]\\s+(?=\\d)").sub(t, U" \u2013 ");
-    std::vector<size_t> dash_positions;
+    std::vector<size_t> date_dash_positions, unit_dash_positions;
+    if (date_dashes) {
+      const auto dates = english_written_date_regex().finditer(t);
+      for (size_t i = 1; i < dates.size(); ++i) {
+        const auto between = t.substr(dates[i - 1].e, dates[i].s - dates[i - 1].e);
+        Regex32::Match dash_match;
+        if (R(R"(^[ \t]*—[ \t]*$)").search(between, 0, &dash_match))
+          date_dash_positions.push_back(dates[i - 1].e + between.find(U'—'));
+      }
+    }
     if (unit_dashes) {
       for (const auto& m : R(R"([0-9][ \t]*(?:kg|km)[ \t]*[–—])", PCRE2_CASELESS).finditer(t))
-        dash_positions.push_back(m.e - 1);
+        unit_dash_positions.push_back(m.e - 1);
     }
     t = R("[\u2014]").sub(t, U" ");
     t = R("(?<![\\d\\s])[\u2013](?![\\d\\s])").sub(t, U" ");
-    if (unit_dashes) {
+    const auto map_dashes = [&](const std::vector<size_t>& positions, std::vector<size_t>* result) {
+      if (!result || positions.empty()) return;
       size_t removed = 0, dash_index = 0;
       for (size_t i = 0; i < t.size();) {
         if (t[i] != U' ' && t[i] != U'\t') { ++i; continue; }
         size_t end = i + 1;
         while (end < t.size() && (t[end] == U' ' || t[end] == U'\t')) ++end;
-        while (dash_index < dash_positions.size() && dash_positions[dash_index] < i) ++dash_index;
-        while (dash_index < dash_positions.size() && dash_positions[dash_index] < end) {
-          if (t[dash_positions[dash_index]] == U' ') unit_dashes->push_back(i - removed);
+        while (dash_index < positions.size() && positions[dash_index] < i) ++dash_index;
+        while (dash_index < positions.size() && positions[dash_index] < end) {
+          if (t[positions[dash_index]] == U' ') result->push_back(i - removed);
           ++dash_index;
         }
         removed += end - i - 1;
         i = end;
       }
-    }
+    };
+    map_dashes(unit_dash_positions, unit_dashes);
+    map_dashes(date_dash_positions, date_dashes);
     t = R("[ \\t]{2,}").sub(t, U" ");
     return t;
   }
@@ -350,6 +367,45 @@ struct MayaImpl {
     const auto& pattern = R("(?<!\\d[.,])\\b(\\d{1,4})-?(?:st|nd|rd|th)(?![A-Za-z0-9])", PCRE2_CASELESS);
     for (const auto& m : pattern.finditer(text))
       out->push_back({prio, m.s, m.e, english_ordinal(L, to_ll(m.group(text, 1)))});
+  }
+
+  void m_english_written_date(const LangT& L, const U32& text, const std::vector<size_t>& date_dashes,
+                              int prio, std::vector<Span>* out) {
+    static const std::vector<U32> months = {
+        U"january", U"february", U"march", U"april", U"may", U"june",
+        U"july", U"august", U"september", U"october", U"november", U"december"};
+    static const std::vector<int> month_days = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    const auto& date = english_written_date_regex();
+    for (const auto& m : date.finditer(text)) {
+      const bool month_first = !m.group(text, 1).empty();
+      const U32 month_name = lower(m.group(text, month_first ? 1 : 5));
+      const long long day = to_ll(m.group(text, month_first ? 2 : 4));
+      const long long year = to_ll(m.group(text, month_first ? 3 : 6));
+      const auto month = std::find(months.begin(), months.end(), month_name);
+      if (month == months.end() || year == 0) continue;
+      const size_t month_index = static_cast<size_t>(month - months.begin());
+      const bool leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+      const int last_day = month_days[month_index] + (month_index == 1 && leap ? 1 : 0);
+      if (day < 1 || day > last_day) continue;
+
+      // A full endpoint of a written-date range is not a standalone date candidate.
+      // PCRE2 UCP \s uses Unicode White_Space; Python's isspace additionally
+      // recognizes U+001C..U+001F, which remain valid for recorded-marker checks.
+      const auto regex_space = [](char32_t c) { return isspace(c) && !(c >= 0x1c && c <= 0x1f); };
+      const auto is_dash = [](char32_t c) { return c == U'–' || c == U'—' || c == U'-'; };
+      size_t left = m.s, right = m.e;
+      while (left && regex_space(text[left - 1])) --left;
+      while (right < text.size() && regex_space(text[right])) ++right;
+      if ((left && is_dash(text[left - 1])) || (right < text.size() && is_dash(text[right]))) continue;
+      left = m.s; right = m.e;
+      while (left && isspace(text[left - 1])) --left;
+      while (right < text.size() && isspace(text[right])) ++right;
+      const auto marker = std::lower_bound(date_dashes.begin(), date_dashes.end(), left);
+      if (marker != date_dashes.end() && *marker < right) continue;
+      U32 title_month = month_name;
+      title_month[0] -= U'a' - U'A';
+      out->push_back({prio, m.s, m.e, L.cardinal(day) + U" " + title_month + U" " + L.cardinal(year)});
+    }
   }
 
   void m_int(const LangT& L, const U32& text, int prio, std::vector<Span>* out) {
@@ -499,13 +555,15 @@ struct MayaImpl {
 
   // ---------------------------------------------------------------- Normalizer.normalize
   U32 normalize(const LangT& L, const U32& text0) {
-    std::vector<size_t> unit_dashes;
-    U32 text = preclean(L, ascii_digits(text0), L.code == "en" ? &unit_dashes : nullptr);
+    std::vector<size_t> unit_dashes, date_dashes;
+    U32 text = preclean(L, ascii_digits(text0), L.code == "en" ? &unit_dashes : nullptr,
+                        L.code == "en" ? &date_dashes : nullptr);
     std::vector<Span> ms;
     // _gather priorities (normalize.py:734): only the ported matchers fire; their priority numbers are kept
     if (L.code == "en") {
       m_english_clock(L, text, 7, &ms);
       m_english_units(L, text, unit_dashes, 15, &ms);
+      m_english_written_date(L, text, date_dashes, 19, &ms);
       m_english_ordinal(L, text, 20, &ms);
     }
     m_num_range(L, text, 25, &ms);
