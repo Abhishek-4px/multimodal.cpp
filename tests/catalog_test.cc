@@ -512,7 +512,7 @@ int main(int argc, char** argv) {
                 std::string("Wrong CPU default for ") + id + " on " + platform);
       }
     }
-    // Z-Image ships for x86-64 and ARM64 Linux and the Windows CPU, with q8_0 and q4_k for macOS and q4_k for Android.
+    // Z-Image ships for x86-64 and ARM64 Linux and Windows (CPU and CUDA), with q8_0 and q4_k for macOS and q4_k for Android.
     // q8_0 and larger precisions run a 16 GB phone out of memory. Linux ARM64 retains GPU support for source builds.
     for (const std::string platform : {"linux-x86_64", "linux-arm64", "darwin-arm64", "windows", "android-arm64", "ios-arm64"}) {
       mm::override_cpu_platform(platform);
@@ -526,7 +526,11 @@ int main(int argc, char** argv) {
         if (platform == "darwin-arm64" && (tag == "q8_0" || tag == "q4_k")) expected = {"cpu", "metal"};
         // Metal streams their layers; on a 16 GB Mac's CPU they swap.
         if (platform == "darwin-arm64" && (tag == "bf16" || tag == "f32" || tag == "f16")) expected = {"metal"};
-        if (platform == "windows" || (platform == "android-arm64" && tag == "q4_k")) expected = {"cpu"};
+        if (platform == "android-arm64" && tag == "q4_k") expected = {"cpu"};
+        if (platform == "windows") {
+          expected = {"cpu"};
+          if (tag != "f32") expected.push_back("cuda");  // f32 does not load on a 24 GB card
+        }
         require(find(there, "z-image-turbo").precisions.at(tag).backends == expected,
                 "Z-Image " + tag + " offers the wrong backends on " + platform);
       }

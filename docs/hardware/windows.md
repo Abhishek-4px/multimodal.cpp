@@ -33,7 +33,7 @@ These models run on an NVIDIA GPU.
 |---|---|
 | Speech | BreezeTTS 2, Drama3 Small, KittenTTS 2 GGUF, Kokoro, OmniVoice |
 | Transcription | KittenASR Tiny, Small Enhanced and Medium Enhanced, Parakeet TDT 0.6B v3, Qwen3-ASR 0.6B, Whisper large-v3-turbo |
-| Image | FLUX.3 Klein, MiniMax-H3-Image †, Qwen Image 2.1 |
+| Image | FLUX.2 Klein 4B, FLUX.3 Klein, MiniMax-H3-Image †, Qwen Image 2.1, Qwen Image 2.1 Turbo, Z-Image Turbo |
 | Video | [LTX-2.5](../models/ltx.md) and its fast version, [Wan2.2 TI2V-5B](../models/wan.md) |
 
 These models run on the CPU: Chatterbox Turbo, Cohere Transcribe 2.0 and 2.0 Nano, IndicConformer 600M, KittenTTS 0.8 and KittenTTS 2 Mini, Nano and Pico, Kyutai TTS, [LTX-2.5](../models/ltx.md) and its fast version, Mithi V1 Flash †, Sano, VieNeu V3 Turbo and [Wan2.2 TI2V-5B](../models/wan.md).

@@ -3,7 +3,7 @@
 Text to image, image to image and inpainting with [Tongyi-MAI/Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0). Text to image is verified
 on NVIDIA GPUs with 24 GB, AMD GPUs with 16 and 24 GB, x86-64 and ARM64 CPUs and an Apple M6 Mac with 16 GB. Image to image and
 inpainting were checked on NVIDIA GPUs and x86-64 and ARM64 CPUs, and on the Mac with `q8_0`. The release packages include it for
-x86-64 and ARM64 Linux and macOS, the Windows CPU, and `q4_k` for Android.
+x86-64 and ARM64 Linux and macOS, Windows (CPU or NVIDIA), and `q4_k` for Android.
 
 ## Run it
 
@@ -144,6 +144,5 @@ multimodal run z-image 'A red fox in fresh snow at sunrise' --size 512x512 -o fo
   memory (`q8_0` 16 GiB, `bf16` 21 GiB) and about 54 minutes on 8 Neoverse V3 cores.
 - On a Windows CPU a 512x512 picture peaks at about 25 GiB of resident memory with `bf16` and `f16`, 24 GiB with `q8_0` and
   20 GiB with `q4_k` (the server's peak working set, measured on a 32 GB machine).
-- `f32` needs more than 24 GB of memory on an NVIDIA GPU; it runs on a CPU, and on a Mac's GPU by streaming. It has not run
-  on an AMD GPU, so ROCm does not offer it.
-- Windows packages run it on the CPU only.
+- On Windows, use `--device cpu` for `f32`. The CUDA package includes that CPU runner. On a Mac, `f32` runs on Metal
+  by streaming. `f32` needs more than 24 GB on an NVIDIA GPU and is unavailable on ROCm.
