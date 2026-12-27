@@ -113,13 +113,13 @@ curl -fsS http://127.0.0.1:8000/v1/clips \
 `ltx-2.5-distilled` is the publisher's own fast version of the model. It runs on NVIDIA cards, on AMD Radeon cards with ROCm, on x86-64 and ARM64 Linux CPUs and on x86-64 Windows CPUs, makes clips with sound from text, a first frame, a last frame or both, or your own audio, and needs fewer steps than `ltx-2.5`. On 200 prompts, run with the publisher's own pipeline, automatic checks showed no clear loss against `ltx-2.5` at 20 steps: clips from a start image are slightly less sharp, and text-to-video clips move more and flicker more.
 
 ```sh
-multimodal run ltx-2.5-distilled 'A red kite sways over a grassy field' -o fast.mp4
+multimodal run ltx-2.5-distilled 'Ocean waves crash against dark rocks, spraying white foam' -o fast.mp4
 ```
 
 ```sh
 curl -fsS http://127.0.0.1:8000/v1/clips \
   -H 'Content-Type: application/json' \
-  -d '{"model":"ltx-2.5-distilled","prompt":"A red kite sways over a grassy field"}' \
+  -d '{"model":"ltx-2.5-distilled","prompt":"Ocean waves crash against dark rocks, spraying white foam"}' \
   | jq -er .video_b64 | base64 -d > fast.mp4
 ```
 
