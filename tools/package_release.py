@@ -281,6 +281,8 @@ def build_runner(name, recipe, profile, build_dir, cache, variables, stage, env,
     if os.name == "nt" and name == "kokoro":
         run(["cmake", "--install", build, "--config", "Release", "--prefix", stage,
              "--component", "MultimodalHostRuntime"], env, log)
+    if recipe.get("needs_armv8_2"):  # the CLI refuses this runner on a CPU without them (runner.cc)
+        (stage / "libexec" / "multimodal" / name / "needs-armv8.2").touch()
     print(f"  {name:<14} installed", flush=True)
     if env.get("GITHUB_ACTIONS") == "true" and os.name != "nt":
         scratch = [build, build.with_name(build.name + "-dep")]
@@ -378,7 +380,7 @@ def only_runners(runners, only, key):
         return model, precision or implied
 
     packaged = dict.fromkeys(name.removesuffix("-cpu") for name, _, _ in runners)
-    # A runner that can run no model here (VieNeu outside x86-64 Linux and Windows) would make a package of no use.
+    # A runner that can run no model here would make a package of no use.
     usable = {runner for held in models.values() for runner in held.values()}
     choices = [name for name in packaged if name in usable]
     chosen, unknown, held_there = set(), [], []
@@ -509,7 +511,7 @@ def check_arm_baseline(library):
                 break
     if found:
         raise ValueError(f"{library.name} holds SVE, i8mm or BF16 instructions: {' '.join(found.split())}\n"
-                         "hint: set MM_GGML_TTS_ARM_ARCH in the runner's recipe")
+                         "hint: lower the Arm architecture in the runner's recipe")
     if objdump.returncode:
         raise ValueError(f"objdump could not read {library.name}")
 
@@ -547,6 +549,8 @@ def check_installed(stage, runners, clean_env, log, build_dir, windows_cuda, run
         run([server, "--help"], runner_env, build_dir / f"{name}.log", runner_help=True)
         if name.startswith("gguf-asr") and backend == "cpu":
             library = next(server.parent.rglob("speech.dll" if os.name == "nt" else "libspeech.*"))
+            if platform.machine() == "aarch64":
+                check_arm_baseline(library)
             run([sys.executable, ROOT / "tools" / "check_speech_weight_types.py", library, *recipe["models"]],
                 runner_env, build_dir / f"{name}.log")
         print(f"  {name:<14} passed installed --help", flush=True)

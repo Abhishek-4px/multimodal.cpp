@@ -129,7 +129,7 @@ vectors = numpy.frombuffer(base64.b64decode(found["data"]), "<f4").reshape(found
 
 ## Precisions and memory
 
-`nemotron-3-diarization` is `f32` and downloads about 0.4 GB. It runs on Linux x86-64, on a CPU, with CUDA or with ROCm, on the CPU of Android phones, and on Apple silicon Macs, on the CPU or with Metal, and on Windows on a CPU or with CUDA.
+`nemotron-3-diarization` is `f32` and downloads about 0.4 GB. It runs on Linux x86-64, on a CPU, with CUDA or with ROCm, on Linux ARM64 CPUs, on the CPU of Android phones, and on Apple silicon Macs, on the CPU or with Metal, and on Windows on a CPU or with CUDA.
 
 | Precision | Download | CPU memory, low latency |
 |---|---|---|

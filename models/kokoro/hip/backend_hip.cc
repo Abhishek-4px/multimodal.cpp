@@ -34,6 +34,7 @@
 
 #include "../../../core/src/registry/json_lite.h"
 #include "../frontend/g2p_helper.h"
+#include "../prosody_only.h"
 #include "../backend.h"
 #include "kokoro_hip.h"
 
@@ -314,6 +315,11 @@ class KokoroHip final : public vc::ModelInstance {
       if (!s.ok()) {
         g2p_done();
         finish(job, s.code, s.message.c_str());
+        continue;
+      }
+      if (reject_prosody_only(chunks, job->text)) {
+        g2p_done();
+        finish(job, MM_ERR_INVALID_INPUT, "the input has no speakable text");
         continue;
       }
       std::vector<Seg> segs;
