@@ -164,11 +164,18 @@ Model load_model(const std::filesystem::path& path) {
     precision.files = entry.at("files").get<std::vector<std::string>>();
     precision.memory_gb = entry.value("memory_gb", 0.0);
     precision.memory_gb_source = entry.value("memory_gb_source", "");
+    const auto memory_peak = [](const json& peak) {
+      return MemoryPeak{peak.at("memory_gb").get<double>(), peak.at("memory_gb_source").get<std::string>(),
+                        peak.value("memory_gb_scope", ""), peak.value("minimum_gb", 0.0),
+                        peak.value("minimum_gb_linux_only", false)};
+    };
     if (const auto peaks = entry.find("memory_by_backend"); peaks != entry.end()) {
       for (const auto& [backend, peak] : peaks->items())
-        precision.memory_by_backend.emplace(backend, MemoryPeak{
-            peak.at("memory_gb").get<double>(), peak.at("memory_gb_source").get<std::string>(),
-            peak.value("memory_gb_scope", ""), peak.value("minimum_gb", 0.0), peak.value("minimum_gb_linux_only", false)});
+        precision.memory_by_backend.emplace(backend, memory_peak(peak));
+    }
+    if (const auto peaks = entry.find("cpu_memory_by_platform"); peaks != entry.end() && contains(precision.backends, "cpu")) {
+      if (const auto peak = peaks->find(cpu_platform()); peak != peaks->end())
+        precision.memory_by_backend.insert_or_assign("cpu", memory_peak(*peak));
     }
     precision.server_config = entry.value("server_config", json::object());
     if (!precision.server_config.is_object())

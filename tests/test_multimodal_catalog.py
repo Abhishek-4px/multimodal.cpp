@@ -18,14 +18,24 @@ PLATFORMS = {"linux-x86_64", "linux-arm64", "darwin-arm64", "windows", "android-
 
 def read_json(path):
     def unique_object(pairs):
-        obj = {}
+        result = {}
         for key, value in pairs:
-            if key in obj:
+            if key in result:
                 raise ValueError(f"{path}: duplicate JSON key {key!r}")
-            obj[key] = value
-        return obj
+            result[key] = value
+        return result
 
     return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+
+
+def check_memory_peak(model, tag, target, peak):
+    gb = peak["memory_gb"]
+    if (type(gb) not in (int, float) or not math.isfinite(gb) or gb <= 0
+            or peak["memory_gb_source"] not in ("measured", "estimate")):
+        raise ValueError(f"{model}:{tag}: invalid {target} memory peak or source")
+    least = peak.get("minimum_gb", gb)
+    if type(least) not in (int, float) or not 0 < least <= gb:
+        raise ValueError(f"{model}:{tag}: invalid {target} minimum_gb")
 
 
 def check_gpu_packages(manifests, packaging, sources):
@@ -155,13 +165,15 @@ def check_manifests(manifests, checksums, runners_path):
                 raise ValueError(f"{model}:{tag}: cpu_max_inflight was measured on linux-x86_64 only; "
                                  "measure latency and memory on the other CPU platforms first")
             for backend, peak in precision.get("memory_by_backend", {}).items():
-                gb = peak["memory_gb"]
-                if (backend not in precision["backends"] or type(gb) not in (int, float)
-                        or not math.isfinite(gb) or gb <= 0 or peak["memory_gb_source"] not in ("measured", "estimate")):
-                    raise ValueError(f"{model}:{tag}: invalid {backend} memory peak or source")
-                least = peak.get("minimum_gb", gb)
-                if type(least) not in (int, float) or not 0 < least <= gb:
-                    raise ValueError(f"{model}:{tag}: invalid {backend} minimum_gb")
+                if backend not in precision["backends"]:
+                    raise ValueError(f"{model}:{tag}: memory peak for unavailable backend {backend}")
+                check_memory_peak(model, tag, backend, peak)
+            cpu_peaks = precision.get("cpu_memory_by_platform", {})
+            if (not isinstance(cpu_peaks, dict) or cpu_peaks and (
+                    "cpu" not in precision["backends"] or not set(cpu_peaks) <= set(cpu_platforms or PLATFORMS))):
+                raise ValueError(f"{model}:{tag}: CPU memory peak for unavailable platform")
+            for cpu_platform, peak in cpu_peaks.items():
+                check_memory_peak(model, tag, cpu_platform, peak)
             for file in precision["files"]:
                 if not re.fullmatch(r"[0-9a-f]{64}", checksums.get(file, "")):
                     raise ValueError(f"{model}:{tag}: no valid SHA-256 for {file} in tools/gguf-release.json")

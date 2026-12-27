@@ -529,6 +529,7 @@ int main(int argc, char** argv) {
       mm::override_cpu_platform(platform);
       const auto there = mm::Catalog::load(argv[1]);
       mm::override_cpu_platform("");
+      const auto& z_image = find(there, "z-image-turbo");
       for (const std::string tag : {"bf16", "f32", "f16", "q8_0", "q4_k"}) {
         auto expected = std::vector<std::string>{};
         if (platform == "linux-x86_64") expected = {"cpu", "cuda", "rocm"};
@@ -543,11 +544,28 @@ int main(int argc, char** argv) {
           expected = {"cpu"};
           if (tag != "f32") expected.push_back("cuda");  // f32 does not load on a 24 GB card
         }
-        require(find(there, "z-image-turbo").precisions.at(tag).backends == expected,
+        require(z_image.precisions.at(tag).backends == expected,
                 "Z-Image " + tag + " offers the wrong backends on " + platform);
       }
+      for (const auto& [tag, linux_peak, generic_peak] :
+           {std::tuple{std::string("bf16"), 21.6, 20.0}, std::tuple{std::string("f16"), 21.6, 20.0},
+            std::tuple{std::string("f32"), 33.1, 36.0}}) {
+        const auto& precision = z_image.precisions.at(tag);
+        if (platform == "linux-x86_64") {
+          require(mm::memory_gb(precision, "cpu") == linux_peak &&
+                      mm::minimum_memory_gb(precision, "cpu") == linux_peak,
+                  "Z-Image Linux x86-64 memory peak and minimum for " + tag);
+        } else if (platform == "darwin-arm64") {
+          require(mm::memory_gb(precision, "metal") == (tag == "f32" ? 3.9 : 2.2),
+                  "Z-Image Mac Metal memory peak for " + tag);
+          if (tag != "f32")
+            require(mm::memory_gb(precision, "cpu") == 18.9, "Z-Image Mac CPU memory peak for " + tag);
+        } else if (platform == "linux-arm64" || platform == "windows") {
+          require(mm::memory_gb(precision, "cpu") == generic_peak, "Z-Image generic CPU memory figure for " + tag);
+        }
+      }
       if (platform == "darwin-arm64")
-        require(mm::default_precision(find(there, "z-image-turbo"), "cpu") == "q8_0",
+        require(mm::default_precision(z_image, "cpu") == "q8_0",
                 "Z-Image should still default to q8_0 on a Mac's CPU");
     }
     // On a phone, the image models offer the precisions that ran on a 16 GB one, and default to the largest that ran
