@@ -284,8 +284,8 @@ class Router:
         except OSError:
             return False
 
-    def request(self, path, body=None, content_type="application/json"):
-        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=8)) as conn:
+    def request(self, path, body=None, content_type="application/json", timeout=8):
+        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)) as conn:
             if body is None:
                 conn.request("GET", path)
             else:
@@ -305,8 +305,8 @@ class Router:
             response = conn.getresponse()
             return response.status, json.loads(response.read())
 
-    def stream(self, content, model=VOICE, **more):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
+    def stream(self, content, model=VOICE, *, timeout=4, **more):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         body = {"model": model, "input": content, "stream": True,
                 "stream_format": "sse" if content.startswith("sse") else "audio", "response_format": "pcm", **more}
         conn.request("POST", SPEECH, json.dumps(body),
@@ -471,11 +471,17 @@ def routing(router):
 
 def idle(router):
     first = speech(router)
-    deadline = time.monotonic() + 6
-    while router.healthy(first["port"]) and time.monotonic() < deadline:
-        time.sleep(0.04)
-    assert not router.healthy(first["port"]), "runner still listening after the idle deadline"
+    assert router.starts(VOICE) == [first["port"]], router.starts(VOICE)
+    # A slot remains listed while its runner is unloading. Its absence means stop_runner has finished.
+    deadline = time.monotonic() + 12
+    while True:
+        loaded = expect_ok(router.request("/v1/models/loaded"))["data"]
+        if all(model["id"] != f"{VOICE}:q8_0" for model in loaded):
+            break
+        assert time.monotonic() < deadline, f"runner still loaded after the idle deadline: {loaded}"
+        time.sleep(0.05)
     second = speech(router)
+    # The fake runner appends one start record per process; a reused port is still a new start.
     assert router.starts(VOICE) == [first["port"], second["port"]], router.starts(VOICE)
     print("Idle runner stopped and the next request started a replacement")
 
@@ -511,7 +517,7 @@ def oversize(router):
 
 
 def keep_loaded(router, value):
-    expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "flowers"}))
+    expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "flowers"}, timeout=25 if value == "0" else 8))
     assert (router.state / "keep-loaded").read_text() == value
     print(f"the runner started with ED_LTX_KEEP_LOADED={value}")
 
@@ -589,23 +595,24 @@ def memory_load(router):
 
 def queue(router):
     first = speech(router)
-    with closing(router.stream("pcm")) as conn, ThreadPoolExecutor(max_workers=1) as executor:
+    with closing(router.stream("pcm-queue", timeout=30)) as conn, ThreadPoolExecutor(max_workers=1) as executor:
         response = conn.getresponse()
         assert response.status == 200 and response.read(5) == b"first", response.status
-        waiting = executor.submit(speech, router, "queued")
+        waiting = executor.submit(router.request, SPEECH, {"model": VOICE, "input": "queued"}, timeout=70)
         try:
-            other = expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "independent"}))
+            # The test-only acknowledgement is emitted only after this runner's waiter enters its queue.
+            deadline = time.monotonic() + 15
+            while "test: model request queued" not in router.log.read_text(encoding="utf-8", errors="replace"):
+                assert router.process.poll() is None and time.monotonic() < deadline, "request was not admitted to the queue"
+                assert not waiting.done(), "same-runner request finished before queue admission"
+                time.sleep(0.01)
+            other = expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "independent"}, timeout=25))
             assert other["runner"] == RUNNERS["ltx"], other
-            try:
-                waiting.result(timeout=0.2)
-            except TimeoutError:
-                pass
-            else:
-                raise AssertionError("second request to the same runner bypassed its queue")
+            assert not waiting.done(), "second request to the same runner bypassed its queue"
         finally:
             (router.state / "release").touch()
         assert response.read() == b"last"
-        assert waiting.result(timeout=4)["port"] == first["port"]
+        assert expect_ok(waiting.result(timeout=15))["port"] == first["port"]
     print("Same-runner request waited for the stream while an independent runner replied")
 
 
@@ -1004,7 +1011,7 @@ def within(router, limit_gb, runners):
 
 def memory_turns(router):
     """Each model counts 1.5 GB of 2 GB. A request for another model than the one at work waits for it to finish."""
-    go, finished = lambda name: (router.state / name).touch(), []
+    go = lambda name: (router.state / name).touch()
     with ThreadPoolExecutor(8) as pool, within(router, 2, 1):
         held = pool.submit(picture, router, "until one")
         eventually(lambda: at_work(router, "flux"), "no picture is being made")
@@ -1017,18 +1024,22 @@ def memory_turns(router):
         assert expect_error(clip(router), 503)["code"] == "model_not_pulled"
         expect_error(router.request(SPEECH, {"model": "unknown", "input": "hello"}), 404)
         assert time.monotonic() - began < 1, "a request that cannot be answered waited"
-        # Later requests for the model at work go behind the others.
+        # Wait for the first model's post-load turn to end and the router to hold it for the memory waiters.
+        queued = "test: model request queued"
+        log = lambda: router.log.read_text(encoding="utf-8", errors="replace")
+        eventually(lambda: "test: model held for memory flux:q8_0" in log(), "Flux was not held for memory")
+        queued_before = log().count(queued)
         waiting.append(pool.submit(picture, router))
-        time.sleep(0.2)
-        for name, request in zip((VOICE, "whisper", "flux"), waiting):
-            request.add_done_callback(lambda _, name=name: finished.append(name))
-        assert not held.done() and not finished and not router.starts(VOICE)
+        eventually(lambda: log().count(queued) > queued_before, "the later Flux request was not queued")
+        assert not held.done() and all(not request.done() for request in waiting) and not router.starts(VOICE)
         go("one")
         expect_ok(held.result())
-        waiting[0].result()
+        waiting[0].result()  # speech checks HTTP success
         expect_ok(waiting[1].result())
         expect_ok(waiting[2].result())
-        assert finished == [VOICE, "whisper", "flux"], finished
+        reserve = "test: model reserved memory "
+        order = [line.removeprefix(reserve) for line in log().splitlines() if line.startswith(reserve)]
+        assert order == ["flux:q8_0", f"{VOICE}:q8_0", "whisper:q8_0", "flux:q8_0"], order
         starts = [len(router.starts(model)) for model in ("flux", VOICE, "whisper")]
         assert starts == [2, 1, 1], starts
 
@@ -1466,11 +1477,15 @@ def recover_load(router):
 
 
 def listed(router, error, status=200):
+    # The router lists a request after it has answered it, so the newest entry can still be the request before, with
+    # the same error. A WebSocket (101) is listed when its session ends: the session before it can be listed after it.
     deadline = time.monotonic() + 6
-    while (entry := expect_ok(router.request("/v1/requests"))["data"][0]).get("error") != error:
-        assert time.monotonic() < deadline, entry
+    while True:
+        entries = expect_ok(router.request("/v1/requests"))["data"]
+        if any((entry.get("error"), entry["status"]) == (error, status) for entry in entries[:None if status == 101 else 1]):
+            break
+        assert time.monotonic() < deadline, entries[0]
         time.sleep(0.02)
-    assert entry["status"] == status, entry
 
 
 def router_cli(router, *args, code=0, port=None):
@@ -2466,7 +2481,7 @@ def main():
         "keep_alone": (lambda router: keep_loaded(router, "1"), ["--max-memory", "0.5GB"], {}),
         "keep_shared": (lambda router: keep_loaded(router, "0"), ["--max-memory", "100GB"], {}),
         "streaming": (streaming, [], {}),
-        "queue": (queue, [], {}),
+        "queue": (queue, [], {"queue_limit": 24}),
         "two_seats": (two_seats, [], {"server_config": {"max_inflight": 2}}),
         "recording_seats": (recording_seats, [], {"server_config": {"max_inflight": 2}, "configured": "whisper"}),
         "cpu_recording_seats": (lambda router: recording_seats(router, 48), [],
@@ -2516,7 +2531,7 @@ def main():
         "devices_cpu": (lambda router: devices_held(router, "cpu", None, ["cuda:0", "cuda:1"]),
                         ["--device", "cpu"], {"gpus": True}),
         "page_off": (page_off, ["--no-ui"], {}),
-        "memory_turns": (memory_turns, ["--max-memory", "2GB"], {"missing": {"ltx"}}),
+        "memory_turns": (memory_turns, ["--max-memory", "2GB"], {"missing": {"ltx"}, "queue_limit": 512}),
         "memory_batch": (memory_batch, ["--max-memory", "2GB"], {"crash": RUNNERS["ltx"]}),
         "memory_one_by_one": (memory_one_by_one, ["--max-memory", "2GB"], {}),
         "memory_session": (memory_session, ["--max-memory", "2GB"], {"queue_limit": 2}),
