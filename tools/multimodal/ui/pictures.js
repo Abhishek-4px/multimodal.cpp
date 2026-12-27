@@ -14,7 +14,8 @@ addEventListener("beforeunload", event => { if (now || queue.length) event.preve
 
 // Size and length
 const ORDER = ["image", "mask", "end_image", "audio"]; // the server lists them by name
-const roles = m => Object.entries(m.inputs).filter(([, input]) => !input.main).sort(([a], [b]) => ORDER.indexOf(a) - ORDER.indexOf(b));
+// A video to edit (an input of type mp4) has no slot here: video editing is a terminal and HTTP feature.
+const roles = m => Object.entries(m.inputs).filter(([, input]) => !input.main && !input.types.includes("mp4")).sort(([a], [b]) => ORDER.indexOf(a) - ORDER.indexOf(b));
 const isSound = input => input.types.includes("wav");
 // A very wide or tall picture is clamped to the longest side, which loses area. While its size stands, the area is the one before.
 const sizedBy = m => S.before[m.id]?.now === `${value(m, "width")}x${value(m, "height")}` ? S.before[m.id].was : null;
@@ -28,6 +29,7 @@ const longest = (m, w, h) => Math.min(m.params.frames.max, 8 * Math.floor((PIXEL
 const set = (m, more) => Object.assign(S.values[m.id] ??= {}, more);
 const pictured = kind => Object.values(S[kind].refs).some(list => list.some(ref => ref.url));
 function takeShape(m, ratio) { // of a picture; S.before keeps what the model had
+  if (m.params.width.default === undefined && value(m, "width") === undefined) return; // the model takes its size from the picture
   const was = sizedBy(m) ?? {width: S.values[m.id]?.width, height: S.values[m.id]?.height};
   const [width, height] = sizeFor(m, ratio);
   set(m, {width, height});

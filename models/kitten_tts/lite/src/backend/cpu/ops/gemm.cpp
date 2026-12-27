@@ -97,7 +97,7 @@ void conv1d_int8_fused(const float* in, int8_t* q, float* row_scale, const int8_
 #elif defined(KT_X86_ISA_DISPATCH)
 // ── x86_64 dispatch build: this file's kernels are compiled twice in backend/cpu/isa/ (AVX2 + FMA, and AVX-512 + VNNI;
 // names suffixed _avx2 / _avx512). The plain names below pick the copy for the weight they are given: pack_weights_sdot
-// packs for kt_x86_pack_isa() and stores the level in the 64 bytes in front of the packed data; the kernels read it back.
+// packs for kt_x86_level() and stores the level in the 64 bytes in front of the packed data; the kernels read it back.
 #define KT_ISA_DECLARE(s)                                                                                        \
     int8_t* pack_weights_sdot_##s(const int8_t* w, int C_out, int K);                                          \
     void free_packed_##s(int8_t* p);                                                                            \
@@ -124,7 +124,7 @@ inline int x86_level_of(const int8_t* packed) { return packed ? (int)(uint8_t)pa
 
 int8_t* pack_weights_sdot(const int8_t* w, int C_out, int K)
 {
-    const int lvl = kt_x86_pack_isa();
+    const int lvl = kt_x86_level();
     const size_t n = lvl == KT_X86_AVX512_VNNI ? kt_int8_packed_bytes_avx512(C_out, K) : kt_int8_packed_bytes_avx2(C_out, K);
     int8_t* tmp = lvl == KT_X86_AVX512_VNNI ? pack_weights_sdot_avx512(w, C_out, K) : pack_weights_sdot_avx2(w, C_out, K);
     int8_t* raw = new int8_t[kX86PackHdr + n];
@@ -143,7 +143,7 @@ void free_packed(int8_t* p)
 }
 size_t kt_int8_packed_bytes(int C_out, int K)
 {
-    return kt_x86_pack_isa() == KT_X86_AVX512_VNNI ? kt_int8_packed_bytes_avx512(C_out, K) : kt_int8_packed_bytes_avx2(C_out, K);
+    return kt_x86_level() == KT_X86_AVX512_VNNI ? kt_int8_packed_bytes_avx512(C_out, K) : kt_int8_packed_bytes_avx2(C_out, K);
 }
 void gemm_int8(const int8_t* A, const int8_t* B_packed, const int64_t* eff_bias, const int32_t* req_mult,
                const int32_t* req_exp, const float* req_scale_f, int8_t out_zp, void* C, bool is_float,
@@ -3654,13 +3654,19 @@ void gemm_int8_dequant_accum(
     constexpr bool use_avx_vnni = false;
 #endif
 
-    auto store_float = [&](const __m256i acc, int m_row, int n0, int nv,
+    // The last column block has nv = N % 8 channels when N is not a multiple of 8, and w_scales, bias and the last
+    // output row end after them: every float load of a block reads only its first nv lanes (the others give zero).
+    auto block_lanes = [](int nv) {
+        return _mm256_cmpgt_epi32(_mm256_set1_epi32(nv), _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
+    };
+
+    auto store_float = [&](const __m256i acc, int m_row, int n0, int nv, const __m256i lanes,
                            const __m256 vscale, const __m256 vbias) {
         __m256 vf = _mm256_mul_ps(_mm256_cvtepi32_ps(acc),
                                   _mm256_mul_ps(vscale, _mm256_set1_ps(row_scales[m_row])));
         float* out = C + (size_t)m_row * N + n0;
         if (accumulate) {
-            vf = _mm256_add_ps(vf, _mm256_loadu_ps(out));
+            vf = _mm256_add_ps(vf, _mm256_maskload_ps(out, lanes));
         } else if (bias) {
             vf = _mm256_add_ps(vf, vbias);
         }
@@ -3688,8 +3694,9 @@ void gemm_int8_dequant_accum(
             const int8_t* b_co = B_packed + (size_t)co_blk * K4 * 32;
             const int n0 = co_blk * 8;
             const int nv = std::min(8, N - n0);
-            const __m256 vscale = _mm256_loadu_ps(w_scales + n0);
-            const __m256 vbias = bias ? _mm256_loadu_ps(bias + n0) : _mm256_setzero_ps();
+            const __m256i lanes = block_lanes(nv);
+            const __m256 vscale = _mm256_maskload_ps(w_scales + n0, lanes);
+            const __m256 vbias = bias ? _mm256_maskload_ps(bias + n0, lanes) : _mm256_setzero_ps();
 #if defined(__AVXVNNI__)
             alignas(32) int32_t corr_buf[8] = {};
             if (use_avx_vnni) {
@@ -3749,14 +3756,14 @@ void gemm_int8_dequant_accum(
                 acc6=_mm256_sub_epi32(acc6, vcorr); acc7=_mm256_sub_epi32(acc7, vcorr);
             }
 #endif
-            store_float(acc0, m+0, n0, nv, vscale, vbias);
-            store_float(acc1, m+1, n0, nv, vscale, vbias);
-            store_float(acc2, m+2, n0, nv, vscale, vbias);
-            store_float(acc3, m+3, n0, nv, vscale, vbias);
-            store_float(acc4, m+4, n0, nv, vscale, vbias);
-            store_float(acc5, m+5, n0, nv, vscale, vbias);
-            store_float(acc6, m+6, n0, nv, vscale, vbias);
-            store_float(acc7, m+7, n0, nv, vscale, vbias);
+            store_float(acc0, m+0, n0, nv, lanes, vscale, vbias);
+            store_float(acc1, m+1, n0, nv, lanes, vscale, vbias);
+            store_float(acc2, m+2, n0, nv, lanes, vscale, vbias);
+            store_float(acc3, m+3, n0, nv, lanes, vscale, vbias);
+            store_float(acc4, m+4, n0, nv, lanes, vscale, vbias);
+            store_float(acc5, m+5, n0, nv, lanes, vscale, vbias);
+            store_float(acc6, m+6, n0, nv, lanes, vscale, vbias);
+            store_float(acc7, m+7, n0, nv, lanes, vscale, vbias);
         }
     }
 
@@ -3766,8 +3773,9 @@ void gemm_int8_dequant_accum(
             const int8_t* b_co = B_packed + (size_t)co_blk * K4 * 32;
             const int n0 = co_blk * 8;
             const int nv = std::min(8, N - n0);
-            const __m256 vscale = _mm256_loadu_ps(w_scales + n0);
-            const __m256 vbias = bias ? _mm256_loadu_ps(bias + n0) : _mm256_setzero_ps();
+            const __m256i lanes = block_lanes(nv);
+            const __m256 vscale = _mm256_maskload_ps(w_scales + n0, lanes);
+            const __m256 vbias = bias ? _mm256_maskload_ps(bias + n0, lanes) : _mm256_setzero_ps();
             __m256i acc = _mm256_setzero_si256();
 #if defined(__AVXVNNI__)
             if (use_avx_vnni) {
@@ -3820,7 +3828,7 @@ void gemm_int8_dequant_accum(
                     acc = _mm256_add_epi32(acc, _mm256_madd_epi16(_mm256_set1_epi32(p23), bvhi));
                 }
             }
-            store_float(acc, m_row, n0, nv, vscale, vbias);
+            store_float(acc, m_row, n0, nv, lanes, vscale, vbias);
         }
     }
 #else
@@ -3838,11 +3846,33 @@ void gemm_int8_dequant_accum(
             float* row = C + (size_t)(m0 + m) * N;
             const int32_t* acc_row = tmp.data() + (size_t)m * N;
             const float rs = row_scales[m0 + m];
+#if defined(__AVX512F__)
+            // The same order of operations as the AVX2 kernel above, so that the two give the same bits:
+            // product x (w_scale x row_scale), then the add. This build uses -ffast-math, which lets the compiler
+            // regroup the products or fuse the last one with the add (GCC 14 does both), so the empty asm statements
+            // hide the two intermediate values from it.
+            const __m512 vrs = _mm512_set1_ps(rs);
+            for (int n = 0; n < N; n += 16) {
+                const __mmask16 mask = N - n >= 16 ? (__mmask16)0xFFFF : (__mmask16)((1u << (N - n)) - 1);
+                __m512 scale = _mm512_mul_ps(_mm512_maskz_loadu_ps(mask, w_scales + n), vrs);
+#if defined(__GNUC__)
+                __asm__("" : "+v"(scale));
+#endif
+                __m512 v = _mm512_mul_ps(_mm512_cvtepi32_ps(_mm512_maskz_loadu_epi32(mask, acc_row + n)), scale);
+#if defined(__GNUC__)
+                __asm__("" : "+v"(v));
+#endif
+                if (accumulate) v = _mm512_add_ps(v, _mm512_maskz_loadu_ps(mask, row + n));
+                else if (bias) v = _mm512_add_ps(v, _mm512_maskz_loadu_ps(mask, bias + n));
+                _mm512_mask_storeu_ps(row + n, mask, v);
+            }
+#else
             for (int n = 0; n < N; ++n) {
                 const float v = (float)acc_row[n] * w_scales[n] * rs;
                 if (accumulate) row[n] += v;
                 else row[n] = v + (bias ? bias[n] : 0.0f);
             }
+#endif
         }
     }
 #endif
