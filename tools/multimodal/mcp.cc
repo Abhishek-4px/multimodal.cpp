@@ -172,8 +172,11 @@ std::pair<bool, std::string> call_tool(const Catalog& catalog, const fs::path& h
   if (const auto voice = input.value("voice", ""); !voice.empty()) add("--voice", voice);
   for (const auto& path : input.value("images", std::vector<std::string>())) add("--in", "image=" + path);
   const auto settings = input.value("settings", json::object());
-  for (const auto& [key, value] : settings.items())
+  for (const auto& [key, value] : settings.items()) {
+    // An assistant may choose how a model works, not which file on this computer it loads.
+    if (key == "weights") throw CliError(1, "an assistant cannot set weights", "the user can use multimodal run --set weights=FILE");
     if (!value.is_null()) add("--set", key + "=" + (value.is_string() ? value.get<std::string>() : value.dump()));
+  }
   if (const auto save = input.value("save_as", ""); *tool.ending || !save.empty()) add("--output", utf8(new_file(tool, save)));
 
   // Words go through a file: they can be longer than a command line may be, and `run` reads a file that they name.
