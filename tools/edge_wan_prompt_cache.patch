@@ -1,0 +1,77 @@
+Wan prompt cache: a repeated prompt (and negative prompt, with guidance) reuses its text encodings, so the request
+neither loads nor runs umT5. ED_WAN_CONDITION_CACHE sets the entry count (default 4, 0 disables). Output is
+byte-identical: an entry is what the encoder returned for the same two texts.
+
+diff --git a/src/dit_models/pipelines/wan_pipeline.cpp b/src/dit_models/pipelines/wan_pipeline.cpp
+--- a/src/dit_models/pipelines/wan_pipeline.cpp
++++ b/src/dit_models/pipelines/wan_pipeline.cpp
+@@ -1731,4 +1731,24 @@
+         drop_weights(*vae_, vae_prefix_);
+     }
+     WanVideoConditionPack conditions;
++    // A repeated prompt reuses its text encodings. The key is all that changes them: the prompt and, with guidance, the
++    // negative prompt (the image of a TI2V request goes to the latent, not to these).
++    std::string text_key = safe_cstr(params->prompt);
++    if (wants_uncond(params)) {
++        text_key += '\0';
++        text_key += safe_cstr(params->negative_prompt);
++    }
++    const char* cache_env = std::getenv("ED_WAN_CONDITION_CACHE");
++    const size_t cache_capacity = cache_env == nullptr || *cache_env == '\0'
++                                      ? 4 : static_cast<size_t>(std::max(0L, std::strtol(cache_env, nullptr, 10)));
++    bool reused = false;
++    for (auto it = text_cache_.begin(); it != text_cache_.end(); ++it) {
++        if (it->first == text_key) {
++            text_cache_.splice(text_cache_.begin(), text_cache_, it);
++            conditions = it->second;
++            reused = true;
++            LOG_INFO("Wan prompt conditioning cache hit");
++            break;
++        }
++    }
+     emit_phase_marker("encode", "begin");
+@@ -1735,3 +1755,3 @@
+-    if (stage_weights_ && !load_weights(*conditioner_, *loader_, load_threads_, mmap_weights_, {"model.", "first_stage_model.", "tae."})) {
++    if (stage_weights_ && !reused && !load_weights(*conditioner_, *loader_, load_threads_, mmap_weights_, {"model.", "first_stage_model.", "tae."})) {
+         drop_weights(*conditioner_);
+         set_error(error, "failed to load the Wan text encoder weights");
+@@ -1738,6 +1758,6 @@
+         return ED_STATUS_MODEL_LOAD_FAILED;
+     }
+-    const bool conditioned = prepare_text_conditions(params,
++    const bool conditioned = reused || prepare_text_conditions(params,
+                                                      sd::Tensor<float>(),
+                                                      sd::Tensor<float>(),
+                                                      &conditions,
+@@ -1747,4 +1767,12 @@
+     }
+     if (!conditioned) {
+         return ED_STATUS_GENERATION_FAILED;
++    }
++    // Only a complete encode is kept.
++    if (!reused && cache_capacity > 0 && !conditions.cond.c_crossattn.empty() &&
++        (!wants_uncond(params) || !conditions.uncond.c_crossattn.empty())) {
++        text_cache_.emplace_front(std::move(text_key), conditions);
++        if (text_cache_.size() > cache_capacity) {
++            text_cache_.pop_back();
++        }
+     }
+diff --git a/src/dit_models/pipelines/wan_pipeline.hpp b/src/dit_models/pipelines/wan_pipeline.hpp
+--- a/src/dit_models/pipelines/wan_pipeline.hpp
++++ b/src/dit_models/pipelines/wan_pipeline.hpp
+@@ -1,4 +1,5 @@
+ #pragma once
+ 
++#include <list>
+ #include <memory>
+ #include <string>
+@@ -70,5 +71,9 @@
+     std::shared_ptr<FrozenCLIPVisionEmbedder> clip_vision_;
+     std::shared_ptr<VAE> vae_;
+     std::shared_ptr<VAE> preview_vae_;
++
++    // Text encodings of the last prompts, most recently used first: a repeated prompt and negative prompt neither load
++    // nor run umT5. ED_WAN_CONDITION_CACHE sets the entry count (default 4; 16 MiB of host memory each; 0 disables).
++    std::list<std::pair<std::string, WanVideoConditionPack>> text_cache_;
+ 
+     std::shared_ptr<Denoiser> denoiser_;
