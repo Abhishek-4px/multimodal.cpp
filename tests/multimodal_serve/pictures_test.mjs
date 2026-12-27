@@ -36,6 +36,14 @@ for (const [refs, tall] of [[{image: [{url: "blob:frame"}]}, true], [{}, false]]
   assert.equal(S.values[wan.id].height > S.values[wan.id].width, tall);
 }
 
+// Video editing takes a video, which the page cannot attach: it shows none of those settings, and sends none.
+const app = readFileSync(new URL("../../tools/multimodal/ui/app.js", import.meta.url), "utf8");
+const fixed = new Function(app.slice(app.indexOf("const fixed = "), app.indexOf("const isRefText")) + "return fixed")();
+const retake = Object.entries(distilled.params).filter(([name]) => name.startsWith("retake_"));
+assert.equal(retake.length, 5);
+for (const [name, param] of retake) assert.ok(fixed(param), `${name} is on the page`);
+assert.ok(!fixed(distilled.params.seed) && !fixed(distilled.params.fps));
+
 // A very wide picture leaves no trace: the size from before is back when it goes, also when a reload takes it.
 const klein = manifest("flux-3-image-klein"); // sides up to 1024, 512 x 512 by itself
 S.manifests[klein.id] = klein;
@@ -68,6 +76,14 @@ for (const name of ["first.png", "second.png"]) await addRefs([new File(["x"], n
 assert.deepEqual(Object.keys(S.image.refs), ["image"]);
 assert.deepEqual(S.image.refs.image.map(ref => ref.name), ["second.png"]);
 for (const role of ["image", "mask"]) if (S.image.refs[role]) unref("image", role, 0);
+
+// A model that takes its size from the picture is not given one.
+const edits = manifest("flux-2-klein-4b");
+S.manifests[edits.id] = edits;
+Object.assign(S, {kind: "image", values: {}, before: {}, image: {model: edits.id, refs: {}}});
+await addRefs([new File(["x"], "wide.png", {type: "image/png"})]);
+assert.deepEqual(S.values[edits.id] ?? {}, {});
+unref("image", "image", 0);
 
 // A page with work to do asks before it is left.
 assert.ok(!reload());
