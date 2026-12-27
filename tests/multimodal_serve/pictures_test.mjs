@@ -186,8 +186,9 @@ assert.ok(!S.takes.includes(unwanted));
 assert.equal(active, prompt);
 assert.equal(bodies.length, 3);
 
-// The focused tile is brought back after its picture loads, only if it was fully in view when the retry ended.
-for (const [top, reveals] of [[500, 1], [650, 0]]) {
+// The focused tile is brought back after its picture loads, only if some of it was still in view when the retry ended.
+// Firefox does not scroll a partly visible element on focus(), so a clipped tile needs the reveal too.
+for (const [top, reveals] of [[500, 1], [650, 1], [800, 0]]) {
   const again = await make(failure);
   answers.push(() => { tileTop = top; return [{b64_json: "eA=="}]; });
   [active, loaded, scrolled] = [retry, null, 0];

@@ -323,9 +323,9 @@ function redraw(take, fresh) {
 function rememberRetryFocus(take, replay) {
   const focused = document.activeElement;
   if (!replay || !take.done || !document.getElementById("t-" + take.id)?.contains(focused)) return;
-  // Wide screens scroll #results and phones scroll #create. A tile the user has scrolled away from stays there.
+  // Wide screens scroll #results and phones scroll #create. A tile the user has scrolled fully away from stays there.
   const at = focused.getBoundingClientRect();
-  if (["#create", "#results"].every(query => { const view = $(query).getBoundingClientRect(); return at.top >= view.top - 1 && at.bottom <= view.bottom + 1; })) revealRetry.add(take);
+  if (["#create", "#results"].every(query => { const view = $(query).getBoundingClientRect(); return at.top < view.bottom && at.bottom > view.top; })) revealRetry.add(take);
 }
 function revealRetryFocus(take) {
   requestAnimationFrame(() => {
