@@ -191,7 +191,7 @@ async function work() {
   redraw(take);
   const replay = retrying.get(take);
   retrying.delete(take);
-  let snapshot = replay, response, terminal, last, transportFailed = false;
+  let snapshot = replay, response, terminal, last;
   try {
     const m = replay ? null : await manifest(take.model);
     const fields = replay ? null
@@ -204,9 +204,7 @@ async function work() {
       const all = await Promise.all(blobs.map(async blob => base64(new Uint8Array(await blob.arrayBuffer()))));
       inputs[role] = multiple ? all : all[0];
     }
-    const observeTransport = take.kind === "image" ? () => { transportFailed = true; } : undefined;
-    const body = {...(snapshot ? JSON.parse(snapshot.settings) : fields), inputs};
-    response = await api("/v1/generate", {body, signal: job.stop.signal}, observeTransport);
+    response = await api("/v1/generate", {body: {...(snapshot ? JSON.parse(snapshot.settings) : fields), inputs}, signal: job.stop.signal});
     for await (const event of eventsOf(response)) {
       if (event.error) {
         if (event.type === "error") terminal = event.error;
@@ -218,7 +216,6 @@ async function work() {
       Object.assign(job, {step: event.step, steps: event.steps});
       tell();
     }
-    if (take.kind === "image") job.stop.signal.throwIfAborted();
     if (!last?.b64_json) throw {message: "The model stopped before the end.", hint: "Try again, or choose a smaller size."};
     const file = new Blob([Uint8Array.from(atob(last.b64_json), c => c.charCodeAt(0))], {type: take.kind === "video" ? "video/mp4" : "image/png"});
     take.took = performance.now() - job.began;
@@ -240,14 +237,14 @@ async function work() {
       drop(take);
     }
     giveBack(take.kind, take.text);
-    if (!cancelled) S[take.kind].problem = take.kind === "image" && (response || transportFailed) && !terminal && !last?.b64_json
+    if (!cancelled) S[take.kind].problem = take.kind === "image" && response && !terminal && !last?.b64_json
       ? {message: "The picture outcome is unknown.", hint: "The connection ended without a result or a confirmed generation error."}
       : error.message ? error : {message: String(error), hint: ""};
   }
   clearInterval(watch);
   now = null;
-  drawQueue();
   rememberRetryFocus(take, replay);
+  drawQueue();
   if (take.done || failed.has(take)) redraw(take, take.done);
   if (S.kind === take.kind) drawBox();
   work();
@@ -324,7 +321,11 @@ function redraw(take, fresh) {
 }
 // A completed image can grow the stage after the focused tile was restored.
 function rememberRetryFocus(take, replay) {
-  if (replay && take.done && document.getElementById("t-" + take.id)?.contains(document.activeElement)) revealRetry.add(take);
+  const focused = document.activeElement;
+  if (!replay || !take.done || !document.getElementById("t-" + take.id)?.contains(focused)) return;
+  // Wide screens scroll #results and phones scroll #create. A tile the user has scrolled away from stays there.
+  const at = focused.getBoundingClientRect();
+  if (["#create", "#results"].every(query => { const view = $(query).getBoundingClientRect(); return at.top >= view.top - 1 && at.bottom <= view.bottom + 1; })) revealRetry.add(take);
 }
 function revealRetryFocus(take) {
   requestAnimationFrame(() => {
@@ -346,15 +347,12 @@ export async function drawStage(fresh) {
       shown = URL.createObjectURL(file);
       el.innerHTML = take.kind === "video" ? `<video src="${shown}" controls loop playsinline></video>` : `<button type="button" data-tool="large" title="Full screen"><img src="${shown}" alt="${esc(take.text)}"></button>`;
       const film = $("video", el);
-      if (revealRetry.delete(take)) {
-        $("img", el)?.addEventListener("load", () => revealRetryFocus(take), {once: true});
-        revealRetryFocus(take);
-      }
+      if (revealRetry.delete(take)) $("img", el)?.addEventListener("load", () => revealRetryFocus(take), {once: true});
       if (film) film.onerror = () => { el.innerHTML = "<p>This browser cannot play the video. Save the file instead.</p>"; };
       if (film && fresh && S.page === "video" && !micOpen()) film.play().catch(() => {});
     }
   }
-  if (focus) $("button,video", el)?.focus({preventScroll: true});
+  if (focus) $("#picture-failure,button,video", el)?.focus({preventScroll: true}); // never from Cancel onto Retry
   if (url && url !== shown) URL.revokeObjectURL(url);
 }
 export const pictureTools = take => tool("again", "Make another") + tool("edit", "Change the prompt") + (take.kind === "image" ? tool("image", "Use as a reference") + tool("video", "Make a video from it") : tool("next", "Continue from the last frame")) + tool("save", `Save ${take.format.toUpperCase()}`);
@@ -384,10 +382,10 @@ export function usePicture(take, name) {
       retrying.set(take, failure.snapshot);
       S[take.kind].problem = null;
       queue.push(take);
-      if (focus) $(`#t-${take.id} button`)?.focus();
       redraw(take);
       drawQueue();
       drawBox();
+      if (focus) $(`#t-${take.id} button`)?.focus(); // after the running stage is drawn, so all of the tile is in view
       work();
     }
   } else if (name === "cancel") {
