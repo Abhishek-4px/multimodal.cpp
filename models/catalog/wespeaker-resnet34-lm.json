@@ -123,6 +123,7 @@
         "WeSpeaker-ResNet34-LM-GGUF/wespeaker-resnet34-lm-f32.gguf"
       ],
       "memory_gb": 0,
+      "memory_by_backend": {"cpu": {"memory_gb": 0.3, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 0.2}},
       "server_config": {
         "name": "wespeaker-resnet34-lm",
         "backend": "multimodal",
@@ -165,6 +166,7 @@
         "WeSpeaker-ResNet34-LM-GGUF/wespeaker-resnet34-lm-f16.gguf"
       ],
       "memory_gb": 0,
+      "memory_by_backend": {"cpu": {"memory_gb": 0.3, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 0.2}},
       "server_config": {
         "name": "wespeaker-resnet34-lm",
         "backend": "multimodal",
@@ -207,6 +209,7 @@
         "WeSpeaker-ResNet34-LM-GGUF/wespeaker-resnet34-lm-bf16.gguf"
       ],
       "memory_gb": 0,
+      "memory_by_backend": {"cpu": {"memory_gb": 0.2, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 0.2}},
       "server_config": {
         "name": "wespeaker-resnet34-lm",
         "backend": "multimodal",
