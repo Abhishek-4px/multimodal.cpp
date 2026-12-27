@@ -932,11 +932,12 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
     length << std::fixed << std::setprecision(1) << bytes / 2.0 / result.sample_rate << " s";
     result.summary = length.str();
   };
+  std::set<std::string> warned_wavs;
   const auto request = [&] {
     if (live) return speak();
     result = generate(*model, precision, server ? *server : runner.port, params, inputs, prompt, task, output,
                       options.stream, options.json, options.verbose, progress, interrupted, audio_tap,
-                      options.count, server ? &target : nullptr);
+                      options.count, server ? &target : nullptr, &warned_wavs);
   };
   for (;;) {
     if (!server) {

@@ -874,10 +874,10 @@ def interrupt(router):
         assert router.process.wait(timeout=3) == 130
 
 
-def run_command(router, *args, env=None):
+def run_command(router, *args, env=None, audio_bytes=b"RIFF"):
     """`multimodal run whisper` on a recording: the port of the runner that answered, and what it wrote on stderr."""
     audio, out = router.state / "a.wav", router.state / "out.json"
-    audio.write_bytes(b"RIFF")
+    audio.write_bytes(audio_bytes)
     command = [str(router.cli), "run", "whisper", str(audio), "-o", str(out), *args]
     result = subprocess.run(command, capture_output=True, text=True, timeout=15, env={**router.start["env"], **(env or {})})
     assert result.returncode == 0, (args, result.returncode, result.stderr)
@@ -941,8 +941,11 @@ def run_uses_server(router):
 
 def run_refused(router):
     router.mirror.flow.set()
-    port, log = run_command(router)
+    # A finite data declaration with one complete sample still present.
+    header = struct.pack("<4sI8sIHHIIHH4sI", b"RIFF", 40, b"WAVEfmt ", 16, 1, 1, 16000, 32000, 2, 16, b"data", 4)
+    port, log = run_command(router, audio_bytes=header + b"\x01\x00")
     assert port == router.starts("whisper")[0] and "did not take it" in log and "unavailable on this router" in log, log
+    assert log.count("WAV file 'a.wav' is truncated") == 1, log
     print("run loaded the model itself after the server refused it")
 
 

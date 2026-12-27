@@ -35,6 +35,12 @@ def wav_bytes():
     return data.getvalue()
 
 
+def short_wav_inputs():
+    truncated = wav_bytes()[:-2]
+    streaming = truncated[:40] + b"\xff" * 4 + truncated[44:]
+    return {"short.wav": truncated, "streaming.wav": streaming}
+
+
 class Runner(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -120,8 +126,11 @@ class Runner(BaseHTTPRequestHandler):
         form = BytesParser(policy=policy.default).parsebytes(mime + body)
         parts = {}
         for part in form.iter_parts():
-            parts[part.get_param("name", header="content-disposition")] = part.get_payload(decode=True)
-        assert parts["model"] in (b"fake-whisper", b"fake-kitten-asr-tiny", b"fake-diar") and parts["file"] == wav_bytes(), parts.keys()
+            name = part.get_param("name", header="content-disposition")
+            parts[name] = part.get_payload(decode=True)
+            if name == "file":
+                assert parts[name] == short_wav_inputs().get(part.get_filename(), wav_bytes()), part.get_filename()
+        assert parts["model"] in (b"fake-whisper", b"fake-kitten-asr-tiny", b"fake-diar") and "file" in parts, parts.keys()
         if parts["model"] == b"fake-diar":
             return self.json_reply({"text": "speaker_0", "segments": [{"speaker": "speaker_0", "start": 0.1, "end": 0.5}]})
         if "speaker_turns" in parts:  # of a recording list's part: the turns are on the part's clock
@@ -369,6 +378,20 @@ def test(executable, root):
     env["MULTIMODAL_FFMPEG"] = old
     assert (root / "parts" / "_nul.srt").read_text() == "1\n00:00:02,100 --> 00:00:02,500\nspeaker_0: hello\n\n"
     print("PASS a listed part with speaker labels")
+
+    for name, audio in short_wav_inputs().items():
+        (root / name).write_bytes(audio)
+    result = subprocess.run(
+        [executable, "run", "whisper", "short.wav", "--device", "cpu", "--json", "-o", "short.txt"],
+        timeout=15, check=True, **options,
+    )
+    assert result.stderr.count(b"WAV file 'short.wav' is truncated") == 1, result.stderr
+    assert json.loads(result.stdout)["output_path"] == "short.txt"
+    assert (root / "short.txt").read_text().strip() == "hello world"
+    result = cli("whisper", "streaming.wav", "--json", "-o", "streaming.txt")
+    assert json.loads(result.stdout)["output_path"] == "streaming.txt"
+    assert (root / "streaming.txt").read_text().strip() == "hello world"
+    print("PASS finite WAV truncation warning, streaming WAV and unchanged multipart audio")
 
     (root / "talks").mkdir()
     for name in ("one.wav", "two.wav", "three.wav"):
