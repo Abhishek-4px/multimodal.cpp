@@ -98,6 +98,9 @@ def shared_ggml_sdk(profile, cache, variables, env, log):
             # An opt-in F32 fused attention kernel that takes a mask; only the diarization model asks for it. Not
             # applied on Windows yet, where that model's exact attention runs as separate matrix multiplies.
             patches.append(ROOT / "tools" / "ggml_cuda_attention_fp32.patch")
+    if variables["platform"] == "linux-x64":
+        # GCC 11/12 may eliminate stores needed by the AMX tile configuration.
+        patches.append(ROOT / "tools" / "ggml_linux_amx_tile_config.patch")
     if variables["backend"] == "metal":
         # Compile the Metal kernels a graph uses, not all of them at every start whose kernels macOS has not cached.
         patches.append(ROOT / "tools" / "ggml_metal_on_demand.patch")
@@ -380,7 +383,7 @@ def only_runners(runners, only, key):
         return model, precision or implied
 
     packaged = dict.fromkeys(name.removesuffix("-cpu") for name, _, _ in runners)
-    # A runner that can run no model here (VieNeu outside x86-64 Linux and Windows) would make a package of no use.
+    # A runner that can run no model here would make a package of no use.
     usable = {runner for held in models.values() for runner in held.values()}
     choices = [name for name in packaged if name in usable]
     chosen, unknown, held_there = set(), [], []

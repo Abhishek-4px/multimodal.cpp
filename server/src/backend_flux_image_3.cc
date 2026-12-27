@@ -17,6 +17,10 @@
 #include <fstream>
 #include <stdexcept>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 namespace vc {
 namespace {
 
@@ -204,7 +208,13 @@ media::FluxImage3Tuning flux_tuning(const json& options, ggml_backend* image_bac
   tuning.bfloat16_matmuls = options.value("bfloat16_matmuls", false);
   tuning.float16_sums = options.value("float16_sums", false);
   tuning.bfloat16_conditioning = options.value("bfloat16_conditioning", false);
-  tuning.direct_vae_encode = options.value("direct_vae_encode", false);
+#if defined(__APPLE__) && TARGET_OS_OSX
+  const bool direct_vae_encode = weight_storage(options) == media::FluxImage3WeightStorage::packed &&
+                                 std::string_view(ggml_backend_name(image_backend)).starts_with("MTL");
+#else
+  constexpr bool direct_vae_encode = false;
+#endif
+  tuning.direct_vae_encode = options.value("direct_vae_encode", direct_vae_encode);
   tuning.fused_attention = options.value("fused_attention", false);
   tuning.cpu_repack = options.value("cpu_repack", false);
   tuning.streamed_layers = options.value("streamed_layers", 0);
