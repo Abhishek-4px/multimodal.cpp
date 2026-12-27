@@ -73,8 +73,6 @@ cropped around its centre.
 
 ### Precision
 
-The text encoder defaults to BF16. Use `--text-encoder q8_0` or `--text-encoder q4_k` to select a smaller encoder independently of the transformer precision. Output can differ with the encoder.
-
 By default, two shortcuts that change rounding are on:
 
 - GeForce RTX 30, 40 and 50 cards add up the transformer's `bf16` and `f16` matrix products in F16 partial sums (FP32 beyond
@@ -100,6 +98,12 @@ By default the whole model stays on the card. Peak at 1024x1024:
 | The same, with offload | 12.9 GiB | 8.7 GiB | |
 
 Image to image and inpainting take 0.6 GiB more on an RX 7900 XTX, with and without offload.
+
+The text encoder is `bf16` whatever the transformer's precision. `--text-encoder q8_0` or `q4_k` loads a smaller one
+(`run`, `pull` and `serve`; over HTTP, the `text_encoder` field of a picture request). With the `q4_k` transformer, the
+`q4_k` encoder needs about 7 GiB on NVIDIA instead of 11.7, so an 8 GB card runs it without offload, and about 8 GiB of
+memory on an x86-64 CPU instead of 13. The download is 6.5 GB instead of 11.7. Pictures differ from those of the `bf16`
+encoder in layout and detail.
 
 `--offload auto` (with `multimodal serve` or `run`) turns offload on when the model does not fit in the card's free memory; a
 size such as `--offload 16GB` turns it on when the model does not fit in that size. The text encoder then stays in system
