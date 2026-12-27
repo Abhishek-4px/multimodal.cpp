@@ -13,6 +13,7 @@
 
 #include <httplib.h>
 
+#include "../../server/src/speech_input.h"
 #include "../../server/src/util.h"
 #include "vc/audio.h"
 #ifndef CPPHTTPLIB_OPENSSL_SUPPORT
@@ -114,6 +115,7 @@ std::chrono::seconds memory_wait_limit() {
 struct ServeError {
   int status;
   std::string message, hint, code;
+  std::string param = {};
 };
 
 [[noreturn]] void overloaded() {
@@ -1717,6 +1719,10 @@ ForwardRequest map_request(const httplib::Request& request, const Model& model, 
         throw ServeError{413, "images are too large to forward", "send smaller images", "request_too_large"};
     ForwardRequest forward{std::move(target), std::move(content), "application/json"};
     forward.load = load_options(model, body);
+    if (path == "/v1/audio/speech" && request.method == "POST") {
+        if (const auto invalid = vc::validate_speech_input(body))
+            throw ServeError{400, invalid->message, "Check the value of 'input'.", invalid->code, "input"};
+    }
     return forward;
 }
 
@@ -3070,7 +3076,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
       action();
     } catch (const ServeError& ex) {
       if (ex.code == "server_overloaded" || ex.code == "memory_busy") res.set_header("Retry-After", "1");
-      error_response(res, ex.status, ex.message, ex.hint, ex.code);
+      error_response(res, ex.status, ex.message, ex.hint, ex.code, ex.param);
     } catch (const CliError& ex) {
       error_response(res, 400, ex.what(), ex.hint, ex.code == 2 ? "precision_unavailable" : "invalid_request");
     } catch (const RunnerError& ex) {
