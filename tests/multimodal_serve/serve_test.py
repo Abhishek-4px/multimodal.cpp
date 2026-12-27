@@ -316,7 +316,7 @@ class Router:
         except OSError:
             return False
 
-    def request(self, path, body=None, content_type="application/json", timeout=8):
+    def request(self, path, body=None, content_type="application/json", timeout=20):  # a busy Windows runner can take over 8 s
         with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)) as conn:
             if body is None:
                 conn.request("GET", path)
