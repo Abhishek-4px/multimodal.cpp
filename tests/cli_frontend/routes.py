@@ -727,7 +727,9 @@ def test_mcp(executable, root):
             picture = Path(call("make_image", prompt="a kite", images=pictures, settings=dict(seed=42, width=None)))
             assert picture.suffix == ".png" and picture.read_bytes() == PNG, picture
         assert "valid --set keys: " in call("speak", True, text="say this", settings=dict(sped=2))
-        assert "cannot set weights" in call("transcribe", True, audio="ref.wav", settings=dict(weights="ref.wav"))
+        for key, value in (("weights", "ref.wav"), ("weights=ref.wav\0", "")):  # the child splits at the first "="
+            said = call("transcribe", True, audio="ref.wav", settings={key: value})
+            assert "cannot set weights" in said, said
         assert "speak needs 'text'" in call("speak", True)
         assert "multimodal list --all" in call("make_video", True, prompt="a kite")
         assert "multimodal pull video" in call("make_video", True, prompt="a kite", model="video")
