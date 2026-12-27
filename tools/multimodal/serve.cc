@@ -38,6 +38,7 @@ extern char** environ;  // macOS declares it in no header
 #include <cmath>
 #include <condition_variable>
 #include <csignal>
+#include <cstdio>
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
@@ -251,6 +252,9 @@ class RunnerPool {
       if (waiting_ >= queue_limit_) overloaded();
       lease->waiter = slot.waiters.emplace(slot.waiters.end());
       ++waiting_;
+#ifdef MM_TEST_QUEUE_LIMIT
+      if (std::getenv("MULTIMODAL_TEST_QUEUE_LIMIT")) std::fputs("test: model request queued\n", stderr);
+#endif
     } else {
       slot.busy = true;
       slot.requests.insert(lease.get());
