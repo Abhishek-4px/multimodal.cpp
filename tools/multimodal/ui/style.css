@@ -153,6 +153,7 @@ label.shot:hover{background:var(--press);color:var(--ink)}
 #paper li button{align-self:start;min-height:40px;color:var(--dim);font-size:14px;font-variant-numeric:tabular-nums;text-align:left}
 #paper li button:hover{color:var(--tone)}
 #paper li p{padding:5px 8px;border-radius:10px;overflow-wrap:anywhere}
+#paper .speaker-label{display:block;padding:5px 8px 0;color:var(--dim);font-size:14px;overflow-wrap:anywhere}
 #paper p[data-at]{cursor:pointer}
 #paper p.now{background:var(--on-row)}
 #paper span.now{border-radius:5px;background:var(--tone);color:var(--on);box-shadow:0 0 0 2px var(--tone)}

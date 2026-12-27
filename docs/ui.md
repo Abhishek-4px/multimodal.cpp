@@ -32,6 +32,8 @@ In a model's settings, **Run on** chooses the graphics card or the processor. Tu
 
 Drop sound or video files of up to 250 MB each, or press **Record** and speak. Several files are transcribed one after another, and **Stop** ends them all. With models that support live transcription, words appear as you speak. **Show words as they come**, in the settings, turns the live words off. Download the result as text, and with models that give times also as subtitles (SRT or WebVTT) or JSON. If a long video is refused, save its sound as MP3 and use that.
 
+For models that offer **Speaker labels** in Settings, choose a diarization model and download it from **Models** if needed. Labels appear when the recording is finished and are included when you copy or export the transcript.
+
 The player, here and on the Speech screen, has a **Playback speed** from 0.75× to 2×, to read along faster or to check a word slowly. It changes only what you hear, not the saved file.
 
 ## Images and video
