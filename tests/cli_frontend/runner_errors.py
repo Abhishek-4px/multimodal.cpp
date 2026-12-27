@@ -110,7 +110,8 @@ def test(executable, backend="cpu"):
                      {"text": {"main": True, "types": ["txt"]}}, {}, ["wav"])
             path = catalog / (model + ".json")
             content = json.loads(path.read_text())
-            content["precisions"]["f32"].update(backends=["cpu", "cuda"], default_on=["cpu", "cuda"],
+            backends = ["cpu", "cuda", "metal"] if model == "klein" else ["cpu", "cuda"]
+            content["precisions"]["f32"].update(backends=backends, default_on=backends,
                                                 server_config={"backend": backend_name, "options": options})
             path.write_text(json.dumps(content))
         manifest(catalog, "qwen3-asr", "transcription", "/v1/audio/transcriptions", ["transcribe"],
@@ -155,7 +156,8 @@ def test(executable, backend="cpu"):
             found = []
             for mode, code, error in (("memory", 5, "error: decode failed: out of memory"),
                                       ("vram", 4, f"error: {model} could not load: pipeline load failed: out of memory")):
-                result = cli(mode, model, "hello", "--device", device, *args, MULTIMODAL_TEST_BACKEND="cuda")
+                build = "metal" if device == "metal" else "cuda"
+                result = cli(mode, model, "hello", "--device", device, *args, MULTIMODAL_TEST_BACKEND=build)
                 lines = result.stderr.splitlines()
                 assert result.returncode == code and lines[0].startswith(error), result
                 found.append(lines[1])
@@ -169,6 +171,11 @@ def test(executable, backend="cpu"):
             assert hints(model) == offload_hints, (model, hints(model))
             for without in (hints(model, "--offload", "auto"), hints(model, device="cpu")):
                 assert not any("--offload" in line for line in without), (model, without)
+        # Metal Klein manages streaming itself, even when the catalog does not set stream_text.
+        assert hints("klein", device="metal") == [
+            "hint: free memory, or choose a smaller precision, size or length",
+            "hint: free device memory, for example by unloading idle models, or choose a smaller precision",
+        ]
         for model in list(offload_runners)[4:]:
             assert not any("--offload" in line for line in hints(model)), (model, hints(model))
         design = cli("voice", "omnivoice", "hello", "--instructions", "A warm voice.", "--device", "cpu")

@@ -983,7 +983,7 @@ std::optional<RunnerError> phone_memory_error(const RunnerError& error, const Mo
 }
 
 bool offload_auto_applies(json config, const Device& device) {
-  if (device.backend == "cpu") return false;  // no second memory to move weights into
+  if (device.backend == "cpu" || device.backend == "metal") return false;  // no separate device memory to free
   auto& entry = config.at("models").at(0);
   set_offload(entry, nullptr, device);  // Wan on a small Radeon card loads by phase, with or without auto
   const auto options = entry.value("options", json::object());
