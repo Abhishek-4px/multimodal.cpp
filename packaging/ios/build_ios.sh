@@ -9,7 +9,7 @@
 #   ggml-tts     Chatterbox Turbo, Qwen3-TTS, BreezeTTS 2 and Kokoro   (audio.cpp b913f2e + models/ggml_tts/sdk-*.patch)
 #   qwen-native  Qwen3-TTS Base / CustomVoice                         (qwentts.cpp 2edb35f, patched for iOS)
 #   speech       Qwen3-ASR, Parakeet TDT (speech.cpp GGUF route)       (speech.cpp d4b53e6)
-#   whisper      Whisper large-v3-turbo (GGUF pack)                    (whisper.cpp d2c6f05 + tools/whisper_{mapped_weights,encoder_fa_pad,metal_cpy_contig,reuse_language_encoding,token_limit,beam_sampling}.patch)
+#   whisper      Whisper large-v3-turbo (GGUF pack)                    (whisper.cpp d2c6f05 + tools/whisper_{mapped_weights,encoder_fa_pad,metal_cpy_contig,reuse_language_encoding,token_limit,beam_sampling,dtw_per_call}.patch)
 #   wan         Wan2.2 TI2V-5B (Metal, macOS with Xcode)
 #   indic        IndicConformer 600M (GGUF pack)                       (GGML 2e032120)
 #   kitten-asr   KittenASR Tiny, Small Enhanced and Medium Enhanced  (native KittenASR SDK)
@@ -259,7 +259,7 @@ whisper)
   # padded to 64 (masked) so Metal takes its tensor-API kernel; Metal copies into a contiguous dst skip the index
   # divisions (encoder K/V into kv_pad); with automatic language the first window reuses the encoding of the language probe;
   # a window at the token limit is decoded again only if its text repeats. Fail loudly if a patch does not apply.
-  for p in whisper_mapped_weights whisper_encoder_fa_pad whisper_metal_cpy_contig whisper_reuse_language_encoding whisper_token_limit whisper_beam_sampling; do
+  for p in whisper_mapped_weights whisper_encoder_fa_pad whisper_metal_cpy_contig whisper_reuse_language_encoding whisper_token_limit whisper_beam_sampling whisper_dtw_per_call; do
     git -C "$S/whisper" apply --reverse --check "$repo/tools/$p.patch" 2>/dev/null ||
       git -C "$S/whisper" apply "$repo/tools/$p.patch"
   done
@@ -341,6 +341,8 @@ cohere-asr)
   clone https://github.com/ggml-org/ggml.git 4b326040f9303c302abf1ab9703261be2286b167 "$S/cohere-ggml" nosub
   git -C "$S/cohere-ggml" apply --reverse --check "$repo/tools/ggml_arm_f16_f32.patch" 2>/dev/null ||
     git -C "$S/cohere-ggml" apply "$repo/tools/ggml_arm_f16_f32.patch"
+  git -C "$S/cohere-ggml" apply --reverse --check "$repo/tools/ggml_arm_bf16.patch" 2>/dev/null ||
+    git -C "$S/cohere-ggml" apply "$repo/tools/ggml_arm_bf16.patch"
   on_demand_kernels "$S/cohere-ggml"
   report_failures "$S/cohere-ggml"
   cmake -S "$S/cohere-ggml" -B "$out/b-cohere-ggml" -G Ninja "$TC" -DCMAKE_BUILD_TYPE=Release "${CPU[@]}" \
@@ -351,6 +353,8 @@ image)
   # Qwen Image 2.1, FLUX.3 Image Klein and MiniMax-H3-Image (server-side GGML media backends): ggml 4b32604 with Metal,
   # libpng and ICU (tokenizer) as static iOS libraries.
   clone https://github.com/ggml-org/ggml.git 4b326040f9303c302abf1ab9703261be2286b167 "$S/media-ggml" nosub
+  git -C "$S/media-ggml" apply --reverse --check "$repo/tools/ggml_arm_bf16.patch" 2>/dev/null ||
+    git -C "$S/media-ggml" apply "$repo/tools/ggml_arm_bf16.patch"
   on_demand_kernels "$S/media-ggml"
   report_failures "$S/media-ggml"
   P="$out/sdk/media"
