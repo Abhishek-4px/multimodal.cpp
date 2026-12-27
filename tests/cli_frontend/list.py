@@ -189,8 +189,8 @@ def main(executable, catalog):
     assert statuses["linux-x64-cuda"]["ltx-2.5-distilled"] == "available"
     assert statuses["linux-x64-cpu"]["ltx-2.5-distilled"] == "available"
     assert statuses["linux-arm64-cpu"]["ltx-2.5-distilled"] == "available"
-    for model in ("flux-2-klein-4b", "ltx-2.5-distilled"):
-        assert statuses["macos-arm64-metal"][model] == "other platforms", model
+    assert statuses["macos-arm64-metal"]["flux-2-klein-4b"] == "available"
+    assert statuses["macos-arm64-metal"]["ltx-2.5-distilled"] == "other platforms"
     print("list --all and pull agree in every package")
 
 
