@@ -142,7 +142,8 @@
           "linux-x86_64"
         ],
         "metal": [
-          "darwin-arm64"
+          "darwin-arm64",
+          "ios-arm64"
         ]
       },
       "files": [
@@ -184,7 +185,8 @@
           "linux-x86_64"
         ],
         "metal": [
-          "darwin-arm64"
+          "darwin-arm64",
+          "ios-arm64"
         ]
       },
       "files": [
@@ -226,7 +228,8 @@
           "linux-x86_64"
         ],
         "metal": [
-          "darwin-arm64"
+          "darwin-arm64",
+          "ios-arm64"
         ]
       },
       "files": [
