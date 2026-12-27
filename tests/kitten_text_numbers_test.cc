@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <string>
 
+#include "../models/kitten_tts/lite/src/frontend/tiny_en/num_words.hpp"
 #include "../models/kitten_tts/lite/src/frontend/tiny_en/tts_norm.hpp"
 #include "../models/kitten_tts/lite/src/frontend/tts08_text.hpp"
 
@@ -209,6 +210,21 @@ int main() {
     check("0.8", c.text, kt08fe::u32_to_utf8(v08.normalize(kt08fe::utf8_to_u32(c.text))), c.v08);
     if (c.v2) check("2", c.text, kt_tinyen::tts_normalize(c.text), c.v2);
   }
+  using kt_tinyen::num_cardinal;
+  using kt_tinyen::num_year;
+  check("cardinal", "000000000000000000000000000000000000000", num_cardinal("000000000000000000000000000000000000000"), "zero");
+  check("cardinal", "1000000000000000001", num_cardinal("1000000000000000001"), "one quintillion and one");
+  check("cardinal", "000x", num_cardinal("000x"), "000x");
+  check("year", "01905", num_year("01905"), "nineteen oh-five");
+  check("year", "10000", num_year("10000"), "ten thousand");
+  const char* large = "100000000000000000000000000000000001";
+#if defined(__SIZEOF_INT128__)
+  check("cardinal", large, num_cardinal(large), "one hundred decillion and one");
+  check("year", large, num_year(large), "one hundred decillion and one");
+#else
+  check("cardinal", large, num_cardinal(large), large);
+  check("year", large, num_year(large), large);
+#endif
   // Long lists of digits are scanned once per position, not once per pair of positions.
   std::string many;
   for (int i = 0; i < 4000; ++i) many += "1 ";
