@@ -2587,6 +2587,12 @@ int main(int argc, char** argv) {
       return argv[++i];
     };
     try {
+      if (a == "--edge-ltx-retake-capability") {
+        const auto supported = vc::edge_ltx_retake_capability();
+        if (supported) std::cout << "{\"schema\":\"multimodal.edge-ltx-retake.v1\",\"supported\":"
+                                 << (*supported ? "true" : "false") << "}\n";
+        return supported ? 0 : 2;  // unknown: a different or absent backend may have its own capability
+      }
       if (a == "--config") o.config_path = next();
       else if (a == "--model") o.model = next();
       else if (a == "--backend") o.backend = next();

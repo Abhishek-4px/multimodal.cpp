@@ -578,6 +578,29 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
           ? inputs_hint(*model) : params_hint(*model);
       throw CliError(1, error, hint);
     }
+    // Only a definite answer from the exact fresh local runner can refuse an edit. An attached or already running
+    // runner, a phone, and old/custom runners with no recognized answer keep their existing request path.
+    if ((model->id == "ltx-2.5-distilled" || model->id == "ltx-2.5-dev") && task == "retake" && !server && !started_before && device.phone.empty()) {
+      bool unsupported = false;
+      try {
+        RunOptions probe;
+        probe.backend = device.backend;
+        probe.cancelled = interrupted;
+        const auto model_files = needs_conversion(*model, precision) ? converted_dir(home, *model, precision) : files_dir;
+        const auto config = runner_config(*model, precision, device.backend, model_files);
+        if (config.at("models").at(0).value("backend", "") == "edge-ltx") {
+          probe.environment = runner_environment(precision, device.backend, model_files);
+          probe.environment["ED_BACKEND"] = device.backend == "rocm" ? "ROCm" + std::to_string(device.index) : device.backend;
+          const auto answer = probe_runner(precision.runner, probe, std::chrono::seconds(2));
+          if (answer.code == 0) {
+            const auto capability = json::parse(answer.output, nullptr, false);
+            unsupported = capability.is_object() && capability.value("schema", "") == "multimodal.edge-ltx-retake.v1" &&
+                          capability.contains("supported") && capability["supported"].is_boolean() && !capability["supported"].get<bool>();
+          }
+        }
+      } catch (const std::exception&) { /* An unavailable or unrecognized probe is not a negative answer. */ }
+      if (unsupported) throw CliError(1, "this build of the video engine cannot edit videos", "use a runner that supports LTX video editing");
+    }
     if (model->kind == "transcription" && inputs.empty()) {
       throw CliError(1, model->id + " needs an audio input", "pass an audio file after the model name");
     }

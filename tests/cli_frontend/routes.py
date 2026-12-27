@@ -148,6 +148,11 @@ class Runner(BaseHTTPRequestHandler):
     def media(self, body):
         assert body["prompt"] == "a kite" and body["response_format"] == "b64_json", body
         if self.path == "/v1/clips":
+            if body["model"] in ("fake-ltx-2.5-distilled", "fake-ltx-2.5-dev"):
+                if body.get("task") == "retake":
+                    assert base64.b64decode(body["video_reference"]) == MP4, body
+                self.json_reply({"video_b64": base64.b64encode(MP4).decode()})
+                return
             assert body["model"] == "fake-video", body
             if body.get("stream"):  # a terminal follows the steps
                 steps = [b'data: {"type":"video_generation.progress","step":%d,"steps":4}\n\n' % n for n in (1, 2)]
@@ -228,6 +233,15 @@ def fixtures(root):
     manifest(catalog, "video", "video", "/v1/clips", ["t2v", "i2v"],
              {"prompt": text, "image": dict(image, tasks=["i2v"])},
              {"frames": dict(type="int", server="num_frames")}, ["mp4"])
+    for ltx in ("ltx-2.5-distilled", "ltx-2.5-dev"):
+        manifest(catalog, ltx, "video", "/v1/clips", ["t2v", "retake"],
+                 {"prompt": text, "video": dict(types=["mp4"], tasks=["retake"], required_on=["retake"],
+                                                 server="video_reference")}, {}, ["mp4"])
+        path = catalog / (ltx + ".json")
+        configured = json.loads(path.read_text(encoding="utf-8"))
+        configured["precisions"]["f32"]["server_config"] = {"backend": "edge-ltx"}
+        path.write_text(json.dumps(configured), encoding="utf-8")
+    (root / "ref.mp4").write_bytes(MP4)
     (root / "input.txt").write_text("read this from café", encoding="utf-8")
     (root / "ref.txt").write_text("reference transcript", encoding="utf-8")
     (root / "ref.wav").write_bytes(wav_bytes())
@@ -251,6 +265,44 @@ def test(executable, root):
         else:
             assert b"\r" not in result.stderr and b"loading " not in result.stderr, result.stderr
         return result
+
+    # The selected executable's definite negative refuses the retake without starting its model runner.
+    probe, started = root / "retake-probe", root / "retake-started"
+    env["TEST_RETAKE_PROBE"] = str(probe)
+    env["TEST_RETAKE_STARTED"] = str(started)
+    env["TEST_RETAKE_ANSWER"] = "negative"
+    for ltx in ("ltx-2.5-distilled", "ltx-2.5-dev"):
+        probe.unlink(missing_ok=True)
+        denied = cli(ltx, "a kite", "--in", "video=ref.mp4", "-o", "denied.mp4", code=1)
+        assert b"cannot edit videos" in denied.stderr and probe.exists() and not started.exists(), denied.stderr
+        assert not (root / "denied.mp4").exists()
+    # Old, malformed and affirmative probes fall through to the unchanged runner path.
+    for answer in ("old", "malformed", "positive"):
+        probe.unlink(missing_ok=True)
+        started.unlink(missing_ok=True)
+        env["TEST_RETAKE_ANSWER"] = answer
+        cli("ltx-2.5-distilled", "a kite", "--in", "video=ref.mp4", "-o", f"{answer}.mp4")
+        assert probe.exists() and started.exists() and (root / f"{answer}.mp4").read_bytes() == MP4
+    # A custom catalog can retain the stock ID while selecting a different backend.
+    custom = root / "catalog" / "ltx-2.5-distilled.json"
+    original = custom.read_text(encoding="utf-8")
+    changed = json.loads(original)
+    changed["precisions"]["f32"]["server_config"]["backend"] = "custom-video"
+    custom.write_text(json.dumps(changed), encoding="utf-8")
+    probe.unlink(missing_ok=True)
+    started.unlink(missing_ok=True)
+    env["TEST_RETAKE_ANSWER"] = "negative"
+    cli("ltx-2.5-distilled", "a kite", "--in", "video=ref.mp4", "-o", "custom.mp4")
+    assert not probe.exists() and started.exists() and (root / "custom.mp4").read_bytes() == MP4
+    custom.write_text(original, encoding="utf-8")
+    # The capability probe must not run for an ordinary non-retake request.
+    probe.unlink(missing_ok=True)
+    started.unlink(missing_ok=True)
+    env["TEST_RETAKE_ANSWER"] = "negative"
+    cli("ltx-2.5-distilled", "a kite", "-o", "ordinary.mp4")
+    assert not probe.exists() and started.exists() and (root / "ordinary.mp4").read_bytes() == MP4
+    for key in ("TEST_RETAKE_PROBE", "TEST_RETAKE_STARTED", "TEST_RETAKE_ANSWER"):
+        env.pop(key)
 
     result = cli("voice", "input.txt", "--task", "clone", "--in", "ref_audio=ref.wav",
                  "--in", "ref_text=ref.txt", "--voice", "calm", "--set", "speed=0.85", "-o", "spoken.wav")
@@ -704,7 +756,23 @@ def test_installed(executable, root, backend="cpu"):
 
 
 if __name__ == "__main__":
+    if "--edge-ltx-retake-capability" in sys.argv:
+        marker = os.environ.get("TEST_RETAKE_PROBE")
+        if marker:
+            Path(marker).touch()
+        assert os.environ.get("ED_BACKEND") == "cpu", "probe must use the runner's backend environment"
+        answer = os.environ.get("TEST_RETAKE_ANSWER", "old")
+        if answer == "old":
+            raise SystemExit(2)
+        if answer == "malformed":
+            print("unknown")
+        else:
+            print(json.dumps({"schema": "multimodal.edge-ltx-retake.v1", "supported": answer == "positive"}))
+        raise SystemExit(0)
     if "--port" in sys.argv:
+        marker = os.environ.get("TEST_RETAKE_STARTED")
+        if marker:
+            Path(marker).touch()
         parser = argparse.ArgumentParser(add_help=False)
         parser.add_argument("--host", required=True)
         parser.add_argument("--port", type=int, required=True)
