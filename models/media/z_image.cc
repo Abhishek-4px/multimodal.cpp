@@ -26,6 +26,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <new>
 #include <numeric>
 #include <random>
 #include <stdexcept>
@@ -448,6 +449,8 @@ struct ZImage::Impl {
         tokenizer(tokenizer_path),
         scratch(device), trace(std::getenv("MM_ZIMAGE_TRACE") != nullptr) {
     hip = std::string_view(ggml_backend_name(device)).starts_with("ROCm");
+    const char* cache_option = std::getenv("MM_ZIMAGE_CAPTION_CACHE");
+    cache_captions = hip && cache_option && std::string_view(cache_option) == "1";
     // Offload: the text encoder's layers stay in host memory and pass over the card one at a time, and
     // the last transformer layers are copied in for the denoising steps (or some take turns), when the three parts
     // and their working memory do not fit in the budget together. The embedding rows are always read on the host.
@@ -631,6 +634,14 @@ struct ZImage::Impl {
     if (ids.size() > size_t(max_length)) ids.resize(size_t(max_length));
     const int64_t tokens = int64_t(ids.size());
     *padded = (tokens + kMultiple - 1) / kMultiple * kMultiple;
+    if (cache_captions) {
+      for (auto& entry : caption_cache) {
+        if (entry.values.empty() || entry.exact != exact || entry.ids != ids) continue;
+        if (&entry != &caption_cache.front()) std::swap(entry, caption_cache.front());
+        if (trace) std::fputs("z-image caption cache hit\n", stderr);
+        return caption_cache.front().values;
+      }
+    }
     constexpr int64_t half = kHead / 2;
     std::vector<float> cosine(size_t(half * tokens)), sine(cosine.size()), mask(size_t(tokens * tokens), 0.0f);
     for (int64_t n = 0; n < tokens; ++n) {
@@ -686,7 +697,20 @@ struct ZImage::Impl {
     else set(cap_cos, rope_cos.data()), set(cap_sin, rope_sin.data());
     if (rows && rows->data) set(rows, indices.data());  // unused without quantized weights: not allocated
     run(graph);
-    return get(caption);
+    auto values = get(caption);
+    constexpr size_t entry_limit = size_t(1) << 20;
+    if (cache_captions && !values.empty() &&
+        ids.size() * sizeof(ids.front()) + values.size() * sizeof(values.front()) <= entry_limit &&
+        std::all_of(values.begin(), values.end(), [](float value) { return std::isfinite(value); })) {
+      try {
+        CaptionCacheEntry entry{ids, values, exact};
+        caption_cache.back() = std::move(caption_cache.front());
+        caption_cache.front() = std::move(entry);
+      } catch (const std::bad_alloc&) {
+        // Reuse is optional. The current caption is already available.
+      }
+    }
+    return values;
   }
 
   // The text layers with one layer's weights on the card at a time: each layer's weights are copied into the same
@@ -1031,6 +1055,13 @@ struct ZImage::Impl {
   QwenImageTokenizer tokenizer;
   GpuScratch scratch;
   bool trace, fused, sums16 = false;
+  bool cache_captions = false;
+  struct CaptionCacheEntry {
+    std::vector<int32_t> ids;
+    std::vector<float> values;
+    bool exact = false;
+  };
+  std::array<CaptionCacheEntry, 2> caption_cache;  // most recent first, owned by this serial runner
   bool hip = false;  // ROCm: build the chains ggml-hip's fused kernels match, and ask for its WMMA matmuls
   CpuGemm kernel = CpuGemm::none;
   std::unique_ptr<FluxImage3Vae> vae;
