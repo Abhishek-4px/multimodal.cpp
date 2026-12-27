@@ -111,7 +111,6 @@ GAPS = {
 
 
 
-    ("ios-arm64", "moonshine-streaming-medium", "f32"),  # CLI: runs on CPU only on linux-x86_64
 
 
     ("ios-arm64", "chatterbox-turbo-clone", "f32"),  # CLI: is not available on iPhone Metal
