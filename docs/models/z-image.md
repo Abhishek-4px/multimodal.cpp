@@ -3,7 +3,7 @@
 Text to image, image to image and inpainting with [Tongyi-MAI/Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0). Text to image is verified
 on NVIDIA GPUs with 24 GB, AMD GPUs with 16 and 24 GB and on x86-64 and ARM64 CPUs. Image to image and
 inpainting are verified on NVIDIA GPUs and x86-64 and ARM64 CPUs. The release packages include it
-for x86-64 and ARM64 Linux, and for Windows on the CPU.
+for x86-64 and ARM64 Linux, and for Windows on the CPU and NVIDIA GPUs.
 
 ## Run it
 
@@ -125,5 +125,5 @@ when what stays on the card exceeds the requested size. On a CPU the option does
 - On a Windows CPU a 512x512 picture peaks at about 25 GiB of resident memory with `bf16` and `f16`, 24 GiB with `q8_0` and
   20 GiB with `q4_k` (the server's peak working set, measured on a 32 GB machine).
 - With the Linux x86-64 ROCm package on an RX 7900 XTX, run `z-image:f32` with `--offload auto`. Default F32 placement
-  needs more than 24 GB of GPU memory. F32 also runs on a CPU.
-- macOS packages do not include it yet. Windows packages run it on the CPU only.
+  on that card needs more than 24 GB of GPU memory. On Windows, use `--device cpu` for `f32`. The CUDA package includes that CPU runner.
+- macOS packages do not include it yet.
