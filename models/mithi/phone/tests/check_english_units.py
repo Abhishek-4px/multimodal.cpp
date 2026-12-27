@@ -39,7 +39,7 @@ def call(binary, case):
                     raise ValueError('missing normalized text in JSON object')
                 result.update(status='COMPLETED', norm=answer['norm'])
             except (ValueError, IndexError, TypeError) as e:
-                result.update(status='NOT RUN', error=f'{type(e).__name__}: {e}; stdout tail: {proc.stdout[-1000:]}')
+                result.update(status='INVALID RESPONSE', error=f'{type(e).__name__}: {e}; stdout tail: {proc.stdout[-1000:]}')
     except (OSError, subprocess.TimeoutExpired) as e:
         result.update(status='NOT RUN', error=f'{type(e).__name__}: {e}')
     result['wall_ms'] = (time.monotonic() - start) * 1000
@@ -50,9 +50,9 @@ with a.out.open('x', encoding='utf-8') as f:
     for case in cases:
         baseline = call(a.baseline, case)
         candidate = call(a.candidate, case)  # Always time both variants, including after a failed or broken baseline.
-        baseline['quality'] = ('UNASSESSED: no publisher reference' if case['publisher_norm'] is None else ('PASS' if baseline.get('norm') == case['publisher_norm'] else 'BROKEN QUALITY')) if baseline['status'] == 'COMPLETED' else 'NOT RUN'
+        baseline['quality'] = ('UNASSESSED: no publisher reference' if case['publisher_norm'] is None else ('PASS' if baseline.get('norm') == case['publisher_norm'] else 'BROKEN QUALITY')) if baseline['status'] == 'COMPLETED' else ('FAIL: invalid response' if baseline['status'] == 'INVALID RESPONSE' else 'NOT RUN')
         if candidate['status'] != 'COMPLETED':
-            candidate['quality'] = 'NOT RUN'
+            candidate['quality'] = 'FAIL: invalid response' if candidate['status'] == 'INVALID RESPONSE' else 'NOT RUN'
         elif case['check'] == 'publisher':
             candidate['quality'] = 'PASS' if candidate['norm'] == case['publisher_norm'] else 'BROKEN QUALITY'
         elif baseline['status'] != 'COMPLETED':
