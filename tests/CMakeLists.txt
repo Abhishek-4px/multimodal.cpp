@@ -17,6 +17,7 @@ mm_add_test(mm_platform_test SOURCES core/platform_test.cc LIBS mm_core_static L
 mm_add_test(mm_abi_stub_test SOURCES core/abi_stub_test.cc LIBS multimodal_core LABELS cpu)
 mm_add_test(mm_kokoro_lang_test SOURCES core/kokoro_lang_test.cc LIBS mm_core_static LABELS cpu)
 mm_add_test(mm_kokoro_spoken_text_test SOURCES core/kokoro_spoken_text_test.cc LABELS cpu)
+mm_add_test(mm_kokoro_prosody_test SOURCES core/kokoro_prosody_test.cc LABELS cpu)
 mm_add_test(mm_parakeet_missed_speech_test SOURCES core/parakeet_missed_speech_test.cc LIBS mm_core_static LABELS cpu)
 mm_add_test(mm_data_archive_test SOURCES core/data_archive_test.cc LIBS mm_core_static LABELS cpu)
 mm_add_test(mm_gguf_files_test SOURCES core/gguf_files_test.cc LIBS mm_core_static LABELS cpu)
@@ -30,6 +31,13 @@ mm_add_test(mm_whisper_segment_text_test SOURCES whisper_segment_text_test.cc LA
 mm_add_test(mm_perth_gguf_test SOURCES perth_gguf_test.cc ../models/ggml_tts/perth.cc LIBS mm_core_static Threads::Threads LABELS cpu)
 mm_add_test(mm_kitten_gguf_test SOURCES kitten_gguf_test.cc LABELS cpu)
 mm_add_test(mm_kitten_token_windows_test SOURCES kitten_token_windows_test.cc LABELS cpu)
+set(_kitten_frontend ../models/kitten_tts/lite/src/frontend)
+mm_add_test(mm_kitten_text_numbers_test SOURCES kitten_text_numbers_test.cc ${_kitten_frontend}/spoken_numbers.cpp
+  ${_kitten_frontend}/tts08_text.cpp ${_kitten_frontend}/mini_regex.cpp ${_kitten_frontend}/cephonemizer/phonemizer.cpp
+  ${_kitten_frontend}/tiny_en/tts_norm.cpp ${_kitten_frontend}/tiny_en/num_words.cpp LABELS cpu)
+# The vendored 0.8 reader has warnings of its own.
+set_source_files_properties(${_kitten_frontend}/tts08_text.cpp ${_kitten_frontend}/cephonemizer/phonemizer.cpp
+  PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>")
 mm_add_test(mm_ggml_tts_clone_test SOURCES ggml_tts_clone_test.cc LABELS cpu)
 mm_add_test(mm_words_test SOURCES words_test.cc LIBS mm_core_iface LABELS cpu)
 mm_add_test(mm_mic_list_test SOURCES mic_list_test.cc LABELS cpu)
@@ -37,6 +45,18 @@ mm_add_test(mm_wan_unipc_test SOURCES wan_unipc_test.cc LABELS cpu)
 target_include_directories(mm_wan_unipc_test PRIVATE "${PROJECT_SOURCE_DIR}/tools")
 mm_add_test(mm_nemotron_diar_cache_test SOURCES nemotron_diar_cache_test.cc ../models/nemotron_diar/speaker_cache.cc
   ../models/nemotron_diar/turns.cc LABELS cpu)
+# The Lite engine's int8 GEMM with channel counts that leave a partial vector block, on both copies of the engine and
+# whatever MM_MODELS is, so that the cpu-asan build covers them.
+if(NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$" AND MM_CPU_ISA STREQUAL "AVX2")
+  foreach(_engine IN ITEMS models/kitten_tts/lite subbackends/tts08)
+    get_filename_component(_name "${_engine}" NAME)
+    mm_add_test(mm_${_name}_gemm_tail_test SOURCES kitten_gemm_tail_test.cc
+      "${PROJECT_SOURCE_DIR}/${_engine}/src/backend/cpu/ops/gemm.cpp" LABELS cpu)
+    target_include_directories(mm_${_name}_gemm_tail_test PRIVATE "${PROJECT_SOURCE_DIR}/${_engine}/src")
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/${_engine}/src/backend/cpu/ops/gemm.cpp"
+      PROPERTIES COMPILE_OPTIONS -Wno-unused-variable)  # the engine builds without -Wall
+  endforeach()
+endif()
 if(WIN32)
   add_library(mm_win_pipe_holder SHARED core/win_pipe_holder.cc)
   target_link_libraries(mm_win_pipe_holder PRIVATE mm_core_iface)
@@ -60,6 +80,20 @@ endif()
 if(TARGET mm_model_wespeaker)
   find_package(ggml 1.2 CONFIG REQUIRED)
   mm_add_test(mm_wespeaker_test SOURCES wespeaker_test.cc LIBS mm_core_static ggml::ggml LABELS cpu)
+endif()
+
+if(TARGET mm_model_moonshine_asr AND (NOT GGML_BACKEND_DL OR TARGET mm_model_cohere_asr))  # which brings the CPU modules
+  # The plugin's part cutting, with a stand-in for its model.
+  find_package(ggml 1.2 CONFIG REQUIRED)
+  find_package(Threads REQUIRED)
+  mm_add_test(mm_moonshine_parts_test
+    SOURCES moonshine_parts_test.cc ../models/moonshine_asr/plugin.cc ../core/src/abi/errors.cc
+      ../core/src/platform/platform.cc ../core/src/registry/json_lite.cc
+    LIBS ggml::ggml mm_core_iface mm_platform Threads::Threads LABELS cpu)
+  target_compile_definitions(mm_moonshine_parts_test PRIVATE MM_STATIC)
+  if(GGML_BACKEND_DL)
+    target_compile_definitions(mm_moonshine_parts_test PRIVATE MM_COHERE_GGML_DISPATCH)
+  endif()
 endif()
 
 if(TARGET mm_model_cohere_asr OR TARGET kt2n_ggml)

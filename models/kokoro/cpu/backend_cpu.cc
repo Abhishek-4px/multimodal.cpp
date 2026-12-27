@@ -45,6 +45,7 @@
 #include "../../../core/src/registry/json_lite.h"
 #include "../frontend/g2p_helper.h"
 #include "../backend.h"
+#include "../prosody_only.h"
 #include "engine/mm_kokoro.h"
 
 namespace mm_kokoro {
@@ -353,6 +354,10 @@ class KokoroCpu final : public vc::ModelInstance {
       const int64_t t1 = now_ns();
       if (!s.ok()) {
         finish(job, s.code, s.message.c_str());
+        continue;
+      }
+      if (reject_prosody_only(chunks, job->text)) {
+        finish(job, MM_ERR_INVALID_INPUT, "the input has no speakable text");
         continue;
       }
       std::vector<Seg> segs;

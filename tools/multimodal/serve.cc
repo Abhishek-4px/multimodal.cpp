@@ -13,6 +13,7 @@
 
 #include <httplib.h>
 
+#include "../../server/src/speech_input.h"
 #include "../../server/src/util.h"
 #include "vc/audio.h"
 #ifndef CPPHTTPLIB_OPENSSL_SUPPORT
@@ -113,6 +114,7 @@ std::chrono::seconds memory_wait_limit() {
 struct ServeError {
   int status;
   std::string message, hint, code;
+  std::string param = {};
 };
 
 [[noreturn]] void overloaded() {
@@ -1497,15 +1499,16 @@ ForwardRequest generic_request(const httplib::Request& request, const Model& mod
     if (task.empty() && !model.tasks.empty()) {
         task = model.tasks.front();
         if (model.kind == "video") {
-            bool image = false, end_image = false, audio = false;
+            bool image = false, end_image = false, audio = false, source = false;
             for (const auto& [role, value] : inputs.items()) {
                 if (!model.inputs.contains(role)) continue;
                 const auto field = proxy_input_field(model, role);
                 image |= field == "image";
                 end_image |= field == "end_image";
                 audio |= field == "audio_reference";
+                source |= field == "video_reference";
             }
-            task = audio ? "a2v" : end_image ? (image ? "flf2v" : "e2v") : image ? "i2v" : "t2v";
+            task = source ? "retake" : audio ? "a2v" : end_image ? (image ? "flf2v" : "e2v") : image ? "i2v" : "t2v";
         } else {
             // A task-specific input implies its first supported task when omitted.
             for (const auto& [role, value] : inputs.items()) {
@@ -1575,7 +1578,8 @@ ForwardRequest generic_request(const httplib::Request& request, const Model& mod
             fields[field] = json::array();
             for (const auto& item : value) fields[field].push_back(httplib::detail::base64_encode(reference_bytes(item, budget, budget)));
         } else {
-            const bool picture = field == "image" || field == "end_image" || field == "mask";
+            const bool picture = field == "image" || field == "end_image" || field == "mask" ||
+                                 field == "video_reference";  // the large ones
             fields[field] = httplib::detail::base64_encode(reference_bytes(value, budget, picture ? budget : max_reference_bytes));
         }
     }
@@ -1711,6 +1715,10 @@ ForwardRequest map_request(const httplib::Request& request, const Model& model, 
         throw ServeError{413, "images are too large to forward", "send smaller images", "request_too_large"};
     ForwardRequest forward{std::move(target), std::move(content), "application/json"};
     forward.load = load_options(model, body);
+    if (path == "/v1/audio/speech" && request.method == "POST") {
+        if (const auto invalid = vc::validate_speech_input(body))
+            throw ServeError{400, invalid->message, "Check the value of 'input'.", invalid->code, "input"};
+    }
     return forward;
 }
 
@@ -3064,7 +3072,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
       action();
     } catch (const ServeError& ex) {
       if (ex.code == "server_overloaded" || ex.code == "memory_busy") res.set_header("Retry-After", "1");
-      error_response(res, ex.status, ex.message, ex.hint, ex.code);
+      error_response(res, ex.status, ex.message, ex.hint, ex.code, ex.param);
     } catch (const CliError& ex) {
       error_response(res, 400, ex.what(), ex.hint, ex.code == 2 ? "precision_unavailable" : "invalid_request");
     } catch (const RunnerError& ex) {
@@ -3214,7 +3222,9 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
     auto device = device_for(asked, model, tag);
     const auto& precision = select_precision(*model, tag, device);
     check_phone_precision(*model, precision, device, model->id);
-    if (!asked.empty()) check_architecture(*model, precision, device, model->id);
+    // A runner this CPU cannot run is refused with that reason, not as a model to pull.
+    if (!asked.empty() || !cpu_can_run(precision.runner, device.backend))
+      check_architecture(*model, precision, device, model->id);
     request_log.model = model->id + ":" + precision.tag;
     auto forward = map_request(req, *model, precision, !device.phone.empty());
     request_log.resizes_pictures = model->params.contains("output_resolution") && forward.target.starts_with("/v1/images/edits");

@@ -34,10 +34,10 @@
   "route": "/v1/audio/transcriptions",
   "precisions": {
     "f32": {
-      "backends": ["cpu", "cuda", "rocm"],
-      "default_on": ["cpu", "cuda", "rocm"],
-      "cpu_platforms": ["linux-x86_64", "windows"],
-      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"]},
+      "backends": ["cpu", "cuda", "rocm", "metal"],
+      "default_on": ["cpu", "cuda", "rocm", "metal"],
+      "cpu_platforms": ["linux-x86_64", "windows", "darwin-arm64", "android-arm64"],
+      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"], "metal": ["darwin-arm64"]},
       "files": ["Nemotron-3-Diarization-GGUF/nemotron-3-diarization-f32.gguf"],
       "memory_gb": 0.89,
       "memory_gb_source": "measured",
@@ -55,10 +55,10 @@
       }
     },
     "bf16": {
-      "backends": ["cpu", "cuda", "rocm"],
+      "backends": ["cpu", "cuda", "rocm", "metal"],
       "default_on": [],
-      "cpu_platforms": ["linux-x86_64", "windows"],
-      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"]},
+      "cpu_platforms": ["linux-x86_64", "windows", "darwin-arm64", "android-arm64"],
+      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"], "metal": ["darwin-arm64"]},
       "files": ["Nemotron-3-Diarization-GGUF/nemotron-3-diarization-bf16.gguf"],
       "memory_gb": 0.7,
       "memory_gb_source": "measured",
@@ -76,10 +76,10 @@
       }
     },
     "f16": {
-      "backends": ["cpu", "cuda", "rocm"],
+      "backends": ["cpu", "cuda", "rocm", "metal"],
       "default_on": [],
-      "cpu_platforms": ["linux-x86_64", "windows"],
-      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"]},
+      "cpu_platforms": ["linux-x86_64", "windows", "darwin-arm64", "android-arm64"],
+      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"], "metal": ["darwin-arm64"]},
       "files": ["Nemotron-3-Diarization-GGUF/nemotron-3-diarization-f16.gguf"],
       "memory_gb": 0.7,
       "memory_gb_source": "measured",
@@ -97,10 +97,10 @@
       }
     },
     "q8_0": {
-      "backends": ["cpu", "cuda", "rocm"],
+      "backends": ["cpu", "cuda", "rocm", "metal"],
       "default_on": [],
-      "cpu_platforms": ["linux-x86_64", "windows"],
-      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"]},
+      "cpu_platforms": ["linux-x86_64", "windows", "darwin-arm64", "android-arm64"],
+      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"], "metal": ["darwin-arm64"]},
       "files": ["Nemotron-3-Diarization-GGUF/nemotron-3-diarization-q8_0.gguf"],
       "memory_gb": 0.62,
       "memory_gb_source": "measured",
