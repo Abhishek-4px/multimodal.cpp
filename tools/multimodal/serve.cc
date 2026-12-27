@@ -1462,7 +1462,7 @@ ForwardRequest generic_request(const httplib::Request& request, const Model& mod
     if (!inputs.is_object() || !given.is_object())
         invalid_proxy_input("inputs and params must be JSON objects", "send inputs by role and params by name");
     if (model.kind == "image" || model.kind == "video") {
-        static constexpr std::array accepted{"model", "task", "prompt", "inputs", "params", "device"};
+        static constexpr std::array accepted{"model", "task", "prompt", "inputs", "params", "device", "preview"};
         for (const auto& [key, value] : body.items()) {
             const bool no_effect = value.is_null() || key == "user" || (key == "stream" && value == false) ||
                                    (key == "n" && value == 1) || (key == "response_format" && value == "b64_json");
@@ -1471,6 +1471,11 @@ ForwardRequest generic_request(const httplib::Request& request, const Model& mod
                                     "send settings in params and files in inputs; see GET /v1/models/" + model.id);
         }
     }
+    if (body.contains("preview") && !body["preview"].is_null() && !body["preview"].is_boolean())
+        invalid_proxy_input("preview must be a boolean", "use preview: true or leave preview out");
+    const bool preview = body.contains("preview") && !body["preview"].is_null() && body["preview"].get<bool>();
+    if (preview && (model.kind != "image" || model.server_model != "flux-3-image-klein"))
+        invalid_proxy_input("preview requires streamed FLUX.3 text-to-image", "use preview: true with stream: true for FLUX.3 image generation");
     auto params = json::object();
     for (const auto& [key, value] : given.items()) {
         if (!params.emplace(param_name(model, key), value).second)
@@ -1624,6 +1629,11 @@ ForwardRequest generic_request(const httplib::Request& request, const Model& mod
     if (!fields.contains(text_field) || fields[text_field] == "")
         invalid_proxy_input("a prompt is required", "send a nonempty prompt or the model's main text input");
     if (model.kind == "image" && fields.contains("image")) target = "/v1/images/edits";
+    if (preview) {
+        if (!streaming || target != "/v1/images/generations")
+            invalid_proxy_input("preview requires streamed FLUX.3 text-to-image", "use preview: true with stream: true for FLUX.3 image generation");
+        fields["preview"] = true;
+    }
     if (model.kind == "video" && !task.empty()) fields["task"] = task;
     try {
         ForwardRequest forward{std::move(target), fields.dump(), "application/json"};

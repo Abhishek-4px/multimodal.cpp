@@ -159,7 +159,7 @@ class Mirror(ThreadingHTTPServer):
 
 class Router:
     def __init__(self, cli, runner, release, state, args, missing=(), crash="", pressure="", queue_limit=None, server_config=None,
-                 configured="flux", mirror=False, gpus=False, old_card=False, driver=None, card_mib=None, video_gb=None):
+                 configured="flux", mirror=False, gpus=False, old_card=False, driver=None, card_mib=None, video_gb=None, preview_fixture=False):
         self.cli = cli
         self.state = state
         self.catalog = state / "catalog"
@@ -167,6 +167,12 @@ class Router:
         self.files = self.home / "models" / release["repository"] / release["revision"]
         self.files.mkdir(parents=True)
         write_manifests(self.catalog)
+        if preview_fixture:
+            # Exercise the production model gate while reusing the fake image runner and pinned fixture.
+            preview_model = json.loads((self.catalog / "flux.json").read_text())
+            preview_model.update(id="flux-3-image-klein", name="flux-3-image-klein", server_model="flux-3-image-klein", aliases=[])
+            preview_model["precisions"]["q8_0"]["aliases"] = []
+            (self.catalog / "flux-3-image-klein.json").write_text(json.dumps(preview_model), encoding="utf-8")
         if queue_limit is not None:
             path = self.catalog / f"{VOICE}.json"
             manifest = json.loads(path.read_text())
@@ -397,7 +403,7 @@ def voices_unpulled(router):
 def routing(router):
     listing = expect_ok(router.request("/v1/models"))["data"]
     assert {model["id"]: model["pulled"] for model in listing} == {
-        VOICE: True, "whisper": True, "ltx": False, "flux": True,
+        VOICE: True, "whisper": True, "ltx": False, "flux": True, "flux-3-image-klein": True,
     }, listing
     manifest = json.loads((router.catalog / f"{VOICE}.json").read_text())
     assert expect_ok(router.request("/v1/models/test-voice")) == manifest
@@ -516,6 +522,28 @@ def routing(router):
     assert "under its other name" in expect_error(router.request("/v1/generate", named), 400)["message"]
     err = expect_error(router.request("/v1/generate", {"model": "ltx", "prompt": "flowers", "steps": 4}), 400)
     assert "'steps' is not a field" in err["message"] and "params" in err["hint"], err
+
+    preview_base = {"model": "flux-3-image-klein", "prompt": "kite", "params": {"stream": True}}
+    for preview in (None, False):
+        request = {**preview_base, **({} if preview is None else {"preview": preview})}
+        generated_preview = expect_ok(router.request("/v1/generate", request))
+        assert generated_preview["route"] == IMAGES and generated_preview["request"].get("preview") is None, generated_preview
+        assert generated_preview["request"]["stream"] is True, generated_preview
+    generated_preview = expect_ok(router.request("/v1/generate", {**preview_base, "preview": True}))
+    assert generated_preview["route"] == IMAGES and generated_preview["request"]["preview"] is True, generated_preview
+    assert generated_preview["request"]["stream"] is True, generated_preview
+    non_flux_false = expect_ok(router.request("/v1/generate", {
+        "model": "flux", "prompt": "kite", "params": {"stream": True}, "preview": False,
+    }))
+    assert non_flux_false["route"] == IMAGES and non_flux_false["request"].get("preview") is None, non_flux_false
+    for body in (
+        {"model": "flux-3-image-klein", "prompt": "kite", "preview": True},
+        {"model": "flux", "prompt": "kite", "params": {"stream": True}, "preview": True},
+        {"model": "flux-3-image-klein", "prompt": "kite", "inputs": {"image": "aGk="},
+         "params": {"stream": True}, "preview": True},
+        {"model": "flux-3-image-klein", "prompt": "kite", "params": {"stream": True}, "preview": "yes"},
+    ):
+        expect_error(router.request("/v1/generate", body), 400)
     print("Catalog, lazy start, warm reuse, JSON and multipart routes, and readable errors passed")
 
 
@@ -2666,7 +2694,7 @@ def main():
     case, cli, runner, release_file = sys.argv[1:]
     h3 = {"server_config": {"backend": "minimax-h3-image", "options": {"offload": "auto"}}}
     checks = {
-        "routing": (routing, [], {"missing": {"ltx"}}),
+        "routing": (routing, [], {"missing": {"ltx"}, "preview_fixture": True}),
         "idle": (idle, ["--keep-alive", "1s"], {}),
         "lru": (lru, ["--max-memory", "3GB"], {}),
         "budget": (budget, ["--max-memory", "2.5GB"], {}),
