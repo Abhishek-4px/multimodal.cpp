@@ -51,9 +51,10 @@ main>section{grid-row:2;min-height:0}
 #text{display:block;width:100%;height:98px;min-height:98px;padding:2px 6px 10px;border:0;outline:0;background:none;resize:none;font-size:17px;line-height:1.45}
 #text::placeholder,input::placeholder{color:var(--dim)}
 #bar{display:flex;align-items:center;gap:6px}
-#bar:has(.load){flex-wrap:wrap}
+#bar:has(.load,#queue-speech){flex-wrap:wrap}
 #bar>:not(#c-model){flex:none}
 #bar .end{margin-left:auto}
+#queue-speech{min-height:44px}
 .chip{display:inline-flex;align-items:center;justify-content:center;gap:7px;max-width:100%;padding:0 12px;border-radius:12px;background:var(--soft);font-weight:550;white-space:nowrap}
 .chip:hover,.chip[aria-expanded=true]{background:var(--press)}
 .chip .i{width:17px;height:17px}
@@ -85,6 +86,7 @@ main>section{grid-row:2;min-height:0}
 .cards [aria-pressed=true] .glyph{stroke:currentColor}
 .ref{position:relative;display:flex;align-items:center;gap:12px;min-height:62px;padding:10px 14px;border-radius:14px;background:var(--card);color:var(--dim);font-weight:400}
 .ref span{flex:1;overflow-wrap:anywhere}
+.saved-voice{flex-wrap:wrap}.saved-voice>span{flex:1 1 120px}
 .ref input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
 .ref:has(input:focus-visible){outline:2px solid var(--tone);outline-offset:2px}
 label.ref:hover{background:var(--soft);color:var(--ink)}
@@ -116,6 +118,19 @@ label.shot:hover{background:var(--press);color:var(--ink)}
 
 #results{padding:16px 14px;overflow-y:auto;overscroll-behavior:contain}
 #takes{display:grid;gap:4px;max-width:1080px}
+#line-mode{align-self:flex-start}
+#speech-lines,#speech-queue{max-width:1080px;margin-bottom:18px;padding:12px;border:1px solid var(--line);border-radius:14px}
+#speech-lines ol,#speech-queue ol{display:grid;gap:12px;padding:0;margin:10px 0 0;list-style:none}
+#speech-lines ol:empty{display:none}
+#speech-lines :is(button,h2),#speech-queue button{scroll-margin-block:4px}
+#speech-queue li{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
+#speech-queue .chip{min-height:44px}
+.speech-line{display:grid;gap:5px;min-width:0;overflow-wrap:anywhere}
+.speech-line .chip{min-height:44px}
+.speech-line .chip[aria-disabled=true]{opacity:.45;cursor:default}
+#speech-line-editor{width:min(440px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:8px;border:1px solid var(--press);border-radius:18px;background:var(--menu);color:var(--ink)}
+#speech-line-editor::backdrop{background:#0006}
+#speech-line-editor .chip{min-height:44px}
 .take{display:grid;grid-template-columns:42px minmax(0,1fr) auto;gap:14px;align-items:center;padding:4px 12px;border-radius:14px;content-visibility:auto;contain-intrinsic-size:auto 82px}
 .take:hover{background:light-dark(#f7f7f5,#1f1f21)}
 .take[aria-current]{background:var(--on-row)}
@@ -132,11 +147,16 @@ label.shot:hover{background:var(--press);color:var(--ink)}
 #empty h2{color:var(--ink);font-size:22px;line-height:1.2;font-weight:650}
 #paper{max-width:780px;margin:0 auto;padding:12px 18px 60px;font-size:18px;line-height:1.6}
 #paper h2{margin-bottom:12px;overflow-wrap:anywhere}
+#transcript-find{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px;padding:6px 0;background:var(--bg);font-size:14px}
+#transcript-find input{flex:1 1 150px;min-height:40px;padding:6px 10px;border:1px solid var(--press);border-radius:10px;background:var(--bg)}
+#transcript-find output:empty{position:absolute}
+#paper mark{background:var(--tone);color:var(--on);border-radius:3px}
 #paper ol{margin:0;padding:0;list-style:none;display:grid;gap:4px}
 #paper .timed li{display:grid;grid-template-columns:62px minmax(0,1fr)}
 #paper li button{align-self:start;min-height:40px;color:var(--dim);font-size:14px;font-variant-numeric:tabular-nums;text-align:left}
 #paper li button:hover{color:var(--tone)}
 #paper li p{padding:5px 8px;border-radius:10px;overflow-wrap:anywhere}
+#paper .speaker-label{display:block;padding:5px 8px 0;color:var(--dim);font-size:14px;overflow-wrap:anywhere}
 #paper p[data-at]{cursor:pointer}
 #paper p.now{background:var(--on-row)}
 #paper span.now{border-radius:5px;background:var(--tone);color:var(--on);box-shadow:0 0 0 2px var(--tone)}

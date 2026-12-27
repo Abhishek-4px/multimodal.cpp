@@ -32,12 +32,13 @@
 <h1>Create</h1>
 <div class="box"><label class="ref" id="drop-file" data-for="transcription" hidden></label><textarea id="text" data-for="speech image video" rows="3"></textarea><div id="refs" data-for="image video" hidden></div><div id="bar"></div></div>
 <div id="transcribe-microphone" data-for="transcription" hidden></div>
+<button type="button" class="chip" id="line-mode" data-act="speak-lines" hidden>Make editable lines</button>
 <div id="alert" role="alert"></div>
 <div id="voices"></div>
 </form>
 <div id="results" tabindex="-1" aria-label="Results">
 <div id="library" role="group" aria-label="Earlier results" hidden></div>
-<div data-for="speech"><ul id="takes"></ul><button type="button" class="chip" id="earlier" data-act="earlier" hidden>Show earlier</button></div>
+<div data-for="speech"><section id="speech-queue" aria-labelledby="speech-queue-title" hidden><h2 id="speech-queue-title">Speech queue</h2><ol></ol></section><section id="speech-lines" aria-labelledby="speech-lines-title" hidden><h2 id="speech-lines-title" tabindex="-1">Recording lines</h2><p class="dim" role="status"></p><ol></ol></section><ul id="takes"></ul><button type="button" class="chip" id="earlier" data-act="earlier" hidden>Show earlier</button></div>
 <div data-for="image video" hidden><figure id="stage"></figure><button type="button" class="chip" id="cancel-all" data-act="cancel-all" hidden></button><ul id="tiles"></ul></div>
 <article id="paper" data-for="transcription" hidden></article>
 <div id="empty" hidden><img class="cat" src="/ui/kitten.svg" alt=""><h2>Type something and hear it</h2><p>Everything runs on this computer.</p></div>
@@ -48,6 +49,9 @@
 </main>
 <footer id="player" aria-label="Player" hidden></footer>
 <div popover="manual" id="menu" role="dialog" tabindex="-1"></div>
+<dialog id="speech-line-editor" aria-labelledby="speech-line-editor-title">
+<form method="dialog" class="fields words"><h2 id="speech-line-editor-title">Edit line</h2><label>Line text<textarea id="speech-line-text" rows="4" required autofocus></textarea></label><div class="chips"><button type="submit" class="chip">Redo with this text</button><button type="button" class="chip" id="speech-line-cancel">Cancel</button></div></form>
+</dialog>
 <p id="note" role="status"></p>
 </body>
 </html>

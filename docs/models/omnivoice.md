@@ -11,7 +11,7 @@ multimodal serve
 
 ### Text to speech
 
-OmniVoice can synthesize a prompt without a reference recording.
+Use a full sentence for speech without a voice reference or description. For a short phrase, try [describing a voice](#voice-design) or [adding a reference recording](#voice-cloning).
 
 ```sh
 multimodal run omnivoice 'Hello there. Welcome aboard, and thank you for travelling with us today.' -o speech.wav

@@ -519,6 +519,7 @@ struct ZImage::Impl {
     // Metal has no host buffers, as its memory is the host's: there each text layer is copied straight from the mapped
     // file, and the transformer stays as it is, because moving its layers within one memory would free nothing.
     auto* host = ggml_backend_dev_host_buffer_type(ggml_backend_get_device(device));
+    size_t cuda_room = 0;
     const size_t workspace = hip && !is_recent_radeon(ggml_backend_get_device(device)) ? kWorkspaceHip : kWorkspace;
     size_t room = 0;  // what the card may hold, with offload
     if (offload_budget_mib >= 0 && (host || metal) &&
@@ -526,6 +527,7 @@ struct ZImage::Impl {
       size_t free = 0, total = 0;
       ggml_backend_dev_memory(ggml_backend_get_device(device), &free, &total);
       const size_t budget = offload_budget_mib ? size_t(offload_budget_mib) << 20 : free;
+      cuda_room = std::min(budget, free);
       // The text encoder without the embedding table, which stays in its file, and without its last layer, which is not loaded.
       const size_t encoder = (std::filesystem::file_size(text_encoder) - text.source("embed_tokens.weight").bytes) *
                              kTextLayers / (kTextLayers + 1);
@@ -559,6 +561,24 @@ struct ZImage::Impl {
         while (count < kLayers / 2 && whole > room + size_t(count - 1) * layer) ++count;
       }
       turns = SharedLayers::positions(count, kLayers);
+    }
+    // The CUDA tail path uploads all transformer weights together for denoising. F32 needs a shared slot
+    // when offload is active, while the existing lower-precision CUDA and ROCm routes keep their placement.
+    if (streamed_text && std::string_view(ggml_backend_name(device)).starts_with("CUDA") &&
+        denoiser.source("layers.0.attention.to_q.weight").type == GGML_TYPE_F32 &&
+        SharedLayers::supports_sections(device)) {
+      size_t layer_bytes = 0;
+      for (const char* name : {"attention_norm1.weight", "attention_norm2.weight", "ffn_norm1.weight", "ffn_norm2.weight",
+                               "attention.to_q.weight", "attention.to_k.weight", "attention.to_v.weight",
+                               "attention.to_out.0.weight", "attention.norm_q.weight", "attention.norm_k.weight",
+                               "feed_forward.w1.weight", "feed_forward.w2.weight", "feed_forward.w3.weight",
+                               "adaLN_modulation.0.weight", "adaLN_modulation.0.bias"})
+        layer_bytes += denoiser.source("layers.0." + std::string(name)).bytes;
+      const size_t whole = std::filesystem::file_size(transformer) + std::filesystem::file_size(vae_path) + workspace;
+      int count = kSharedLayers;
+      while (count < kLayers / 2 && whole - size_t(count - 1) * layer_bytes > cuda_room) ++count;
+      turns = SharedLayers::positions(count, kLayers);
+      if (trace) std::fprintf(stderr, "z-image CUDA F32 offload: %d shared layers, budget %zu MiB\n", count, cuda_room >> 20);
     }
     offloaded = !host || !turns.empty() ? 0 : hip ? kOffloadedLayersHip : kOffloadedLayers;
     time_in = denoiser.at("t_embedder.mlp.0.weight");
@@ -613,7 +633,7 @@ struct ZImage::Impl {
           if (*field) tail_bytes += ggml_nbytes(*field);
       if (!turns.empty()) tail_bytes -= tail_bytes / turns.size();  // one place stays
       const size_t stays = std::filesystem::file_size(transformer) - tail_bytes + std::filesystem::file_size(vae_path) +
-                           (turns.empty() ? workspace : kWorkspaceTurns);
+                           (hip && !turns.empty() ? kWorkspaceTurns : workspace);
       if (stays > size_t(offload_budget_mib) << 20)
         std::fprintf(stderr, "{\"event\":\"route_detail\",\"model\":\"z-image\",\"detail\":\"offload keeps most of the transformer on "
                              "the card: about %.1f GB stays there, more than the %.1f GB asked for\"}\n",
@@ -832,7 +852,7 @@ struct ZImage::Impl {
       for (auto* tensor : tensors_of(text_layers[layer])) result.push_back(tensor->data);
       return result;
     };
-    vc::GgmlWeightStream stream(backend, {slot.begin(), slot.end()}, uploads.get(), !turns.empty());
+    vc::GgmlWeightStream stream(backend, {slot.begin(), slot.end()}, uploads.get(), hip && !turns.empty());
     if (mapped_text) stream.drop_staging();  // one memory: a second copy of the layer would gain nothing
     stream.prefetch(sources(0));
     for (size_t layer = 0; layer < text_layers.size(); ++layer) {

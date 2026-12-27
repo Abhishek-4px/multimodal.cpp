@@ -8,6 +8,8 @@ const SHAPES = [["Square", 1], ["Landscape", 4 / 3], ["Portrait", 3 / 4], ["Wide
 const STEP = 32, SECONDS = [1, 2, 3, 5, 10]; // the page's sides are multiples of 32, or of a model's larger step; lengths are one frame plus a multiple of 8
 const PIXELS = 160e6; // the most a video may have in all its frames
 const queue = [];
+// Keep only request settings and references to the already prepared Blobs in this tab.
+const failed = new WeakMap(), retrying = new WeakMap(), revealRetry = new WeakSet();
 let now = null; // the one the model is working on
 // The queue lives in this page only, so the browser asks before a reload or a closed tab loses it.
 addEventListener("beforeunload", event => { if (now || queue.length) event.preventDefault(); });
@@ -187,16 +189,27 @@ async function work() {
   const take = queue.shift(), job = now = {take, stop: new AbortController(), began: performance.now(), step: 0}, watch = setInterval(tell, 500);
   isCold(job);
   redraw(take);
+  const replay = retrying.get(take);
+  retrying.delete(take);
+  let snapshot = replay, response, terminal, last;
   try {
-    const m = await manifest(take.model), inputs = {};
-    for (const [role, list] of Object.entries(take.refs)) {
-      const all = await Promise.all(list.map(async ({blob}) => base64(new Uint8Array(await blob.arrayBuffer()))));
-      inputs[role] = m.inputs[role].max_items > 1 ? all : all[0];
+    const m = replay ? null : await manifest(take.model);
+    const fields = replay ? null
+      : {model: take.key, ...take.device && {device: take.device}, prompt: take.text, params: {...take.set, stream: true}};
+    const roles = replay?.roles ?? Object.entries(take.refs).map(([role, list]) =>
+      ({role, multiple: m.inputs[role].max_items > 1, blobs: list.map(ref => ref.blob)}));
+    if (!replay && take.kind === "image") snapshot = {settings: JSON.stringify(fields), roles};
+    const inputs = {};
+    for (const {role, multiple, blobs} of roles) {
+      const all = await Promise.all(blobs.map(async blob => base64(new Uint8Array(await blob.arrayBuffer()))));
+      inputs[role] = multiple ? all : all[0];
     }
-    const response = await api("/v1/generate", {body: {model: take.key, ...take.device && {device: take.device}, prompt: take.text, params: {...take.set, stream: true}, inputs}, signal: job.stop.signal});
-    let last;
+    response = await api("/v1/generate", {body: {...(snapshot ? JSON.parse(snapshot.settings) : fields), inputs}, signal: job.stop.signal});
     for await (const event of eventsOf(response)) {
-      if (event.error) throw event.error;
+      if (event.error) {
+        if (event.type === "error") terminal = event.error;
+        throw event.error;
+      }
       if (!event.steps) { last = event; continue; }
       job.at = performance.now();
       if (!job.step || event.step <= job.step) { job.first = event.step; job.since = job.at; }
@@ -216,14 +229,23 @@ async function work() {
       return amend(take, seen);
     });
   } catch (error) {
-    drop(take);
+    const cancelled = error.name === "AbortError" || (take.kind === "image" && job.stop.signal.aborted);
+    const offer = snapshot && !cancelled && !replay && !last?.b64_json && terminal?.code === "media_generation_failed";
+    if (offer) failed.set(take, {snapshot, message: terminal.message || "Picture generation failed."});
+    else {
+      if (replay && !cancelled && document.getElementById("t-" + take.id)?.contains(document.activeElement)) $("#text").focus();
+      drop(take);
+    }
     giveBack(take.kind, take.text);
-    if (error.name !== "AbortError") S[take.kind].problem = error.message ? error : {message: String(error), hint: ""};
+    if (!cancelled) S[take.kind].problem = take.kind === "image" && response && !terminal && !last?.b64_json
+      ? {message: "The picture outcome is unknown.", hint: "The connection ended without a result or a confirmed generation error."}
+      : error.message ? error : {message: String(error), hint: ""};
   }
   clearInterval(watch);
   now = null;
+  rememberRetryFocus(take, replay);
   drawQueue();
-  if (take.done) redraw(take, true);
+  if (take.done || failed.has(take)) redraw(take, take.done);
   if (S.kind === take.kind) drawBox();
   work();
 }
@@ -266,11 +288,12 @@ function tell() {
   for (const other of queue) for (const el of document.querySelectorAll(`[data-of="${other.id}"]:not(progress)`)) el.textContent = state(other);
 }
 const waiting = take => `<progress data-of="${take.id}" value="${now?.take === take ? now.step / (now.steps ?? 1) : 0}" aria-label="Progress"></progress>`;
-const inside = take => take.thumb ? `<img src="${URL.createObjectURL(take.thumb)}" alt="" loading="lazy">` : take.done ? icon(take.kind) : waiting(take);
+const inside = take => take.thumb ? `<img src="${URL.createObjectURL(take.thumb)}" alt="" loading="lazy">` : take.done ? icon(take.kind) : failed.has(take) ? "Failed" : waiting(take);
 function tile(take) {
   const el = document.createElement("li");
   el.id = "t-" + take.id;
-  el.innerHTML = `<button type="button" data-tool="select" aria-label="${esc(take.text)}" title="${esc(take.text)}">${inside(take)}${star(take)}${take.seconds ? `<small>${take.seconds.toFixed(1)} s</small>` : ""}</button>`;
+  const label = failed.has(take) ? `${take.text}, failed` : take.text;
+  el.innerHTML = `<button type="button" data-tool="select" aria-label="${esc(label)}" title="${esc(take.text)}">${inside(take)}${star(take)}${take.seconds ? `<small>${take.seconds.toFixed(1)} s</small>` : ""}</button>`;
   $("img", el)?.addEventListener("load", event => URL.revokeObjectURL(event.target.src));
   if (take.id === S.on) el.setAttribute("aria-current", "true");
   return el;
@@ -296,24 +319,40 @@ function redraw(take, fresh) {
   retile(take);
   if (S.kind === take.kind && S.on === take.id) select(take, take.kind, fresh);
 }
+// A completed image can grow the stage after the focused tile was restored.
+function rememberRetryFocus(take, replay) {
+  const focused = document.activeElement;
+  if (!replay || !take.done || !document.getElementById("t-" + take.id)?.contains(focused)) return;
+  // Wide screens scroll #results and phones scroll #create. A tile the user has scrolled fully away from stays there.
+  const at = focused.getBoundingClientRect();
+  if (["#create", "#results"].every(query => { const view = $(query).getBoundingClientRect(); return at.top < view.bottom && at.bottom > view.top; })) revealRetry.add(take);
+}
+function revealRetryFocus(take) {
+  requestAnimationFrame(() => {
+    const tile = document.getElementById("t-" + take.id), focused = document.activeElement;
+    if (current() === take && tile?.contains(focused)) focused.scrollIntoView({block: "nearest", inline: "nearest"});
+  });
+}
 let shown = "";
 export async function drawStage(fresh) {
   const take = current(), el = $("#stage"), url = shown, focus = el.contains(document.activeElement);
   if (!take) el.replaceChildren();
+  else if (failed.has(take)) el.innerHTML = `<p id="picture-failure" role="status" tabindex="-1">${esc(failed.get(take).message)}</p><p>${esc(take.text)}</p><div class="chips"><button type="button" class="chip" data-tool="retry" aria-describedby="picture-failure">Retry</button><button type="button" class="chip" data-tool="dismiss-failure">Dismiss</button></div>`;
   else if (!take.done) el.innerHTML = `<div class="wait"><canvas width="${take.width}" height="${take.height}"></canvas><div><b data-of="${take.id}" role="status">${state(take)}</b>${waiting(take)}<button type="button" class="chip" data-tool="cancel">Cancel</button></div></div><p>${esc(take.text)}</p>`;
   else {
     const file = await soundOf(take).catch(() => null);
-    if (current() !== take) return;
-    if (!file) el.innerHTML = "<p>This one is no longer in the browser.</p>";
+    if (current() !== take) { revealRetry.delete(take); return; }
+    if (!file) { revealRetry.delete(take); el.innerHTML = "<p>This one is no longer in the browser.</p>"; }
     else {
       shown = URL.createObjectURL(file);
       el.innerHTML = take.kind === "video" ? `<video src="${shown}" controls loop playsinline></video>` : `<button type="button" data-tool="large" title="Full screen"><img src="${shown}" alt="${esc(take.text)}"></button>`;
       const film = $("video", el);
+      if (revealRetry.delete(take)) $("img", el)?.addEventListener("load", () => revealRetryFocus(take), {once: true});
       if (film) film.onerror = () => { el.innerHTML = "<p>This browser cannot play the video. Save the file instead.</p>"; };
       if (film && fresh && S.page === "video" && !micOpen()) film.play().catch(() => {});
     }
   }
-  if (focus) $("button,video", el)?.focus({preventScroll: true});
+  if (focus) $("#picture-failure,button,video", el)?.focus({preventScroll: true}); // never from Cancel onto Retry
   if (url && url !== shown) URL.revokeObjectURL(url);
 }
 export const pictureTools = take => tool("again", "Make another") + tool("edit", "Change the prompt") + (take.kind === "image" ? tool("image", "Use as a reference") + tool("video", "Make a video from it") : tool("next", "Continue from the last frame")) + tool("save", `Save ${take.format.toUpperCase()}`);
@@ -327,7 +366,31 @@ const start = (kind, blob, name) => { // from a result
   return addRefs([new File([blob], name, {type: "image/png"})], "image").then(() => $("#text").focus());
 };
 export function usePicture(take, name) {
-  if (name === "cancel") {
+  if (name === "select" && failed.has(take)) {
+    select(take);
+    // Let Tab reach Retry from the error. Repeating Enter on the tile cannot start a request.
+    $("#picture-failure")?.focus();
+  } else if (name === "retry" || name === "dismiss-failure") {
+    const failure = failed.get(take);
+    if (!failure || !S.takes.includes(take)) return true;
+    failed.delete(take);
+    const focus = $("#stage").contains(document.activeElement);
+    if (name === "dismiss-failure") {
+      if (focus) $("#text").focus();
+      drop(take);
+    } else {
+      retrying.set(take, failure.snapshot);
+      S[take.kind].problem = null;
+      queue.push(take);
+      redraw(take);
+      drawQueue();
+      drawBox();
+      if (focus) $(`#t-${take.id} button`)?.focus(); // after the running stage is drawn, so all of the tile is in view
+      work();
+    }
+  } else if (name === "cancel") {
+    if (failed.has(take)) return true;
+    retrying.delete(take);
     if (now?.take === take) now.stop.abort(); else { queue.splice(queue.indexOf(take), 1); drop(take); giveBack(take.kind, take.text); drawQueue(); }
   } else if (name === "again") {
     if (!S.models.has(take.model) || !has(take.model, take.key.split(":")[1])) note("Download that model again first."); else add({...take, thumb: null, took: 0, set: {...take.set, seed: chance()}});

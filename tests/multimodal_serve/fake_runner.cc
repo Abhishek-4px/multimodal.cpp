@@ -29,14 +29,14 @@ using net::ip::tcp;
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 
-void wait_for_release(const fs::path& state) {
-  const auto deadline = Clock::now() + 5s;
+void wait_for_release(const fs::path& state, std::chrono::seconds limit = 5s) {
+  const auto deadline = Clock::now() + limit;
   while (!fs::exists(state / "release") && Clock::now() < deadline)
     std::this_thread::sleep_for(10ms);
 }
 
 void stream(tcp::socket& socket, const std::string& kind, const fs::path& state) {
-  const bool sse = kind != "pcm";
+  const bool sse = kind != "pcm" && kind != "pcm-queue";
   const std::string first = sse ? "data: first\n\n" : "first";
   if (kind == "sse-memory") std::cerr << "cudaMalloc failed: out of memory\n";
   const std::string last = kind == "sse-error" ? "data: {\"error\":{\"message\":\"no memory left\"},\"type\":\"error\"}\n\n"
@@ -52,7 +52,7 @@ void stream(tcp::socket& socket, const std::string& kind, const fs::path& state)
   net::write(socket, http::make_chunk(net::buffer(first)));
   if (kind == "sse-stuck") return;
 
-  wait_for_release(state);
+  wait_for_release(state, kind == "pcm-queue" ? 60s : 5s);
 
   if (kind == "sse-stop") return;
   // The blank line after the event may come in the next read.
@@ -105,7 +105,7 @@ void serve(tcp::socket socket, const std::string& id, int port, const fs::path& 
       }
       std::_Exit(input == "stuck otherwise" ? 42 : std::atoi(std::getenv("ED_LTX_STUCK_EXIT")));
     }
-    if (input == "pcm" || input.starts_with("sse") || input == "stuck stream") {
+    if (input == "pcm" || input == "pcm-queue" || input.starts_with("sse") || input == "stuck stream") {
       stream(socket, input == "stuck stream" ? "sse" : input, state);
       return;
     }

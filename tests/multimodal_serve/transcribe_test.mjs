@@ -10,17 +10,27 @@ globalThis.document = {addEventListener() {}};
 globalThis.localStorage = {getItem() { return null; }};
 const microphoneSource = readFileSync(new URL("../../tools/multimodal/ui/microphone.js", import.meta.url), "utf8");
 const {getMicrophone, microphoneChoice, microphoneReason} = await import("data:text/javascript," + encodeURIComponent(microphoneSource));
-let saving = () => {}, downloaded = true, sent = [], answer = () => ({text: "words"});
+let saving = () => {}, downloaded = true, sent = [], posted, settings = {}, labels, answer = () => ({text: "words"});
 Object.assign(globalThis, {
   S, TONES: 8, $: selector => selector === "#transcribe-microphone" ? microphone : element, getMicrophone, microphoneChoice, microphoneReason, $$: () => [], esc: String, icon: () => "", clock: String, listed: () => [], note() {},
-  letters: () => 0, keyOf: id => id, params: () => ({}), fields: () => ({}), translates: () => false, ready: () => downloaded,
+  letters: () => 0, keyOf: id => id, params: () => settings, fields: (_, set) => set, translates: () => false, ready: () => downloaded,
+  speakerProblem: () => labels,
   select: take => { S.transcription.on = take?.id; }, tick() {}, isCold() {}, drop: take => S.takes.splice(S.takes.indexOf(take), 1), keep: async () => saving(),
-  drawBox: () => drawDrop(), manifest: async () => S.manifests.asr, tagOf: () => "f32", textInPieces: () => false, transcriptOptions: () => ({}),
-  api: async (_, {body, signal}) => { sent.push(body.get("file")); const reply = await answer(signal); return {json: async () => reply}; },
+  drawBox: () => drawDrop(), drawDock() {}, manifest: async () => S.manifests.asr, tagOf: () => "f32", textInPieces: (_, __, on) => on, transcriptOptions: on => on ? {stream: "true"} : {},
+  api: async (_, {body, signal}) => { posted = body; sent.push(body.get("file")); const reply = await answer(signal); return {json: async () => reply}; },
   // A file whose length the page cannot read is sent as it is.
   Audio: class { set src(_) { queueMicrotask(() => this.onerror()); } },
 });
-const {useFiles, drawDrop, record, micOpen} = await import("data:text/javascript," + encodeURIComponent(source));
+const {useFiles, drawDrop, FILES, record, micOpen, transcriptMatches} = await import("data:text/javascript," + encodeURIComponent(source));
+// Transcript search counts literal, case-insensitive occurrences at their original offsets.
+assert.deepEqual(transcriptMatches(["One [a+b]. [A+B].", "[a+b]"], "[a+b]"), [
+  {line: 0, start: 4, end: 9},
+  {line: 0, start: 11, end: 16},
+  {line: 1, start: 0, end: 5},
+]);
+assert.deepEqual(transcriptMatches(["🚀 ÉLAN again"], "élan AGAIN"), [{line: 0, start: 3, end: 13}]);
+assert.deepEqual(transcriptMatches(["text"], " "), []);
+assert.deepEqual(transcriptMatches(["text"], "missing"), []);
 const files = ["one.wav", "two.wav", "three.wav"].map(name => new File(["sound"], name));
 const reset = () => { S.takes = []; sent = []; };
 
@@ -77,6 +87,41 @@ await useFiles(files);
 assert.equal(sent.length, 1);
 saving = () => {};
 
+// Speaker labels use the whole recording, even for a model that can stream.
+reset();
+S.transcription.stream = true;
+settings = {diarizer: "nemotron-3-diarization"};
+answer = () => ({text: "Hello again. Yes.", segments: [
+  {text: "Hello again.", start: 0, end: 1, speaker: "speaker_0"},
+  {text: "Yes.", start: 1, end: 2, speaker: "speaker_1"},
+], words: [{word: "Hello", start: 0, end: .2}, {word: "again.", start: .2, end: 1}]});
+await useFiles(files.slice(0, 1));
+assert.equal(posted.get("diarizer"), "nemotron-3-diarization");
+assert.equal(posted.get("response_format"), "verbose_json");
+assert.equal(posted.has("stream"), false);
+const labelled = S.takes[0];
+assert.equal(labelled.text, "Hello again. Yes.");
+assert.deepEqual(labelled.lines[0].words, [[0, .2, "Hello "], [.2, 1, "again."]]);
+assert.equal(FILES.txt(labelled), "speaker_0: Hello again.\nspeaker_1: Yes.\n");
+assert.match(FILES.srt(labelled), /00:00:01,000 --> 00:00:02,000\nspeaker_1: Yes\./);
+assert.match(FILES.vtt(labelled), /00:00:01.000 --> 00:00:02.000\nspeaker_1: Yes\./);
+assert.equal(JSON.parse(FILES.json(labelled)).segments[0].speaker, "speaker_0");
+
+reset();
+S.transcription.stream = false;
+settings = {};
+await useFiles(files.slice(0, 1));
+assert.equal(posted.has("diarizer"), false);
+assert.equal(FILES.txt(S.takes[0]), "Hello again.\nYes.\n");
+
+// A saved setting that can no longer run is explained before uploading any file.
+reset();
+labels = {message: "Speaker labels are unavailable on this device."};
+await useFiles(files);
+assert.equal(sent.length, 0);
+assert.equal(S.takes.length, 0);
+assert.equal(S.transcription.problem, labels);
+labels = undefined;
 // Leaving Transcribe while browser permission is pending closes the stream without starting a hidden recording.
 let resolveMic, stopped = false, closed = false;
 Object.defineProperty(globalThis, "navigator", {configurable: true, value: {mediaDevices: {
@@ -101,3 +146,17 @@ assert.equal(stopped, true);
 assert.equal(closed, true);
 assert.equal(micOpen(), false);
 assert.equal(S.transcription.job, null);
+
+// A speaker model can become unavailable while microphone permission is pending.
+stopped = false; closed = false; labels = undefined;
+S.page = "transcribe"; S.kind = "transcription"; S.transcription.job = null;
+const openingWithLabels = record();
+assert.equal(micOpen(), true);
+labels = {message: "Speaker labels are unavailable on this device."};
+resolveMic({getTracks: () => [{stop() { stopped = true; }}]});
+await openingWithLabels;
+assert.equal(stopped, true);
+assert.equal(closed, true);
+assert.equal(micOpen(), false);
+assert.equal(S.transcription.job, null);
+assert.equal(S.transcription.problem, labels);

@@ -1,8 +1,8 @@
+#include "ggml_cpu_backend.h"
 #include "minimax_h3_weights.h"
 #include "qwen_image_21_checkpoint.h"
 
 #include <ggml-alloc.h>
-#include <ggml-cpu.h>
 #include <gguf.h>
 
 #include <algorithm>
@@ -144,8 +144,11 @@ int main(int argc, char** argv) {
   for (auto& value : activations) value = uniform(rng);
   write_fixture(argv[1], values);
 
-  std::unique_ptr<ggml_backend, decltype(&ggml_backend_free)> cpu(ggml_backend_cpu_init(), &ggml_backend_free);
-  ggml_backend_cpu_set_n_threads(cpu.get(), 1);
+  ggml_backend_load_all();
+  std::unique_ptr<ggml_backend, decltype(&ggml_backend_free)> cpu(
+      ggml_backend_init_by_type(GGML_BACKEND_DEVICE_TYPE_CPU, nullptr), &ggml_backend_free);
+  if (!cpu) return std::puts("FAIL: no CPU backend"), 1;
+  vc::media::set_cpu_threads(cpu.get(), 1);
 #ifndef _WIN32
   load_all_f32(std::string(argv[1]) + ".f32.gguf", cpu.get());
 #endif

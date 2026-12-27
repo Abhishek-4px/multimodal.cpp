@@ -1,5 +1,5 @@
 // The Transcribe screen: a file or the microphone becomes text, and the text plays in step with its sound.
-import {$, $$, S, TONES, amend, api, clock, current, decode, download, drawBox, drawDock, drop, esc, eventsOf, fields, hush, icon, isCold, keep, keyOf, letters, manifest, measure, meterOf, note, params, path, play, problem, quote, ready, records, said, select, soundOf, squeeze, tagOf, tick, translates, wavHeader} from "./app.js";
+import {$, $$, S, TONES, amend, api, clock, current, decode, download, drawBox, drawDock, drop, esc, eventsOf, fields, hush, icon, isCold, keep, keyOf, letters, manifest, measure, meterOf, note, params, path, play, problem, quote, ready, records, said, select, soundOf, speakerProblem, squeeze, tagOf, tick, translates, wavHeader} from "./app.js";
 import {listed, star} from "./library.js";
 import {textInPieces, transcriptOptions} from "./stream.js";
 import {getMicrophone, microphoneChoice, microphoneReason} from "./microphone.js";
@@ -36,11 +36,11 @@ async function end(take, sound, error) {
 }
 
 const form = (m, take) => Object.entries(fields(m, take.set)).map(([name, v]) => [name, typeof v === "object" ? JSON.stringify(v) : v]);
-const asTheyCome = m => textInPieces(m, tagOf(m.id), S.transcription.stream);
+const asTheyCome = (m, take) => !take.set.diarizer && textInPieces(m, tagOf(m.id), S.transcription.stream);
 async function post(take, sound, name) {
   const body = new FormData(), {job} = S.transcription, m = await manifest(take.model);
-  const stream = asTheyCome(m), how = Object.entries(transcriptOptions(stream, take.set.timestamps));
-  for (const [name, v] of [["model", take.key], ...take.device ? [["device", take.device]] : [], ...how, ...form(m, take)]) body.append(name, v);
+  const stream = asTheyCome(m, take), how = take.set.diarizer ? {response_format: "verbose_json"} : transcriptOptions(stream, take.set.timestamps);
+  for (const [name, v] of [["model", take.key], ...take.device ? [["device", take.device]] : [], ...Object.entries(how), ...form(m, take)]) body.append(name, v);
   body.append("file", sound, name);
   isCold(job);
   const response = await api(`/v1/audio/${take.translate ? "translations" : "transcriptions"}`, {body, signal: job.stop.signal});
@@ -54,19 +54,21 @@ function hear(take, event) {
   if (event.error) throw event.error;
   if (event.type === "transcript.text.delta") take.text += event.delta;
   else if (event.type === "transcript.text.snapshot") take.text = event.text;
-  else if (event.type === "transcript.text.done") { take.text = event.text.trim(); take.lines = lines(event); return true; }
+  else if (event.type === "transcript.text.done") { take.text = event.text.trim(); take.lines = lines(event, take.set.diarizer); return true; }
   const draft = $("#draft");
   if (draft && S.on === take.id && draft.textContent !== take.text) {
     const box = $("#results"), low = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     draft.textContent = take.text;
+    paperFind?.refresh();
     if (low) box.scrollTop = box.scrollHeight;
   }
 }
 // Lines with their times. A line is cut into its words only where every word is found in it, so that no text is lost.
-function lines({text, segments = [], words = []}) {
+function lines({text, segments = [], words = []}, diarizer) {
   let next = 0;
   const all = segments.map((segment, i) => {
     const line = {start: segment.start, end: segment.end, text: segment.text.trim()}, until = segments[i + 1]?.start ?? Infinity, cuts = [];
+    if (diarizer && segment.speaker) line.speaker = segment.speaker;
     for (let from = 0, whole = true; next < words.length && words[next].start < until; next++) {
       const word = words[next].word.trim(), at = line.text.indexOf(word, from);
       whole &&= at >= 0;
@@ -97,7 +99,7 @@ export async function useFiles(files) {
   more = [...files];
   while (more.length) {
     const file = more.shift();
-    await useFile(file);
+    if (await useFile(file) === null) return;
     if (at.problem) failed.push(`${file.name}: ${at.problem.message}`); // the next file clears it
   }
   if (files.length > 1 && failed.length) {
@@ -109,6 +111,8 @@ async function useFile(file, mic) {
   const at = S.transcription;
   if (at.job) return note("Stop the other recording first, or wait for it.");
   if (!ready(at.model)) { S.files = [file, ...more.splice(0)]; at.problem = null; away = false; return drawBox(); } // they start by themselves after the download
+  const labels = speakerProblem(S.manifests[at.model]);
+  if (labels) { more = []; S.files = []; at.problem = labels; drawBox(); return null; }
   const take = Object.assign(begin(file.name, "Transcribing"), {mic}), {signal} = at.job.stop;
   try {
     take.seconds = await lengthOf(file);
@@ -189,15 +193,19 @@ export async function openMic(rate, heard, lost) {
   return close;
 }
 export async function record() {
-  const at = S.transcription, m = S.manifests[at.model], early = [];
+  const at = S.transcription, model = at.model, early = [];
   if (at.job) return;
+  const labels = speakerProblem(S.manifests[at.model]);
+  if (labels) { at.problem = labels; return drawDock(); }
   let close, stop, heard = data => early.push(data);
   const stopped = new Promise(done => { stop = done; });
   hush();
   try { close = await openMic(RATE, data => heard(data), stop); } catch (error) { at.problem = error; return drawDock(); }
   if (!close) return;
-  if (at.job || S.page !== "transcribe" || S.kind !== "transcription" || at.model !== m.id) return close(); // the user went on while it opened
-  const take = begin("Recording", "Listening"), {job} = at, parts = [], meter = meterOf(RATE), live = take.translate || !asTheyCome(m) ? null : listen(take, m);
+  if (at.job || S.page !== "transcribe" || S.kind !== "transcription" || at.model !== model) return close(); // the user went on while it opened
+  const m = S.manifests[at.model], currentLabels = speakerProblem(m);
+  if (currentLabels) { close(); at.problem = currentLabels; return drawDock(); }
+  const take = begin("Recording", "Listening"), {job} = at, parts = [], meter = meterOf(RATE), live = take.translate || !asTheyCome(m, take) ? null : listen(take, m);
   job.stop = {abort: stop};
   heard = data => {
     parts.push(Int16Array.from(data, s => Math.max(-1, Math.min(1, s)) * 32767));
@@ -238,15 +246,106 @@ export const history = () => {
   const all = listed("transcription");
   return all.length ? `<div class="head"><h2>${all.length === 1 ? "1 transcript" : all.length + " transcripts"}</h2></div><div class="cards wide">${all.map(take => `<button type="button" id="t-${take.id}" data-tool="select" data-tone="${take.tone}" ${take.id === S.on ? 'aria-current="true"' : ""}><span><b>${star(take)}${esc(take.voice)}</b><small>${take.seconds ? clock(take.seconds) + ", " : ""}${new Date(take.id).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</small></span></button>`).join("")}</div>` : "";
 };
+// Match the displayed text, including phrases split into timestamped words.
+export function transcriptMatches(lines, query) {
+  const text = query.trim();
+  if (!text) return [];
+  const pattern = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+  return lines.flatMap((line, lineIndex) =>
+    Array.from(line.matchAll(pattern), match => ({line: lineIndex, start: match.index, end: match.index + match[0].length})));
+}
+
+let paperFind;
+function findInPaper(paper, query, active) {
+  const bar = $("#transcript-find", paper), input = $("input", bar), status = $("output", bar);
+  const previous = $("#find-previous", bar), next = $("#find-next", bar);
+  let lines, matches = [], marks = [];
+  const show = scroll => {
+    for (const mark of marks) {
+      const parent = mark.parentNode;
+      if (!parent) continue;
+      mark.replaceWith(mark.textContent);
+      parent.normalize();
+    }
+    marks = [];
+    previous.disabled = next.disabled = matches.length < 2;
+    const count = matches.length ? `${active + 1} of ${matches.length}` : input.value.trim() ? "No matches" : "";
+    if (status.textContent !== count) status.textContent = count;
+    const match = matches[active];
+    if (!match) return;
+    const walker = document.createTreeWalker(lines[match.line], NodeFilter.SHOW_TEXT), pieces = [];
+    let offset = 0;
+    for (let node = walker.nextNode(); node && offset < match.end; node = walker.nextNode()) {
+      const start = Math.max(0, match.start - offset), end = Math.min(node.length, match.end - offset);
+      if (start < end) pieces.push({node, start, end});
+      offset += node.length;
+    }
+    marks = pieces.map(({node, start, end}) => {
+      const range = document.createRange(), mark = document.createElement("mark");
+      range.setStart(node, start);
+      range.setEnd(node, end);
+      range.surroundContents(mark);
+      return mark;
+    });
+    if (scroll) marks[0]?.scrollIntoView({block: "center"});
+  };
+  const refresh = (scroll = false, reset = false) => {
+    lines = [...paper.querySelectorAll("[data-line], #draft")];
+    const text = lines.map(line => line.textContent);
+    bar.hidden = !text.some(line => line.trim());
+    matches = transcriptMatches(text, input.value);
+    active = reset ? 0 : Math.max(0, Math.min(active, matches.length - 1));
+    show(scroll);
+  };
+  const step = by => {
+    if (!matches.length) return;
+    active = (active + by + matches.length) % matches.length;
+    show(true);
+  };
+  input.value = query;
+  input.addEventListener("input", () => refresh(true, true));
+  input.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    step(event.shiftKey ? -1 : 1);
+  });
+  previous.addEventListener("click", () => step(-1));
+  next.addEventListener("click", () => step(1));
+  refresh();
+  return {bar, input, refresh, get active() { return active; }};
+}
+
+function paperLine(line, i, timed, edit) {
+  const time = timed ? `<button type="button" data-at="${line.start}" aria-label="Play from ${clock(line.start)}">${clock(line.start)}</button>` : "";
+  const text = line.words && !edit ? line.words.map(([start, , word]) => `<span data-at="${start}">${esc(word.trimEnd())}</span>${/\s$/.test(word) ? " " : ""}`).join("") : esc(line.text);
+  const spoken = `<p data-line="${i}" ${edit ? `contenteditable="plaintext-only" role="textbox" aria-label="Line ${i + 1}"` : timed ? `data-at="${line.start}"` : ""}>${text}</p>`;
+  const content = line.speaker ? `<div><b class="speaker-label">${esc(line.speaker)}</b>${spoken}</div>` : spoken;
+  return `<li>${time}${content}</li>`;
+}
 export function drawPaper() {
   const take = current(), el = $("#paper"), timed = take?.lines[0]?.start !== undefined, edit = S.editing === take?.id;
+  const previous = el.transcript === take?.id ? paperFind : undefined;
+  const focused = document.activeElement, focusId = previous?.bar.contains(focused) ? focused.id : undefined;
+  const selection = previous && focused === previous.input ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
+  el.transcript = take?.id;
   marked = [];
+  paperFind = undefined;
   if (!take) return el.replaceChildren();
   el.dataset.tone = take.tone;
-  el.innerHTML = `<h2>${esc(take.voice)}</h2>` + (!take.done ? `<p id="draft">${esc(take.text)}</p><p id="status" role="status"></p>`
+  const searchable = !edit && !take.failed && (!take.done || take.lines.some(line => line.text.trim()));
+  const find = searchable ? `<div id="transcript-find" role="search" aria-label="Transcript" hidden><input type="search" id="find-transcript" aria-label="Find in transcript" placeholder="Find in transcript"><output aria-live="polite"></output><button type="button" class="chip" id="find-previous" aria-label="Previous match">Previous</button><button type="button" class="chip" id="find-next" aria-label="Next match">Next</button></div>` : "";
+  el.innerHTML = `<h2>${esc(take.voice)}</h2>${find}` + (!take.done ? `<p id="draft">${esc(take.text)}</p><p id="status" role="status"></p>`
     : take.failed ? `${problem(take.failed)}<button type="button" class="chip" data-tool="again">${icon("again")}Transcribe again</button>`
     : !take.lines.length ? "<p>No speech was found in this recording.</p>"
-    : `<ol class="${timed ? "timed" : ""}">${take.lines.map((line, i) => `<li>${timed ? `<button type="button" data-at="${line.start}" aria-label="Play from ${clock(line.start)}">${clock(line.start)}</button>` : ""}<p data-line="${i}" ${edit ? `contenteditable="plaintext-only" role="textbox" aria-label="Line ${i + 1}"` : timed ? `data-at="${line.start}"` : ""}>${line.words && !edit ? line.words.map(([start, , text]) => `<span data-at="${start}">${esc(text.trimEnd())}</span>${/\s$/.test(text) ? " " : ""}`).join("") : esc(line.text)}</p></li>`).join("")}</ol>`);
+    : `<ol class="${timed ? "timed" : ""}">${take.lines.map((line, i) => paperLine(line, i, timed, edit)).join("")}</ol>`);
+  if (searchable) {
+    paperFind = findInPaper(el, previous?.input.value ?? "", previous?.active ?? 0);
+    if (focusId && !paperFind.bar.hidden) {
+      const control = document.getElementById(focusId);
+      (control.disabled ? paperFind.input : control).focus({preventScroll: true});
+      if (selection) paperFind.input.setSelectionRange(...selection);
+    }
+  }
 }
 // Marks the line and the word that are being spoken.
 let marked = [];
@@ -257,7 +356,7 @@ export function followText(take, at) {
   const p = $$("#paper [data-line]")[i];
   for (const el of $$("#paper .now")) el.classList.remove("now");
   p?.classList.add("now");
-  p?.children[n]?.classList.add("now");
+  p?.querySelectorAll("span[data-at]")[n]?.classList.add("now");
   if (marked[0] !== i) p?.scrollIntoView({block: "nearest", behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth"});
   marked = [i, n];
 }
@@ -273,10 +372,11 @@ export function correct(el) {
 
 // Copies for other programs
 const stamp = (seconds, point) => new Date(Math.round(seconds * 1000)).toISOString().slice(11, 23).replace(".", point);
+export const transcriptLine = line => line.speaker ? `${line.speaker}: ${line.text}` : line.text;
 export const FILES = {
-  txt: take => take.lines.map(line => line.text).join("\n") + "\n",
-  srt: take => take.lines.map((line, i) => `${i + 1}\n${stamp(line.start, ",")} --> ${stamp(line.end, ",")}\n${line.text}\n`).join("\n"),
-  vtt: take => "WEBVTT\n\n" + take.lines.map(line => `${stamp(line.start, ".")} --> ${stamp(line.end, ".")}\n${line.text.replace(/&/g, "&amp;").replace(/</g, "&lt;")}\n`).join("\n"),
+  txt: take => take.lines.map(transcriptLine).join("\n") + "\n",
+  srt: take => take.lines.map((line, i) => `${i + 1}\n${stamp(line.start, ",")} --> ${stamp(line.end, ",")}\n${transcriptLine(line)}\n`).join("\n"),
+  vtt: take => "WEBVTT\n\n" + take.lines.map(line => `${stamp(line.start, ".")} --> ${stamp(line.end, ".")}\n${transcriptLine(line).replace(/&/g, "&amp;").replace(/</g, "&lt;")}\n`).join("\n"),
   json: take => JSON.stringify({text: take.text, segments: take.lines.map(({words, ...line}) => ({...line, ...words && {words: words.map(([start, end, word]) => ({start, end, word: word.trim()}))}}))}, null, 1) + "\n",
 };
 export function saveMenu() {

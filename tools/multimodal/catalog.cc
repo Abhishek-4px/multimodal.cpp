@@ -11,6 +11,7 @@
 #include <fstream>
 #include <functional>
 #include <iomanip>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -164,11 +165,18 @@ Model load_model(const std::filesystem::path& path) {
     precision.files = entry.at("files").get<std::vector<std::string>>();
     precision.memory_gb = entry.value("memory_gb", 0.0);
     precision.memory_gb_source = entry.value("memory_gb_source", "");
+    const auto memory_peak = [](const json& peak) {
+      return MemoryPeak{peak.at("memory_gb").get<double>(), peak.at("memory_gb_source").get<std::string>(),
+                        peak.value("memory_gb_scope", ""), peak.value("minimum_gb", 0.0),
+                        peak.value("minimum_gb_linux_only", false)};
+    };
     if (const auto peaks = entry.find("memory_by_backend"); peaks != entry.end()) {
       for (const auto& [backend, peak] : peaks->items())
-        precision.memory_by_backend.emplace(backend, MemoryPeak{
-            peak.at("memory_gb").get<double>(), peak.at("memory_gb_source").get<std::string>(),
-            peak.value("memory_gb_scope", ""), peak.value("minimum_gb", 0.0), peak.value("minimum_gb_linux_only", false)});
+        precision.memory_by_backend.emplace(backend, memory_peak(peak));
+    }
+    if (const auto peaks = entry.find("cpu_memory_by_platform"); peaks != entry.end() && contains(precision.backends, "cpu")) {
+      if (const auto peak = peaks->find(cpu_platform()); peak != peaks->end())
+        precision.memory_by_backend.insert_or_assign("cpu", memory_peak(*peak));
     }
     precision.server_config = entry.value("server_config", json::object());
     if (!precision.server_config.is_object())
@@ -588,6 +596,46 @@ unsigned cgroup_cpus(unsigned cpus, const std::filesystem::path& system_root) {
   return cpus;
 }
 
+std::uint64_t cgroup_ram(std::uint64_t bytes, const std::filesystem::path& system_root) {
+  const auto v2_root = system_root / "sys/fs/cgroup";
+  const auto v1_root = v2_root / "memory";
+  const auto read_limit = [&](const std::filesystem::path& file, bool v2) {
+    std::ifstream input(file);
+    std::string value, trailing;
+    if (!(input >> value) || input >> trailing) return;
+    std::uint64_t limit = 0;
+    const auto end = value.data() + value.size();
+    const auto parsed = std::from_chars(value.data(), end, limit);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || limit == 0) return;
+    // v1 reports the unlimited value as LONG_MAX rounded down to a page on 64-bit kernels.
+    constexpr auto unlimited = std::uint64_t{std::numeric_limits<std::int64_t>::max()} - 65535;
+    if (!v2 && limit >= unlimited) return;
+    bytes = bytes ? std::min(bytes, limit) : limit;
+  };
+
+  // In a container the visible mount root can itself be the constrained group.
+  read_limit(v2_root / "memory.max", true);
+  read_limit(v1_root / "memory.limit_in_bytes", false);
+  std::ifstream groups(system_root / "proc/self/cgroup");
+  std::string line;
+  while (std::getline(groups, line)) {
+    const auto controllers = line.find(':') + 1, group = line.find(':', controllers) + 1;
+    if (!controllers || !group) continue;
+    const bool v2 = group == controllers + 1;
+    if (v2 ? line.substr(0, group) != "0::" :
+             ("," + line.substr(controllers, group - controllers - 1) + ",").find(",memory,") == std::string::npos)
+      continue;
+    if (group >= line.size() || line[group] != '/') continue;
+    const std::filesystem::path member(line.substr(group + 1));
+    if (member.has_root_path() || std::find(member.begin(), member.end(), "..") != member.end()) continue;
+    const auto& top = v2 ? v2_root : v1_root;
+    const auto* file = v2 ? "memory.max" : "memory.limit_in_bytes";
+    for (auto path = member; !path.empty(); path = path.parent_path())
+      read_limit(top / path / file, v2);
+  }
+  return bytes;
+}
+
 std::string default_precision(const Model& model, std::string_view backend) {
   std::string general;
   for (const auto& [tag, precision] : model.precisions) {
@@ -846,7 +894,7 @@ std::string validate_request(const Model& model, const json& params, const json&
 }
 
 std::string render_list(const Catalog& catalog, const std::vector<std::string>& pulled, bool show_all,
-                        const std::function<bool(const Precision&)>& runnable) {
+                        const std::function<bool(const Model&, const Precision&)>& runnable) {
   std::map<std::string, std::vector<std::string>> installed;
   for (const auto& entry : pulled) {
     const auto colon = entry.find(':');
@@ -865,7 +913,7 @@ std::string render_list(const Catalog& catalog, const std::vector<std::string>& 
       tags.push_back(tag + (precision.source == "convert" && model->source != "convert" ? " (convert)" : ""));
     }
     const auto runs = [&](const auto& entry) {
-      return !entry.second.backends.empty() && (!runnable || runnable(entry.second));
+      return !entry.second.backends.empty() && (!runnable || runnable(*model, entry.second));
     };
     const bool here = std::any_of(model->precisions.begin(), model->precisions.end(), runs);
     std::string status = !here ? "other platforms" : model->source == "convert" ? "convert"

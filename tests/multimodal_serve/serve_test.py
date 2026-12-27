@@ -5,6 +5,7 @@ import hashlib
 import http.client
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import io
+import itertools
 import json
 import math
 import os
@@ -19,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 
@@ -157,7 +159,7 @@ class Mirror(ThreadingHTTPServer):
 
 class Router:
     def __init__(self, cli, runner, release, state, args, missing=(), crash="", pressure="", queue_limit=None, server_config=None,
-                 configured="flux", mirror=False, gpus=False, card_mib=None, video_gb=None):
+                 configured="flux", mirror=False, gpus=False, old_card=False, driver=None, card_mib=None, video_gb=None):
         self.cli = cli
         self.state = state
         self.catalog = state / "catalog"
@@ -188,6 +190,30 @@ class Router:
                 manifest = json.loads(path.read_text())
                 manifest["precisions"]["q8_0"].update(change)
                 path.write_text(json.dumps(manifest))
+            path = self.catalog / f"{VOICE}.json"  # and a precision that neither card is new enough for
+            manifest = json.loads(path.read_text())
+            manifest["precisions"]["newer"] = {**manifest["precisions"]["q8_0"], "aliases": [], "backends": ["cuda"],
+                                               "default_on": [], "cuda_min_compute_capability": [9, 0]}
+            path.write_text(json.dumps(manifest))
+        if old_card:  # the speech model with a precision for the processor, and one for cards newer than these two
+            path = self.catalog / f"{VOICE}.json"
+            manifest = json.loads(path.read_text())
+            usual = manifest["precisions"]["q8_0"]
+            manifest["precisions"] = {
+                "q8_0": {**usual, "backends": ["cuda"], "default_on": ["cuda"], "cuda_min_compute_capability": [9, 0]},
+                "small": {**usual, "aliases": [], "backends": ["cpu"], "default_on": ["cpu"]}}
+            # More memory than any computer has, so the server does not move the model to the processor by itself.
+            manifest["precisions"]["small"].update(memory_gb=1e6, memory_by_backend={})
+            path.write_text(json.dumps(manifest))
+        if driver:  # KittenTTS 2's two precisions: q8_0 anywhere, and the default on a new enough card of the Linux package
+            path = self.catalog / f"{VOICE}.json"
+            manifest = json.loads(path.read_text())
+            usual = manifest["precisions"]["q8_0"]
+            manifest["precisions"] = {
+                "q8_0": {**usual, "backends": ["cpu", "cuda"], "default_on": ["cpu", "cuda"]},
+                "ternary": {**usual, "aliases": [], "backends": ["cuda"], "default_on": ["cuda"],
+                            "cuda_min_compute_capability": [7, 5], "backend_platforms": {"cuda": ["linux-x86_64"]}}}
+            path.write_text(json.dumps(manifest))
         if mirror:
             self.mirror = Mirror(release)
             for model in (VOICE, "whisper"):
@@ -214,16 +240,19 @@ class Router:
         )
         if queue_limit is not None:
             env["MULTIMODAL_TEST_QUEUE_LIMIT"] = str(queue_limit)
-        if gpus:  # a test build stands in for the CUDA package on a computer with two unlike cards
+        if gpus or driver:  # a test build stands in for the CUDA package, and a script for nvidia-smi
             smi = state / "bin" / "nvidia-smi"
             smi.parent.mkdir()
-            smi.write_text(f"#!{sys.executable}\n" + STAND_IN_SMI)
+            smi.write_text(f"#!{sys.executable}\n" + (driver or STAND_IN_SMI))
             smi.chmod(0o700)
             env.pop("CUDA_VISIBLE_DEVICES", None)
-            env.update(MULTIMODAL_TEST_BACKEND="cuda", PATH=str(smi.parent) + os.pathsep + env["PATH"],
-                       MULTIMODAL_TEST_CUDA_ORDER="GPU-fast,GPU-slow")  # CUDA counts the card in the second slot first
+            env.update(MULTIMODAL_TEST_BACKEND="cuda", PATH=str(smi.parent) + os.pathsep + env["PATH"])
+        if gpus:  # a computer with two unlike cards, where CUDA counts the card in the second slot first
+            env["MULTIMODAL_TEST_CUDA_ORDER"] = "GPU-fast,GPU-slow"
             if card_mib:  # both cards with this much memory
                 env["MM_SERVE_TEST_CARD_MIB"] = str(card_mib)
+        if driver:
+            env.update(MULTIMODAL_TEST_PLATFORM="linux-x86_64", MULTIMODAL_TEST_DRIVER_WAIT_MS="1000")
         if mirror:
             env = {k: v for k, v in env.items() if not k.lower().endswith("_proxy")}
             env.update(HF_ENDPOINT=f"http://127.0.0.1:{self.mirror.server_port}", HF_TOKEN="", HF_HOME=str(state))
@@ -279,16 +308,16 @@ class Router:
         return list(map(int, path.read_text().splitlines())) if path.exists() else []
 
     @staticmethod
-    def healthy(port):
+    def healthy(port, timeout=0.3):
         try:
-            with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=0.3)) as conn:
+            with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)) as conn:
                 conn.request("GET", "/health")
                 return conn.getresponse().status == 200
         except OSError:
             return False
 
-    def request(self, path, body=None, content_type="application/json"):
-        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=8)) as conn:
+    def request(self, path, body=None, content_type="application/json", timeout=20):  # a busy Windows runner can take over 8 s
+        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)) as conn:
             if body is None:
                 conn.request("GET", path)
             else:
@@ -308,8 +337,8 @@ class Router:
             response = conn.getresponse()
             return response.status, json.loads(response.read())
 
-    def stream(self, content, model=VOICE, **more):
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=4)
+    def stream(self, content, model=VOICE, *, timeout=4, **more):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         body = {"model": model, "input": content, "stream": True,
                 "stream_format": "sse" if content.startswith("sse") else "audio", "response_format": "pcm", **more}
         conn.request("POST", SPEECH, json.dumps(body),
@@ -329,6 +358,24 @@ def expect_error(result, expected_status):
     error = payload["error"]
     assert all(error.get(key) for key in ("message", "hint", "code")), payload
     return error
+
+
+def healthy_within(router, port, seconds=2):
+    """Allow a successful runner's loopback health probe to survive Windows CI scheduling jitter."""
+    deadline = time.monotonic() + seconds
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        healthy = router.healthy(port, timeout=min(0.3, remaining))
+        if time.monotonic() > deadline:
+            return False
+        if healthy:
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.05, remaining))
 
 
 def speech(router, prompt="say hello"):
@@ -474,11 +521,17 @@ def routing(router):
 
 def idle(router):
     first = speech(router)
-    deadline = time.monotonic() + 6
-    while router.healthy(first["port"]) and time.monotonic() < deadline:
-        time.sleep(0.04)
-    assert not router.healthy(first["port"]), "runner still listening after the idle deadline"
+    assert router.starts(VOICE) == [first["port"]], router.starts(VOICE)
+    # A slot remains listed while its runner is unloading. Its absence means stop_runner has finished.
+    deadline = time.monotonic() + 12
+    while True:
+        loaded = expect_ok(router.request("/v1/models/loaded"))["data"]
+        if all(model["id"] != f"{VOICE}:q8_0" for model in loaded):
+            break
+        assert time.monotonic() < deadline, f"runner still loaded after the idle deadline: {loaded}"
+        time.sleep(0.05)
     second = speech(router)
+    # The fake runner appends one start record per process; a reused port is still a new start.
     assert router.starts(VOICE) == [first["port"], second["port"]], router.starts(VOICE)
     print("Idle runner stopped and the next request started a replacement")
 
@@ -501,7 +554,7 @@ def budget(router):
     first = speech(router)
     second = expect_ok(router.request("/v1/generate", {"model": "whisper", "inputs": {"audio": "UklGRg=="}}))
     assert not router.healthy(first["port"]), "missing estimate or runner context was omitted from the budget"
-    assert router.healthy(second["port"]), second
+    assert healthy_within(router, second["port"]), second
     print("2.5 GB budget charged the missing estimate and both runner contexts")
 
 
@@ -509,12 +562,12 @@ def oversize(router):
     first = speech(router)
     second = expect_ok(router.request("/v1/generate", {"model": "whisper", "inputs": {"audio": "UklGRg=="}}))
     assert not router.healthy(first["port"]), "a model above the budget should run alone"
-    assert router.healthy(second["port"]), second
+    assert healthy_within(router, second["port"]), second
     print("models above a 0.5 GB budget load alone instead of failing with memory_limit")
 
 
 def keep_loaded(router, value):
-    expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "flowers"}))
+    expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "flowers"}, timeout=25 if value == "0" else 8))
     assert (router.state / "keep-loaded").read_text() == value
     print(f"the runner started with ED_LTX_KEEP_LOADED={value}")
 
@@ -592,23 +645,24 @@ def memory_load(router):
 
 def queue(router):
     first = speech(router)
-    with closing(router.stream("pcm")) as conn, ThreadPoolExecutor(max_workers=1) as executor:
+    with closing(router.stream("pcm-queue", timeout=30)) as conn, ThreadPoolExecutor(max_workers=1) as executor:
         response = conn.getresponse()
         assert response.status == 200 and response.read(5) == b"first", response.status
-        waiting = executor.submit(speech, router, "queued")
+        waiting = executor.submit(router.request, SPEECH, {"model": VOICE, "input": "queued"}, timeout=70)
         try:
-            other = expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "independent"}))
+            # The test-only acknowledgement is emitted only after this runner's waiter enters its queue.
+            deadline = time.monotonic() + 15
+            while "test: model request queued" not in router.log.read_text(encoding="utf-8", errors="replace"):
+                assert router.process.poll() is None and time.monotonic() < deadline, "request was not admitted to the queue"
+                assert not waiting.done(), "same-runner request finished before queue admission"
+                time.sleep(0.01)
+            other = expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "independent"}, timeout=25))
             assert other["runner"] == RUNNERS["ltx"], other
-            try:
-                waiting.result(timeout=0.2)
-            except TimeoutError:
-                pass
-            else:
-                raise AssertionError("second request to the same runner bypassed its queue")
+            assert not waiting.done(), "second request to the same runner bypassed its queue"
         finally:
             (router.state / "release").touch()
         assert response.read() == b"last"
-        assert waiting.result(timeout=4)["port"] == first["port"]
+        assert expect_ok(waiting.result(timeout=15))["port"] == first["port"]
     print("Same-runner request waited for the stream while an independent runner replied")
 
 
@@ -1010,7 +1064,7 @@ def within(router, limit_gb, runners):
 
 def memory_turns(router):
     """Each model counts 1.5 GB of 2 GB. A request for another model than the one at work waits for it to finish."""
-    go, finished = lambda name: (router.state / name).touch(), []
+    go = lambda name: (router.state / name).touch()
     with ThreadPoolExecutor(8) as pool, within(router, 2, 1):
         held = pool.submit(picture, router, "until one")
         eventually(lambda: at_work(router, "flux"), "no picture is being made")
@@ -1023,18 +1077,22 @@ def memory_turns(router):
         assert expect_error(clip(router), 503)["code"] == "model_not_pulled"
         expect_error(router.request(SPEECH, {"model": "unknown", "input": "hello"}), 404)
         assert time.monotonic() - began < 1, "a request that cannot be answered waited"
-        # Later requests for the model at work go behind the others.
+        # Wait for the first model's post-load turn to end and the router to hold it for the memory waiters.
+        queued = "test: model request queued"
+        log = lambda: router.log.read_text(encoding="utf-8", errors="replace")
+        eventually(lambda: "test: model held for memory flux:q8_0" in log(), "Flux was not held for memory")
+        queued_before = log().count(queued)
         waiting.append(pool.submit(picture, router))
-        time.sleep(0.2)
-        for name, request in zip((VOICE, "whisper", "flux"), waiting):
-            request.add_done_callback(lambda _, name=name: finished.append(name))
-        assert not held.done() and not finished and not router.starts(VOICE)
+        eventually(lambda: log().count(queued) > queued_before, "the later Flux request was not queued")
+        assert not held.done() and all(not request.done() for request in waiting) and not router.starts(VOICE)
         go("one")
         expect_ok(held.result())
-        waiting[0].result()
+        waiting[0].result()  # speech checks HTTP success
         expect_ok(waiting[1].result())
         expect_ok(waiting[2].result())
-        assert finished == [VOICE, "whisper", "flux"], finished
+        reserve = "test: model reserved memory "
+        order = [line.removeprefix(reserve) for line in log().splitlines() if line.startswith(reserve)]
+        assert order == ["flux:q8_0", f"{VOICE}:q8_0", "whisper:q8_0", "flux:q8_0"], order
         starts = [len(router.starts(model)) for model in ("flux", VOICE, "whisper")]
         assert starts == [2, 1, 1], starts
 
@@ -1460,23 +1518,27 @@ def stuck(router):
 def recover_load(router):
     first = speech(router)
     second = expect_ok(router.request("/v1/generate", {"model": "whisper", "inputs": {"audio": "UklGRg=="}}))
-    assert router.healthy(first["port"]) and router.healthy(second["port"])
+    assert healthy_within(router, first["port"]) and healthy_within(router, second["port"])
     started = time.monotonic()
     third = expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "flowers"}))
     elapsed = time.monotonic() - started
     attempts = router.starts("ltx")
     assert len(attempts) == 2 and attempts[-1] == third["port"], attempts
     assert not router.healthy(first["port"]) and not router.healthy(second["port"])
-    assert router.healthy(third["port"]), third
+    assert healthy_within(router, third["port"]), third
     print(f"Cold load retried once and returned HTTP 200 in {elapsed:.3f} s after both idle runners stopped")
 
 
 def listed(router, error, status=200):
+    # The router lists a request after it has answered it, so the newest entry can still be the request before, with
+    # the same error. A WebSocket (101) is listed when its session ends: the session before it can be listed after it.
     deadline = time.monotonic() + 6
-    while (entry := expect_ok(router.request("/v1/requests"))["data"][0]).get("error") != error:
-        assert time.monotonic() < deadline, entry
+    while True:
+        entries = expect_ok(router.request("/v1/requests"))["data"]
+        if any((entry.get("error"), entry["status"]) == (error, status) for entry in entries[:None if status == 101 else 1]):
+            break
+        assert time.monotonic() < deadline, entries[0]
         time.sleep(0.02)
-    assert entry["status"] == status, entry
 
 
 def router_cli(router, *args, code=0, port=None):
@@ -2294,6 +2356,39 @@ for card in cards:
 """
 
 
+FAILING_SMI = "raise SystemExit(9)\n"
+
+# nvidia-smi that does not answer until the file `awake` is there, and then lists one card.
+LATE_SMI = """import os, sys, time
+from pathlib import Path
+state = Path(os.environ["MM_SERVE_TEST_STATE"])
+with (state / "queries").open("a") as log:
+    print(sys.argv[1], file=log)
+if not (state / "awake").exists():
+    time.sleep(30)
+card = {"uuid": "GPU-late", "name": "Late GPU", "memory.total": "24564", "memory.free": "24000", "compute_cap": "8.9"}
+print(", ".join(card[field] for field in sys.argv[1].split("=", 1)[1].split(",")))
+"""
+
+
+def devices_late(router):
+    """A nvidia-smi that does not answer in time has not said that there is no GPU: it is asked again."""
+    def seen():
+        listed = next(m for m in expect_ok(router.request("/v1/models"))["data"] if m["id"] == VOICE)
+        cards = [d["id"] for d in expect_ok(router.request("/v1/system"))["devices"]]
+        return cards, [p["id"] for p in listed["precisions"] if p["available"]]
+
+    assert seen() == (["cpu"], ["q8_0"])
+    asked = (router.state / "queries").read_text()
+    assert seen() == (["cpu"], ["q8_0"]) and (router.state / "queries").read_text() == asked, "waited for it again"
+    (router.state / "awake").touch()
+    deadline = time.monotonic() + 25
+    while (found := seen()) != (["cuda:0", "cpu"], ["q8_0", "ternary"]):
+        assert time.monotonic() < deadline, found
+        time.sleep(0.5)
+    print("The card was found once nvidia-smi answered, without a restart")
+
+
 def devices(router):
     models = lambda query="": {model["id"]: model for model in expect_ok(router.request("/v1/models" + query))["data"]}
     listing = models()
@@ -2301,6 +2396,9 @@ def devices(router):
     assert models("?device=auto") == listing
     assert listing["whisper"]["devices"] == ["cpu"], "a device that has no precision of the model was offered"
     assert listing["flux"]["devices"] == [], "a device without an installed runner was offered"
+    assert [p["available"] for p in listing[VOICE]["precisions"] if p["id"] == "newer"] == [False], listing[VOICE]
+    refused = expect_error(router.request("/v1/models/pull", {"model": VOICE + ":newer"}), 400)
+    assert "requires CUDA compute capability 9.0+" in refused["message"], refused
     for query in ("", "?device=cpu", "?device=cuda:0"):
         assert not any(p["available"] for p in models(query)["flux"]["precisions"]), query
     assert models("?device=cpu")[VOICE]["device"] == "cpu"
@@ -2475,6 +2573,95 @@ def page_off(router):
     assert "open " not in router.log.read_text()
 
 
+@contextmanager
+def in_browser(browser, url):
+    """The page in a headless browser. Yields a function that waits until an expression of JavaScript is truthy there,
+    and returns it (Chrome DevTools Protocol)."""
+    with tempfile.TemporaryDirectory(prefix="mm-page-", ignore_cleanup_errors=True) as profile:
+        tab = subprocess.Popen([browser, "--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--no-first-run",
+                                f"--user-data-dir={profile}", "--remote-debugging-port=0", url],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            deadline = time.monotonic() + 60  # a shared build machine can take 20 s to start the browser
+            pages = []
+            while not pages:
+                assert time.monotonic() < deadline, "the browser did not open the page"
+                time.sleep(0.1)
+                try:
+                    port = int((Path(profile) / "DevToolsActivePort").read_text().split()[0])
+                    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=5)) as conn:
+                        conn.request("GET", "/json/list")
+                        pages = [t for t in json.loads(conn.getresponse().read()) if t["url"] == url]
+                except (OSError, IndexError, ValueError):
+                    pass
+            with ws_connect(SimpleNamespace(port=port), urlsplit(pages[0]["webSocketDebuggerUrl"]).path) as (conn, stream):
+                ids = itertools.count(1)
+
+                def until(expression):
+                    end = time.monotonic() + 30
+                    while True:
+                        ws_send(conn, 1, json.dumps({"id": next(ids), "method": "Runtime.evaluate",
+                                                     "params": {"expression": expression, "returnByValue": True}}).encode())
+                        result = json.loads(ws_frame(stream)[1])["result"]
+                        value = result["result"].get("value")
+                        if value and "exceptionDetails" not in result:
+                            return value
+                        assert time.monotonic() < end, (expression, result, until("document.body.innerText"))
+                        time.sleep(0.1)
+
+                yield until
+        finally:
+            tab.kill()
+            tab.wait()
+
+
+def page_old_card(router):
+    """A card too old for a model's GPU precision, and a processor precision that main memory does not hold: the page
+    still offers the model, on the processor."""
+    listed = {model["id"]: model for model in expect_ok(router.request("/v1/models"))["data"]}[VOICE]
+    assert (listed["device"], listed["devices"]) == ("cuda:0", ["cpu"]), listed
+    assert not any(precision["available"] for precision in listed["precisions"]), listed
+    refused = expect_error(router.request("/v1/models/pull", {"model": VOICE + ":small"}), 400)  # nor does `pull` take it
+    assert "not available on CUDA" in refused["message"], refused
+    browser = shutil.which("google-chrome") or shutil.which("chromium")
+    if not browser:
+        return print("no browser here: the page was not opened")
+    with in_browser(browser, f"http://127.0.0.1:{router.port}/#models") as until:
+        row = f"""document.querySelector('#rows [data-run-on="{VOICE}"]')?.closest("li")"""
+        text = until(f"{row}?.textContent")
+        assert "Choose Processor under Run on" in text and "Not for this device" not in text, text
+        # Search finds it before anything is chosen.
+        until("""document.dispatchEvent(new KeyboardEvent("keydown", {key: "k", ctrlKey: true, bubbles: true})),
+                 !!document.querySelector("#go-to")""")
+        until(f"""(field => (field.value = "{VOICE}", field.dispatchEvent(new Event("input", {{bubbles: true}})),
+                   [...document.querySelectorAll("#places [role=option]")].some(place => place.textContent === "{VOICE}Download")))
+                   (document.querySelector("#go-to"))""")
+        # The list of models offers it, and picking it there puts it on the processor.
+        until("""location.hash = "create", document.querySelector("#c-model") && document.querySelector("#alert").textContent.includes(
+                 "Choose Processor under Run on, in Settings.")""")
+        picked = until(f"""(document.querySelector("#menu:popover-open [data-pick]") || document.querySelector("#c-model").click(),
+                           document.querySelector('#menu [data-pick="{VOICE}"] small')?.textContent)""")
+        assert picked == "Processor", picked
+        until(f"""(document.querySelector('#menu [data-pick="{VOICE}"]').click(), true)""")
+        until("""document.querySelector('#go[data-act="pull-go"]') && document.querySelector("#note").textContent.includes(
+                 "Run on is now Processor")""")
+        until(f"""location.hash = "models", !!document.querySelector('#rows [data-pull="{VOICE}:small"]')""")
+
+
+def page_no_gpu(router):
+    """nvidia-smi fails on a CUDA package: the server still names the GPU's precision as the default, and the page offers
+    the one that runs."""
+    listed = next(m for m in expect_ok(router.request("/v1/models"))["data"] if m["id"] == VOICE)
+    assert listed["default_precision"] == "ternary", listed
+    assert [p["id"] for p in listed["precisions"] if p["available"]] == ["q8_0"], listed
+    browser = shutil.which("google-chrome") or shutil.which("chromium")
+    if not browser:
+        return print("no browser here: the page was not opened")
+    with in_browser(browser, f"http://127.0.0.1:{router.port}/#models") as until:
+        until(f"""!!document.querySelector('#rows [data-pull="{VOICE}:q8_0"]')""")
+        until("""location.hash = "create", !!document.querySelector('#go[data-act="pull-go"]')""")
+
+
 def main():
     case, cli, runner, release_file = sys.argv[1:]
     h3 = {"server_config": {"backend": "minimax-h3-image", "options": {"offload": "auto"}}}
@@ -2487,7 +2674,7 @@ def main():
         "keep_alone": (lambda router: keep_loaded(router, "1"), ["--max-memory", "0.5GB"], {}),
         "keep_shared": (lambda router: keep_loaded(router, "0"), ["--max-memory", "100GB"], {}),
         "streaming": (streaming, [], {}),
-        "queue": (queue, [], {}),
+        "queue": (queue, [], {"queue_limit": 24}),
         "two_seats": (two_seats, [], {"server_config": {"max_inflight": 2}}),
         "recording_seats": (recording_seats, [], {"server_config": {"max_inflight": 2}, "configured": "whisper"}),
         "cpu_recording_seats": (lambda router: recording_seats(router, 48), [],
@@ -2530,6 +2717,9 @@ def main():
         "downloads": (downloads, [], {"missing": {VOICE, "whisper"}, "mirror": True}),
         "saved_voices": (saved_voices, ["--allow-origin", "chrome-extension://abc"], {}),
         "page": (page, [], {"missing": {"ltx"}}),
+        "page_old_card": (page_old_card, [], {"gpus": True, "old_card": True, "missing": {VOICE}}),
+        "page_no_gpu": (page_no_gpu, [], {"driver": FAILING_SMI, "missing": {VOICE}}),
+        "devices_late": (devices_late, [], {"driver": LATE_SMI}),
         "devices": (devices, [], {"gpus": True}),
         "devices_seats": (devices_seats, [], {"gpus": True}),
         "devices_card": (lambda router: devices_held(router, "cuda:1", "Small GPU", ["cuda:0", "cpu"]),
@@ -2541,7 +2731,7 @@ def main():
         # Two 12 GiB cards: 24 GB together, and one of them alone for the server that only uses that one.
         "default_budget_cards": (default_budget, [], {"gpus": True, "card_mib": 12288}),
         "default_budget_card": (default_budget, ["--device", "cuda:1"], {"gpus": True, "card_mib": 12288}),
-        "memory_turns": (memory_turns, ["--max-memory", "2GB"], {"missing": {"ltx"}}),
+        "memory_turns": (memory_turns, ["--max-memory", "2GB"], {"missing": {"ltx"}, "queue_limit": 512}),
         "memory_batch": (memory_batch, ["--max-memory", "2GB"], {"crash": RUNNERS["ltx"]}),
         "memory_one_by_one": (memory_one_by_one, ["--max-memory", "2GB"], {}),
         "memory_session": (memory_session, ["--max-memory", "2GB"], {"queue_limit": 2}),

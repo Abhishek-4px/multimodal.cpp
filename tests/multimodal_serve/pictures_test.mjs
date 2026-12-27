@@ -137,3 +137,74 @@ assert.deepEqual(S.values[klein.id], {width: 1024, height: 64});
 unref("image", "image", 0);
 drawRefs(klein);
 assert.deepEqual(S.values[klein.id], {});
+
+// A confirmed failure gets one retry of the same request. A fresh copy of the page: the queue above never ends.
+const page = await import("data:text/javascript," + encodeURIComponent(source + "\n// a second page"));
+let active, tileTop = 0, loaded, scrolled = 0;
+const node = () => ({focus() { active = this; }, scrollIntoView() { scrolled++; }, getBoundingClientRect: () => ({top: tileTop, bottom: tileTop + 100})});
+const prompt = node(), message = node(), pick = node(), stop = node(), retry = node();
+let drawnAtFocus; // what the stage showed when a focus that may scroll reached the tile
+pick.focus = options => { active = pick; if (!options?.preventScroll) drawnAtFocus = panel.innerHTML; };
+const view = {getBoundingClientRect: () => ({top: 0, bottom: 700})};
+const panel = {innerHTML: "", contains: x => [message, stop, retry].includes(x)};
+const inPanel = query => query === "img" ? panel.innerHTML.includes("<img") ? {addEventListener: (_, listener) => loaded = listener} : null
+  : query.includes("#picture-failure") && panel.innerHTML.includes('id="picture-failure"') ? message
+  : panel.innerHTML.includes('data-tool="retry"') ? retry : panel.innerHTML.includes('data-tool="cancel"') ? stop : null;
+const row = {contains: x => x === pick, replaceWith() {}};
+const bodies = [], answers = [];
+Object.assign(globalThis, {
+  $: (query, root) => root === panel ? inPanel(query) : root ? query === "img" ? null : pick : query === "#stage" ? panel : query === "#text" ? prompt
+    : query === "#picture-failure" ? message : query.startsWith("#t-") ? pick : query === "#create" || query === "#results" ? view : element,
+  document: {getElementById: () => row, createElement: () => ({setAttribute() {}}), querySelectorAll: () => [], get activeElement() { return active; }},
+  requestAnimationFrame: draw => draw(), current: () => S.takes.find(t => t.id === S.on), select: take => { S.image.on = take?.id; page.drawStage(); },
+  manifest: async () => zimage, base64: bytes => Buffer.from(bytes).toString("base64"), keep: async () => {}, soundOf: async () => new Blob(["x"]), clock: () => "0 s",
+  params: () => ({width: 512, height: 512}), api: async (_, {body}) => { bodies.push(JSON.stringify(body)); return answers.shift()(); },
+  eventsOf: async function* (events) { yield* events; },
+});
+Object.defineProperty(S, "on", {get: () => S.image.on});
+Object.assign(S, {kind: "image", takes: [], runOn: {}, values: {}, before: {}, image: {model: zimage.id, refs: {image: [{name: "a.png", blob: new Blob(["x"])}]}}});
+const settle = () => new Promise(done => setTimeout(done, 20));
+const failure = () => [{type: "error", error: {code: "media_generation_failed", message: "Out of memory."}}];
+const make = async answer => { answers.push(answer); prompt.value = "a cliff"; await page.create(); await settle(); return S.takes.at(-1); };
+
+// Focus on Cancel when it fails goes to the error, so an Enter meant to cancel does not retry.
+const take = await make(() => { active = stop; return failure(); });
+assert.equal(active, message);
+assert.match(panel.innerHTML, /Out of memory[^]*data-tool="retry"[^]*data-tool="dismiss-failure"/);
+answers.push(failure);
+page.usePicture(take, "retry");
+page.usePicture(take, "retry"); // a second press is ignored
+await settle();
+assert.equal(bodies.length, 2);
+assert.equal(bodies[1], bodies[0]);
+assert.ok(!S.takes.includes(take), "a failed retry is not offered again");
+
+const unwanted = await make(failure);
+active = retry;
+page.usePicture(unwanted, "dismiss-failure");
+assert.ok(!S.takes.includes(unwanted));
+assert.equal(active, prompt);
+assert.equal(bodies.length, 3);
+
+// The focused tile is brought back after its picture loads, only if some of it was still in view when the retry ended.
+// Firefox does not scroll a partly visible element on focus(), so a clipped tile needs the reveal too.
+for (const [top, reveals] of [[500, 1], [650, 1], [800, 0]]) {
+  const again = await make(failure);
+  answers.push(() => { tileTop = top; return [{b64_json: "eA=="}]; });
+  [active, loaded, scrolled] = [retry, null, 0];
+  page.usePicture(again, "retry");
+  await settle();
+  assert.ok(again.done);
+  assert.match(drawnAtFocus, /data-tool="cancel"/, "the running stage pushes the tile down, so it is focused after");
+  loaded?.();
+  assert.equal(scrolled, reveals, `tile at ${top}`);
+}
+
+// "Unknown" is only for an answer that had started.
+for (const [answer, said] of [
+  [() => { throw {message: "The server is not answering."}; }, "The server is not answering."],
+  [() => [{step: 1, steps: 2}], "The picture outcome is unknown."],
+]) {
+  await make(answer);
+  assert.equal(S.image.problem.message, said);
+}

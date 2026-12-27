@@ -1,5 +1,5 @@
 // Voices to copy: saved ones, and a new one from a file or the microphone.
-import {$, S, TONES, WORDLESS, amend, api, clock, decode, drawBox, drawTake, esc, glyph, hush, icon, isRefText, keyOf, letters, list, measure, meterOf, note, path, ready, refRequired, refRole, select, wavHeader} from "./app.js";
+import {$, S, TONES, WORDLESS, amend, api, clock, decode, download, drawBox, drawTake, esc, glyph, hush, icon, isRefText, keyOf, letters, list, measure, meterOf, note, path, ready, refRequired, refRole, select, wavHeader} from "./app.js";
 import {micOpen, openMic} from "./transcribe.js";
 import {microphoneChoice} from "./microphone.js";
 
@@ -26,12 +26,41 @@ export const lostSound = take => take.ref === MIC ? "That recording was not save
 // A result can name a saved voice that was deleted since.
 export const gone = (m, name) => !!name && !!refRole(m) && !S.saved.includes(name) && !m.params.voice?.values?.includes(name);
 
+// Names can be reused after deletion. Keep save identity and queued text in this tab.
+const savedVoiceTokens = new Map(), queuedReferenceText = new WeakMap();
+export function captureVoiceTokens(names) {
+  return names.map(name => {
+    if (!savedVoiceTokens.has(name)) savedVoiceTokens.set(name, Symbol());
+    return [name, savedVoiceTokens.get(name)];
+  });
+}
+export function checkVoiceTokens(tokens) {
+  const replaced = tokens.find(([name, token]) => savedVoiceTokens.get(name) !== token);
+  if (replaced) throw Error(`The voice ${replaced[0]} was deleted or replaced.`);
+}
+function savedReferenceName(ref, words) {
+  const saved = ref.savedAs;
+  return saved && saved.text === words && savedVoiceTokens.get(saved.name) === saved.token ? saved.name : "";
+}
+function nameReference(take, name) {
+  take.voice = take.values.voice = take.set.voice = name;
+  take.ref = "";
+}
+export function trackReference(take, ref, queuedText) {
+  ref.takes.push(take);
+  if (queuedText !== undefined) queuedReferenceText.set(take, queuedText);
+}
+export function linkQueuedReference(take, ref) {
+  const name = savedReferenceName(ref, queuedReferenceText.get(take));
+  if (name) nameReference(take, name);
+}
+
 export function drawCopy(m) {
   if (!refRole(m)) return "";
   const {ref} = S, name = copied(m), words = [...Object.values(m.params), ...Object.values(m.inputs)].some(isRefText);
   const cards = S.saved.map(x => `<button type="button" id="v-${esc(x)}" data-copy="${esc(x)}" data-tone="${letters(x) % TONES}" aria-pressed="${x === name}"><span><b>${esc(x)}</b></span>${glyph(x)}</button>`).join("");
   const chosen = name && (asking ? `<div class="ref"><span>Delete ${esc(name)} and its recording?</span><button type="button" class="chip danger" id="voice-delete" data-voices="delete">Delete</button><button type="button" class="chip" data-voices="keep">Keep</button></div>`
-    : `<div class="ref"><span>${esc(name)}</span>${hearButton()}<button type="button" class="chip" id="voice-ask" data-voices="ask" aria-label="Delete ${esc(name)}" title="Delete">${icon("bin")}</button></div>`);
+    : `<div class="ref saved-voice"><span>${esc(name)}</span>${hearButton()}<button type="button" class="chip" data-voices="download">Download reference audio</button><button type="button" class="chip" id="voice-ask" data-voices="ask" aria-label="Delete ${esc(name)}" title="Delete">${icon("bin")}</button></div>`);
   const body = mic ? `<div class="ref"><svg id="level" viewBox="0 0 400 40" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke"/></svg><time id="mic-time">0:00</time><button type="button" class="chip" id="voice-stop" data-voices="stop">${icon("stop")}Stop</button></div><p class="words">Speak as you normally do. 5 to 30 seconds is enough.</p>`
     : ref ? `<div class="ref"><span>${esc(ref.name)}, ${ref.seconds.toFixed(1)} s</span>${hearButton()}<button type="button" class="chip" data-voices="remove">Remove</button></div>
       <label class="words">Words spoken in it<textarea id="ref-text" rows="2" placeholder="${ref.listening ? "Listening for the words…" : words ? "Makes the copy closer. Some models need them" : "Optional. This model does not use them"}">${esc(S.refText)}</textarea></label>
@@ -107,17 +136,21 @@ async function saveVoice() {
   S.speech.problem = null;
   drawBox();
   await ref.listening;
+  const text = S.ref === ref ? S.refText.trim() : "";
   body.append("name", name);
-  body.append("text", S.ref === ref ? S.refText.trim() : "");
+  body.append("text", text);
   body.append("audio_sample", ref.wav, "voice.wav");
   try {
     await api("/v1/audio/voices", {body});
+    const token = Symbol();
+    ref.savedAs = {name, text, token};
+    savedVoiceTokens.set(name, token);
     await findVoices(S.manifests[model]);
     (S.values[model] ??= {}).voice = name;
     if (S.ref === ref) { S.ref = null; S.refText = ""; }
     for (const take of ref.takes.filter(t => S.takes.includes(t))) { // what was made with the recording now names the saved voice
-      take.voice = take.values.voice = take.set.voice = name;
-      take.ref = "";
+      if (queuedReferenceText.has(take) && (!take.done || !savedReferenceName(ref, queuedReferenceText.get(take)))) continue;
+      nameReference(take, name);
       if (take.done) { drawTake(take); if (S.on === take.id) select(take); amend(take, {voice: name, values: take.values, set: take.set, ref: ""}); }
     }
     note(`${name} is saved.`);
@@ -125,12 +158,25 @@ async function saveVoice() {
     document.getElementById("v-" + name)?.focus();
   } catch (error) { ref.saving = false; failed(error); }
 }
+async function voiceAudio(name) {
+  const response = await api(`/v1/audio/voices/${encodeURIComponent(name)}/audio`);
+  return response.blob();
+}
+async function downloadVoice(m) {
+  const name = copied(m);
+  if (!name) return;
+  try {
+    download(await voiceAudio(name), name, "wav");
+  } catch (error) {
+    if (error.name !== "AbortError") note(error.message || "The reference audio could not be downloaded.");
+  }
+}
 async function hear() {
   if (!sample.paused) return sample.pause();
   if (micOpen()) return note("Stop the recording first, then play it.");
   hush();
   try {
-    const sound = S.ref ? S.ref.wav : await (await api(`/v1/audio/voices/${encodeURIComponent(copied(S.manifests[S.speech.model]))}/audio`)).blob();
+    const sound = S.ref ? S.ref.wav : await voiceAudio(copied(S.manifests[S.speech.model]));
     URL.revokeObjectURL(sample.src);
     sample.src = URL.createObjectURL(sound);
     await sample.play();
@@ -142,6 +188,7 @@ async function remove(m) {
   quiet();
   try {
     await api("/v1/audio/voices/" + encodeURIComponent(name), {method: "DELETE"});
+    savedVoiceTokens.delete(name);
     for (const set of Object.values(S.values)) if (set.voice === name) delete set.voice;
     note(`${name} is deleted.`);
   } catch (error) { failed(error); }
@@ -153,6 +200,7 @@ export function useVoices(act, m) {
   if (act === "record") record();
   else if (act === "stop") mic?.stop();
   else if (act === "hear") hear();
+  else if (act === "download") return downloadVoice(m);
   else if (act === "save") saveVoice();
   else if (act === "delete") remove(m);
   else if (act === "remove") { S.ref = null; S.refText = ""; quiet(); drawBox(); $("#ref").focus(); }
