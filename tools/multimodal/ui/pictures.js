@@ -235,7 +235,10 @@ async function work() {
     const cancelled = error.name === "AbortError" || (take.kind === "image" && job.stop.signal.aborted);
     const offer = snapshot && !cancelled && !replay && !last?.b64_json && terminal?.code === "media_generation_failed";
     if (offer) failed.set(take, {snapshot, message: terminal.message || "Picture generation failed."});
-    else drop(take);
+    else {
+      if (replay && !cancelled && document.getElementById("t-" + take.id)?.contains(document.activeElement)) $("#text").focus();
+      drop(take);
+    }
     giveBack(take.kind, take.text);
     if (!cancelled) S[take.kind].problem = take.kind === "image" && (response || transportFailed) && !terminal && !last?.b64_json
       ? {message: "The picture outcome is unknown.", hint: "The connection ended without a result or a confirmed generation error."}
