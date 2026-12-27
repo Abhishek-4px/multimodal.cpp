@@ -324,12 +324,15 @@ int main(int argc, char** argv) {
 #endif
     {
       const auto system_root = std::filesystem::absolute("cgroup-test");
-      const auto cpus_with = [&](const std::map<std::string, std::string>& files) {
+      const auto write_groups = [&](const std::map<std::string, std::string>& files) {
         std::filesystem::remove_all(system_root);
         for (const auto& [name, text] : files) {
           std::filesystem::create_directories((system_root / name).parent_path());
           std::ofstream(system_root / name) << text << '\n';
         }
+      };
+      const auto cpus_with = [&](const std::map<std::string, std::string>& files) {
+        write_groups(files);
         return mm::cgroup_cpus(64, system_root);
       };
       const std::string self = "proc/self/cgroup", v2 = "sys/fs/cgroup/", v1 = "sys/fs/cgroup/cpu/";
@@ -347,6 +350,32 @@ int main(int argc, char** argv) {
                          {v1 + "a/cpu.cfs_period_us", "100000"}}) == 64, "a cpuset group is not a CPU limit");
       require(cpus_with({{self, "4:cpuacct,cpu:/docker/x"}, {v1 + "cpu.cfs_quota_us", "-1"},
                          {v1 + "cpu.cfs_period_us", "100000"}}) == 64, "a cgroup v1 quota of -1 is not a limit");
+      const auto ram_with = [&](const std::map<std::string, std::string>& files, std::uint64_t ram = 16384) {
+        write_groups(files);
+        return mm::cgroup_ram(ram, system_root);
+      };
+      const std::string memory_v1 = "sys/fs/cgroup/memory/";
+      require(ram_with({{self, "0::/a.slice/b.service"}, {v2 + "a.slice/b.service/memory.max", "8192"},
+                        {v2 + "a.slice/memory.max", "4096"}, {v2 + "memory.max", "max"}}) == 4096,
+              "a nested v2 memory limit must also respect its ancestors");
+      require(ram_with({{self, "0::/a/b"}, {v2 + "a/b/memory.max", "2048"},
+                        {v2 + "a/memory.max", "4096"}, {v2 + "memory.max", "8192"}}) == 2048,
+              "a tighter v2 leaf limit must count");
+      require(ram_with({{self, "0::/docker/hidden"}, {v2 + "memory.max", "4096"}}, 0) == 4096,
+              "a mount-root limit can supply the budget when physical RAM is unknown");
+      require(ram_with({{self, "4:memory,cpu:/a/b"}, {memory_v1 + "a/b/memory.limit_in_bytes", "8192"},
+                        {memory_v1 + "a/memory.limit_in_bytes", "4096"},
+                        {memory_v1 + "memory.limit_in_bytes", "9223372036854771712"}}) == 4096,
+              "an exact v1 memory controller must count its ancestor limit");
+      require(ram_with({{self, "7:memory_other:/a"}, {memory_v1 + "a/memory.limit_in_bytes", "4096"},
+                        {memory_v1 + "memory.limit_in_bytes", "-1"}}) == 16384,
+              "a similar controller name and the v1 unlimited value must not constrain RAM");
+      require(ram_with({{self, "0::/a/b"}, {v2 + "a/b/memory.max", "4096x"},
+                        {v2 + "a/memory.max", "8192 1"}, {v2 + "memory.max", "max"},
+                        {memory_v1 + "memory.limit_in_bytes", "9223372036854771712"}}, 0) == 0,
+              "malformed and unlimited values must leave unknown RAM unknown");
+      require(ram_with({{memory_v1 + "memory.limit_in_bytes", "32768"}}) == 16384,
+              "a cgroup limit above physical RAM must not increase RAM");
       std::filesystem::remove_all(system_root);
     }
     for (const char* tag : {"bf16", "f16", "f32"}) {

@@ -11,6 +11,7 @@
 #include <fstream>
 #include <functional>
 #include <iomanip>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -586,6 +587,46 @@ unsigned cgroup_cpus(unsigned cpus, const std::filesystem::path& system_root) {
     }
   } while (std::getline(groups, line));
   return cpus;
+}
+
+std::uint64_t cgroup_ram(std::uint64_t bytes, const std::filesystem::path& system_root) {
+  const auto v2_root = system_root / "sys/fs/cgroup";
+  const auto v1_root = v2_root / "memory";
+  const auto read_limit = [&](const std::filesystem::path& file, bool v2) {
+    std::ifstream input(file);
+    std::string value, trailing;
+    if (!(input >> value) || input >> trailing) return;
+    std::uint64_t limit = 0;
+    const auto end = value.data() + value.size();
+    const auto parsed = std::from_chars(value.data(), end, limit);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || limit == 0) return;
+    // v1 reports the unlimited value as LONG_MAX rounded down to a page on 64-bit kernels.
+    constexpr auto unlimited = std::uint64_t{std::numeric_limits<std::int64_t>::max()} - 65535;
+    if (!v2 && limit >= unlimited) return;
+    bytes = bytes ? std::min(bytes, limit) : limit;
+  };
+
+  // In a container the visible mount root can itself be the constrained group.
+  read_limit(v2_root / "memory.max", true);
+  read_limit(v1_root / "memory.limit_in_bytes", false);
+  std::ifstream groups(system_root / "proc/self/cgroup");
+  std::string line;
+  while (std::getline(groups, line)) {
+    const auto controllers = line.find(':') + 1, group = line.find(':', controllers) + 1;
+    if (!controllers || !group) continue;
+    const bool v2 = group == controllers + 1;
+    if (v2 ? line.substr(0, group) != "0::" :
+             ("," + line.substr(controllers, group - controllers - 1) + ",").find(",memory,") == std::string::npos)
+      continue;
+    if (group >= line.size() || line[group] != '/') continue;
+    const std::filesystem::path member(line.substr(group + 1));
+    if (member.has_root_path() || std::find(member.begin(), member.end(), "..") != member.end()) continue;
+    const auto& top = v2 ? v2_root : v1_root;
+    const auto* file = v2 ? "memory.max" : "memory.limit_in_bytes";
+    for (auto path = member; !path.empty(); path = path.parent_path())
+      read_limit(top / path / file, v2);
+  }
+  return bytes;
 }
 
 std::string default_precision(const Model& model, std::string_view backend) {

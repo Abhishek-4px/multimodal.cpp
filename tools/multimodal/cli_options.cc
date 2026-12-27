@@ -463,12 +463,16 @@ std::uint64_t total_ram() {
   std::size_t size = sizeof(bytes);
   return sysctlbyname("hw.memsize", &bytes, &size, nullptr, 0) == 0 ? bytes : 0;
 #else
-  auto bytes = static_cast<std::uint64_t>(sysconf(_SC_PHYS_PAGES)) * static_cast<std::uint64_t>(sysconf(_SC_PAGESIZE));
-  // The limit of a container, when it has one (cgroup v2, then v1).
-  for (const auto* file : {"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"}) {
-    if (std::uint64_t limit = 0; std::ifstream(file) >> limit && limit) bytes = std::min(bytes, limit);
-  }
+  const auto pages = sysconf(_SC_PHYS_PAGES), page_size = sysconf(_SC_PAGESIZE);
+  std::uint64_t bytes = 0;
+  if (pages > 0 && page_size > 0 &&
+      static_cast<std::uint64_t>(pages) <= std::numeric_limits<std::uint64_t>::max() / static_cast<std::uint64_t>(page_size))
+    bytes = static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(page_size);
+#if defined(__linux__)
+  return cgroup_ram(bytes, "/");
+#else
   return bytes;
+#endif
 #endif
 }
 
