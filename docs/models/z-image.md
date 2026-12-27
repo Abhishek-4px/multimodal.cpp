@@ -113,10 +113,10 @@ On a Mac with 16 GB, Metal runs `q8_0`, the default there, and `q4_k` with the t
 also stream the transformer's main layers from the file: a picture takes about 2 to 3.5 minutes with `bf16` or `f16`, and
 about 4 minutes with `f32`, a 33 GB download.
 
-On the CPU (`--device cpu`) `q8_0` is also the default, about 3.5 minutes for a 512x512 picture. `bf16`, `f16` and `f32`
-are not offered on a Mac's CPU. There, on 16 GB, a 512x512 `bf16` or `f16` picture took about 6 minutes but needed 19 GB
-and swapped. An `f32` one was stopped after 15 seconds: its download had left only 3.2 GiB of disk free, and swap was
-filling it.
+On the CPU (`--device cpu`) `q8_0` is also the default, about 3.5 minutes for a 512x512 picture. `bf16` and `f16` run
+there too, about 6 minutes for a 512x512 picture, but need about 19 GiB. A 16 GB Mac swaps, and the CLI warns about
+the memory requirement when a run starts. `f32` is not offered on a Mac's CPU: a run there was stopped after 15 seconds, because its download had left only
+3.2 GiB of disk free and swap was filling it.
 
 A size decides whether to offload and, on a Mac, whether to stream the transformer's main layers. With NVIDIA or AMD
 offload, the server logs when the part kept on the card exceeds the requested size. The CPU ignores the option.

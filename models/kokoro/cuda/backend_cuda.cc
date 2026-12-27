@@ -37,6 +37,7 @@
 
 #include "../../../core/src/registry/json_lite.h"
 #include "../frontend/g2p_helper.h"
+#include "../prosody_only.h"
 #include "../backend.h"
 #include "kokoro_cuda.h"
 
@@ -357,6 +358,10 @@ class KokoroCuda final : public vc::ModelInstance {
       Status s = g2p_ ? g2p_->phonemize(job->text, job->lang, &chunks) : Status::Error(MM_ERR_CANCELLED, "stopping");
       if (!s.ok()) {
         finish(job, s.code, s.message.c_str());
+        continue;
+      }
+      if (reject_prosody_only(chunks, job->text)) {
+        finish(job, MM_ERR_INVALID_INPUT, "the input has no speakable text");
         continue;
       }
       std::vector<Seg> segs;

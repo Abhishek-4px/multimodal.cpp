@@ -70,7 +70,7 @@ curl -fsS http://127.0.0.1:8000/v1/audio/speech \
 
 ### Streaming
 
-Stream raw 24 kHz PCM as Kokoro generates it. On a CPU the sound starts when the first sentence is ready, or the first few if a long one follows, and the rest comes in pieces of whole sentences. The pauses between sentences can differ a little from the same text without `--stream`.
+Stream raw 24 kHz PCM as Kokoro generates it. With `cpu-avx2` or `cpu-neon`, the sound starts when the first sentence is ready, or the first few if a long one follows. Streaming pauses can differ from buffered output. The `vcn-arm64` backend uses the same phoneme chunks for streaming and buffered output.
 
 ```sh
 multimodal run kokoro 'Hello there. How are you today?' --stream -o speech.pcm

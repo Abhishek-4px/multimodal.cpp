@@ -140,7 +140,7 @@ curl -fsS http://127.0.0.1:8000/v1/images/generations \
   | jq -er .image_b64 | base64 -d > kite.png
 ```
 
-BF16 is the default on x86-64 Linux, Windows (CPU or NVIDIA) and Mac Metal. Turbo uses the text encoder, VAE and tokenizer of Qwen Image 2.1, so beside an installed Qwen Image 2.1 it adds only its transformer: about 14 GB in BF16 or F16, 28 GB in F32, 8 GB in Q8_0 and 4 GB in Q4_K. The other precisions are `qwen-image-2.1-turbo:f32`, `:f16`, `:q8_0` and `:q4_k`. All five run on x86-64 Linux (CPU, NVIDIA or AMD), ARM64 Linux (CPU) and Windows (CPU or NVIDIA). A Mac runs `bf16`, `q8_0` and `q4_k` with Metal and `q8_0` and `q4_k` on its CPU. `multimodal serve --device cpu` runs them on the processor. On a Windows CPU a 512x512 picture peaked at about 29 GiB of resident memory with BF16, F16 and F32, 23 GiB with `q8_0` and 20 GiB with `q4_k` (the server's peak working set, measured on a 64 GB machine).
+BF16 is the default on x86-64 Linux, Windows (CPU or NVIDIA) and Mac Metal. Turbo uses the text encoder, VAE and tokenizer of Qwen Image 2.1, so beside an installed Qwen Image 2.1 it adds only its transformer: about 14 GB in BF16 or F16, 28 GB in F32, 8 GB in Q8_0 and 4 GB in Q4_K. The other precisions are `qwen-image-2.1-turbo:f32`, `:f16`, `:q8_0` and `:q4_k`. All five run on x86-64 Linux (CPU, NVIDIA or AMD), ARM64 Linux (CPU) and Windows (CPU or NVIDIA). A Mac runs `bf16`, `f16`, `q8_0` and `q4_k` with Metal and `q8_0` and `q4_k` on its CPU. `multimodal serve --device cpu` runs them on the processor. On a Windows CPU a 512x512 picture peaked at about 29 GiB of resident memory with BF16, F16 and F32, 23 GiB with `q8_0` and 20 GiB with `q4_k` (the server's peak working set, measured on a 64 GB machine).
 
 On an ARM64 Linux CPU the default is `q8_0`, so that text to image fits a 16 GB machine: a 1024x1024 picture takes about 12 GiB of memory and 32 minutes on 8 Neoverse V3 cores.
 
@@ -150,7 +150,7 @@ An edit there needs more. At the default `output_resolution` of 1024, which size
 multimodal run qwen-image-2.1-turbo 'Make the kite blue' --size 768x768 --set output_resolution=768 --in image=kite.png -o blue-kite.png
 ```
 
-On an Apple M6 Mac with 16 GB, Metal takes about 4.5 minutes for a 1024x1024 picture in `bf16`, the default, under 3 minutes in `q8_0` and 2 in `q4_k`. A 512x512 edit in `bf16` takes about 9 minutes. A 1024x1024 edit in `bf16` runs out of Metal memory. On the CPU `q8_0` is the default, about 4 minutes for a 512x512 picture (`q4_k`: 5 minutes). CPU `bf16` does not fit in 16 GB.
+On an Apple M6 Mac with 16 GB, Metal takes about 4.5 minutes for a 1024x1024 picture in `bf16`, the default, about 7 in `f16`, under 3 in `q8_0` and 2 in `q4_k`. A 512x512 edit in `bf16` takes about 9 minutes. A 1024x1024 edit in `bf16` or `f16` runs out of Metal memory. On the CPU `q8_0` is the default, about 4 minutes for a 512x512 picture (`q4_k`: 5 minutes). CPU `bf16` does not fit in 16 GB.
 
 On Android the CPU runs `q8_0` by default and also offers `q4_k`, `bf16`, `f16` and `f32`. On a 16 GB Pixel 9 Pro XL, earlier CPU profiling took about 34 minutes per 512x512 picture in `bf16` and `f16`, with peak resident memory of 12.6 GiB and 12.4 GiB, respectively. The stock CLI took about 38 minutes in `bf16`.
 A 512x512 picture takes about 10 minutes and 11 GiB with `q8_0` on a Pixel 10 Pro XL, and about 30 minutes and 12.6 GiB with

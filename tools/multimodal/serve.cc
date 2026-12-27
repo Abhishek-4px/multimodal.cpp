@@ -303,6 +303,9 @@ class RunnerPool {
         throw ServeError{503, key + " is not pulled", pull_hint(model, precision, device), "model_not_pulled"};
       }
       const double estimate = memory_gb(precision, device.backend);
+#ifdef __APPLE__
+      if (device.backend == "cpu") warn_low_memory(model, precision, device, "", model.id, true);
+#endif
       // The iPhone runner app hosts one runner at a time (a new launch replaces the old one), so a phone model
       // claims the whole budget: an idle model is unloaded first and a busy one makes the request wait.
       const bool turn = reserve(
@@ -1497,15 +1500,16 @@ ForwardRequest generic_request(const httplib::Request& request, const Model& mod
     if (task.empty() && !model.tasks.empty()) {
         task = model.tasks.front();
         if (model.kind == "video") {
-            bool image = false, end_image = false, audio = false;
+            bool image = false, end_image = false, audio = false, source = false;
             for (const auto& [role, value] : inputs.items()) {
                 if (!model.inputs.contains(role)) continue;
                 const auto field = proxy_input_field(model, role);
                 image |= field == "image";
                 end_image |= field == "end_image";
                 audio |= field == "audio_reference";
+                source |= field == "video_reference";
             }
-            task = audio ? "a2v" : end_image ? (image ? "flf2v" : "e2v") : image ? "i2v" : "t2v";
+            task = source ? "retake" : audio ? "a2v" : end_image ? (image ? "flf2v" : "e2v") : image ? "i2v" : "t2v";
         } else {
             // A task-specific input implies its first supported task when omitted.
             for (const auto& [role, value] : inputs.items()) {
@@ -1575,7 +1579,8 @@ ForwardRequest generic_request(const httplib::Request& request, const Model& mod
             fields[field] = json::array();
             for (const auto& item : value) fields[field].push_back(httplib::detail::base64_encode(reference_bytes(item, budget, budget)));
         } else {
-            const bool picture = field == "image" || field == "end_image" || field == "mask";
+            const bool picture = field == "image" || field == "end_image" || field == "mask" ||
+                                 field == "video_reference";  // the large ones
             fields[field] = httplib::detail::base64_encode(reference_bytes(value, budget, picture ? budget : max_reference_bytes));
         }
     }
@@ -3214,7 +3219,9 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
     auto device = device_for(asked, model, tag);
     const auto& precision = select_precision(*model, tag, device);
     check_phone_precision(*model, precision, device, model->id);
-    if (!asked.empty()) check_architecture(*model, precision, device, model->id);
+    // A runner this CPU cannot run is refused with that reason, not as a model to pull.
+    if (!asked.empty() || !cpu_can_run(precision.runner, device.backend))
+      check_architecture(*model, precision, device, model->id);
     request_log.model = model->id + ":" + precision.tag;
     auto forward = map_request(req, *model, precision, !device.phone.empty());
     request_log.resizes_pictures = model->params.contains("output_resolution") && forward.target.starts_with("/v1/images/edits");
