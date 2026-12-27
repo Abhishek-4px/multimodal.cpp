@@ -217,7 +217,7 @@ Image:
 multimodal pull qwen-image-2.1
 curl -fsS http://127.0.0.1:8000/v1/images/generations \
   -H 'Content-Type: application/json' \
-  -d '{"model":"qwen-image-2.1","prompt":"A red kite over a grassy field","size":"128x128","steps":4,"seed":42}' \
+  -d '{"model":"qwen-image-2.1","prompt":"A red kite over a grassy field","seed":42}' \
   | jq -r .image_b64 | base64 -d > kite.png
 ```
 
