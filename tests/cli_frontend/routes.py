@@ -237,6 +237,10 @@ def fixtures(root):
         manifest(catalog, ltx, "video", "/v1/clips", ["t2v", "retake"],
                  {"prompt": text, "video": dict(types=["mp4"], tasks=["retake"], required_on=["retake"],
                                                  server="video_reference")}, {}, ["mp4"])
+        path = catalog / (ltx + ".json")
+        configured = json.loads(path.read_text(encoding="utf-8"))
+        configured["precisions"]["f32"]["server_config"] = {"backend": "edge-ltx"}
+        path.write_text(json.dumps(configured), encoding="utf-8")
     (root / "ref.mp4").write_bytes(MP4)
     (root / "input.txt").write_text("read this from café", encoding="utf-8")
     (root / "ref.txt").write_text("reference transcript", encoding="utf-8")
@@ -279,6 +283,18 @@ def test(executable, root):
         env["TEST_RETAKE_ANSWER"] = answer
         cli("ltx-2.5-distilled", "a kite", "--in", "video=ref.mp4", "-o", f"{answer}.mp4")
         assert probe.exists() and started.exists() and (root / f"{answer}.mp4").read_bytes() == MP4
+    # A custom catalog can retain the stock ID while selecting a different backend.
+    custom = root / "catalog" / "ltx-2.5-distilled.json"
+    original = custom.read_text(encoding="utf-8")
+    changed = json.loads(original)
+    changed["precisions"]["f32"]["server_config"]["backend"] = "custom-video"
+    custom.write_text(json.dumps(changed), encoding="utf-8")
+    probe.unlink(missing_ok=True)
+    started.unlink(missing_ok=True)
+    env["TEST_RETAKE_ANSWER"] = "negative"
+    cli("ltx-2.5-distilled", "a kite", "--in", "video=ref.mp4", "-o", "custom.mp4")
+    assert not probe.exists() and started.exists() and (root / "custom.mp4").read_bytes() == MP4
+    custom.write_text(original, encoding="utf-8")
     # The capability probe must not run for an ordinary non-retake request.
     probe.unlink(missing_ok=True)
     started.unlink(missing_ok=True)
