@@ -188,8 +188,7 @@ with TemporaryDirectory(prefix="mm-bin-video-cpu-") as tmp:
     (whisper / "libomp.dll").write_bytes(b"shared OpenMP runtime")
     selected = [("video", {}, "cpu"), ("whisper", {}, "cpu")]
     runtime = stage / "libexec/multimodal/runtime"
-    bundle_duplicate_windows_dlls(runtime, selected)
-    bundle_video_ffmpeg_from_bin(stage, selected)
+    package_release.bundle_windows_shared_dlls(stage, runtime, selected)
     expected_bin_entries = {f"bin/{name}" for name in ffmpeg_names}
     assert set((video / "shared-dlls.txt").read_text(encoding="ascii").splitlines()) == (
         expected_bin_entries | {"1/libomp.dll"})
@@ -202,6 +201,28 @@ with TemporaryDirectory(prefix="mm-bin-video-cpu-") as tmp:
     original_manifest = (video / "shared-dlls.txt").read_bytes()
     bundle_video_ffmpeg_from_bin(stage, selected)
     assert (video / "shared-dlls.txt").read_bytes() == original_manifest
+
+with TemporaryDirectory(prefix="mm-bin-video-cuda-shared-") as tmp:
+    stage = Path(tmp)
+    bin_dir = stage / "bin"
+    runtime = stage / "libexec/multimodal/runtime"
+    videos = [runtime.parent / name for name in ("video", "video-cpu")]
+    for directory in [bin_dir, *videos]:
+        directory.mkdir(parents=True)
+        for name in ffmpeg_names:
+            (directory / name).write_bytes(name.encode())
+        (directory / "msvcp140.dll").write_bytes(b"application-local runtime")
+    for directory in videos:
+        (directory / "z.dll").write_bytes(b"shared only by the runners")
+
+    selected = [("video", {}, "cuda"), ("video-cpu", {}, "cpu")]
+    package_release.bundle_windows_shared_dlls(stage, runtime, selected)
+    assert [path.name for path in (runtime / "dlls").rglob("*.dll")] == ["z.dll"]
+    for directory in videos:
+        entries = (directory / "shared-dlls.txt").read_text(encoding="ascii").splitlines()
+        assert entries == sorted(["1/z.dll", *(f"bin/{name}" for name in ffmpeg_names)])
+        assert sorted(path.name for path in directory.glob("*.dll")) == ["msvcp140.dll"]
+    assert all((bin_dir / name).read_bytes() == name.encode() for name in ffmpeg_names)
 
 # Installed --help checks receive bin/, runtime/dlls, shared ggml and CUDA library paths separately.
 with TemporaryDirectory(prefix="mm-check-installed-paths-") as tmp:

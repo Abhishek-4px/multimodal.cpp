@@ -541,7 +541,15 @@ def bundle_duplicate_windows_dlls(runtime, runners):
             for dll in copies:
                 manifests.setdefault(dll.parent, []).append(target.relative_to(runtime / "dlls").as_posix())
     for directory, libraries in manifests.items():
-        (directory / "shared-dlls.txt").write_text("\n".join(sorted(libraries)) + "\n", encoding="ascii")
+        path = directory / "shared-dlls.txt"
+        existing = path.read_text(encoding="ascii").splitlines() if path.is_file() else []
+        path.write_text("\n".join(sorted(set(existing).union(libraries))) + "\n", encoding="ascii")
+
+
+def bundle_windows_shared_dlls(stage, runtime, runners):
+    # Reuse the bin copy before moving matching video runner DLLs into runtime/dlls.
+    bundle_video_ffmpeg_from_bin(stage, runners)
+    bundle_duplicate_windows_dlls(runtime, runners)
 
 
 def check_arm_baseline(library):
@@ -1050,8 +1058,7 @@ def package(args):
             savings = prune_windows_runtime(runtime, runners, cuda_files)
             print(f"  windows        removed {savings:,} staged bytes of unreferenced Microsoft runtime DLLs", flush=True)
             bundle_windows_ggml(runtime, runners)
-            bundle_duplicate_windows_dlls(runtime, runners)
-            bundle_video_ffmpeg_from_bin(stage, runners)
+            bundle_windows_shared_dlls(stage, runtime, runners)
         if args.backend == "cuda":
             gpu_runners = [name for name, _, backend in runners if backend == "cuda"]
             (runtime / "cuda-runners.txt").write_text("\n".join(gpu_runners) + "\n", encoding="ascii")
