@@ -51,6 +51,8 @@ with a.out.open('x', encoding='utf-8') as f:
         baseline = call(a.baseline, case)
         candidate = call(a.candidate, case)  # Always time both variants, including after a failed or broken baseline.
         control = call(a.baseline, {**case, 'text': case['baseline_text']}) if case['check'] == 'mixed' else None
+        if control is not None:
+            control['quality'] = ('UNASSESSED: comparison control' if control['status'] == 'COMPLETED' else ('FAIL: invalid response' if control['status'] == 'INVALID RESPONSE' else 'NOT RUN'))
         baseline['quality'] = ('UNASSESSED: no publisher reference' if case['publisher_norm'] is None else ('PASS' if baseline.get('norm') == case['publisher_norm'] else 'BROKEN QUALITY')) if baseline['status'] == 'COMPLETED' else ('FAIL: invalid response' if baseline['status'] == 'INVALID RESPONSE' else 'NOT RUN')
         if candidate['status'] != 'COMPLETED':
             candidate['quality'] = 'FAIL: invalid response' if candidate['status'] == 'INVALID RESPONSE' else 'NOT RUN'

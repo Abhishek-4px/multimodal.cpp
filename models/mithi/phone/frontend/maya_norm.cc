@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <memory>
@@ -208,13 +209,16 @@ struct MayaImpl {
     t = R("[\u2014]").sub(t, U" ");
     t = R("(?<![\\d\\s])[\u2013](?![\\d\\s])").sub(t, U" ");
     if (unit_dashes) {
-      size_t removed = 0;
+      size_t removed = 0, dash_index = 0;
       for (size_t i = 0; i < t.size();) {
         if (t[i] != U' ' && t[i] != U'\t') { ++i; continue; }
         size_t end = i + 1;
         while (end < t.size() && (t[end] == U' ' || t[end] == U'\t')) ++end;
-        for (size_t dash : dash_positions)
-          if (dash >= i && dash < end && t[dash] == U' ') unit_dashes->push_back(i - removed);
+        while (dash_index < dash_positions.size() && dash_positions[dash_index] < i) ++dash_index;
+        while (dash_index < dash_positions.size() && dash_positions[dash_index] < end) {
+          if (t[dash_positions[dash_index]] == U' ') unit_dashes->push_back(i - removed);
+          ++dash_index;
+        }
         removed += end - i - 1;
         i = end;
       }
@@ -267,19 +271,21 @@ struct MayaImpl {
     const auto& units = R(R"((?<![\w.,+:/–—-])([1-9],[0-9]{3}|[1-9][0-9]{0,3}|0)(?:\.([0-9]{1,4}))?[ \t]*(kg|km)(?![\w/:\-–—]|\.\w))",
                           PCRE2_CASELESS);
     for (const auto& m : units.finditer(text)) {
-      bool adjacent_dash = false;
-      for (size_t dash : dashes) {
-        if (dash >= m.s && dash < m.e) continue;
-        size_t lo = dash < m.s ? dash : m.e;
-        size_t hi = dash < m.s ? m.s : dash + 1;
-        bool adjacent = true;
-        for (size_t i = lo; i < hi; ++i)
-          if (!isspace(text[i])) { adjacent = false; break; }
-        if (adjacent) { adjacent_dash = true; break; }
+      auto adjacent = [&](size_t lo, size_t hi) {
+        for (size_t i = lo; i < hi; ++i) if (!isspace(text[i])) return false;
+        return true;
+      };
+      auto before_dash = std::lower_bound(dashes.begin(), dashes.end(), m.s);
+      if (before_dash != dashes.begin() && adjacent(*std::prev(before_dash), m.s)) continue;
+      auto after_dash = std::lower_bound(dashes.begin(), dashes.end(), m.e);
+      if (after_dash != dashes.end() && adjacent(m.e, *after_dash + 1)) continue;
+      size_t after = m.e;
+      while (after < text.size() && (text[after] == U' ' || text[after] == U'\t')) ++after;
+      if (after < text.size() && (text[after] == U'-' || text[after] == U'–' || text[after] == U'—')) {
+        ++after;
+        while (after < text.size() && (text[after] == U' ' || text[after] == U'\t')) ++after;
+        if (after < text.size() && text[after] >= U'0' && text[after] <= U'9') continue;
       }
-      if (adjacent_dash) continue;
-      Regex32::Match range;
-      if (R(R"(^[ \t]*[-–—][ \t]*[0-9])").search(text.substr(m.e), 0, &range, true)) continue;
       size_t before = m.s;
       while (before && isspace(text[before - 1])) --before;
       if (before && (text[before - 1] == U'-' || text[before - 1] == U'+' ||
