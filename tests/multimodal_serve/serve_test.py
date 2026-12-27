@@ -162,6 +162,7 @@ class Router:
                  configured="flux", mirror=False, gpus=False, old_card=False, driver=None, card_mib=None, video_gb=None,
                  preview_fixture=False, text_encoder=False):
         self.cli = cli
+        self.release = release
         self.state = state
         self.catalog = state / "catalog"
         self.home = state / "home"
@@ -374,6 +375,12 @@ def expect_ok(result):
     return payload
 
 
+def expect_accepted(result):
+    status, payload = result
+    assert status == 202, (status, payload)
+    return payload
+
+
 def expect_error(result, expected_status):
     status, payload = result
     assert status == expected_status, (status, payload)
@@ -571,6 +578,10 @@ def generic_text_encoder(router):
     # The same precision with its own text encoder takes that runner's place.
     other = expect_ok(router.request("/v1/generate", {**request, "text_encoder": "bf16"}))
     assert not router.healthy(result["port"]) and router.healthy(other["port"]), (result, other)
+    # A request for an encoder that is not here is refused and leaves the runner that is.
+    (router.files / "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-q4_k.gguf").unlink()
+    assert expect_error(router.request("/v1/generate", request), 503)["code"] == "model_not_pulled"
+    assert router.healthy(other["port"]), other
     err = expect_error(router.request("/v1/generate", {**request, "text_encoder": "unknown"}), 400)
     assert "text encoder" in err["message"], err
     err = expect_error(router.request("/v1/generate", {"model": "ltx", "prompt": "flowers", "text_encoder": "q4_k"}), 400)
@@ -581,7 +592,38 @@ def server_text_encoder(router):
     (router.files / "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-bf16.gguf").unlink()
     flux = next(m for m in expect_ok(router.request("/v1/models"))["data"] if m["id"] == "flux")
     assert flux["pulled_precisions"] == ["q8_0"], flux
+    size = sum(router.release["sizes"][name] for name in (WEIGHTS["flux"], "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-q4_k.gguf"))
+    entry = next(p for p in flux["precisions"] if p["id"] == "q8_0")
+    assert entry["download_bytes"] == size and entry["missing_bytes"] == 0, (size, entry)
     expect_ok(router.request("/v1/generate", {"model": "flux:q8_0", "prompt": "a kite"}))
+    expect_ok(router.request("/v1/models/unload", {"model": "flux:q8_0"}))
+
+    # A download without a text encoder takes the server's, under the name that the page follows. Another one is named.
+    pull, cancel, model = "/v1/models/pull", "/v1/models/pull/cancel", {"model": "flux:q8_0"}
+    own = expect_accepted(router.send("POST", pull, model))
+    full = expect_accepted(router.send("POST", pull, {**model, "text_encoder": "bf16"}))
+    assert (own["model"], own["total"], full["model"]) == ("flux:q8_0", size, "flux:q8_0+bf16"), (own, full)
+    with events(router) as wait:
+        expect_accepted(router.send("POST", cancel, model))
+        wait("flux:q8_0", "cancelled")
+        # The other encoder's download still holds the precision: nothing is deleted under it.
+        error = expect_error(router.send("DELETE", "/v1/models/flux:q8_0"), 409)
+        assert error["message"] == "flux:q8_0+bf16 is downloading", error
+        assert (router.files / WEIGHTS["flux"]).exists()
+        expect_accepted(router.send("POST", cancel, {**model, "text_encoder": "bf16"}))
+        wait("flux:q8_0+bf16", "cancelled")
+    expect_ok(router.send("DELETE", "/v1/models/flux:q8_0"))
+    # Every encoder's download is forgotten: a new listener hears of none before the one that starts now.
+    expect_accepted(router.send("POST", pull, {"model": VOICE}))
+    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=8)) as conn:
+        conn.request("GET", "/v1/events")
+        response, seen = conn.getresponse(), []
+        while f"{VOICE}:q8_0" not in seen:
+            line = response.readline()
+            assert line, seen
+            if line.startswith(b"data: "):
+                seen.append(json.loads(line[6:]).get("model"))
+    assert not [name for name in seen if str(name).startswith("flux")], seen
 
 
 def idle(router):
@@ -2758,7 +2800,7 @@ def main():
         "share_device": (share_device, [], {}),
         "share_device_budget": (share_device_budget, ["--max-memory", "5GB"], {}),
         "generic_text_encoder": (generic_text_encoder, [], {"text_encoder": True}),
-        "server_text_encoder": (server_text_encoder, ["--text-encoder", "q4_k"], {"text_encoder": True}),
+        "server_text_encoder": (server_text_encoder, ["--text-encoder", "q4_k"], {"text_encoder": True, "mirror": True}),
         "load_option": (load_option, [], h3),
         "h3_budget": (lambda router: h3_budget(router, {"offload": "auto"}), [], h3),
         "h3_budget_given": (lambda router: h3_budget(router, {"offload": {"device_budget_mib": 14336}}), ["--max-memory", "14GiB"], h3),

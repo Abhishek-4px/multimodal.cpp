@@ -1127,12 +1127,16 @@ bool files_cached(const fs::path& files_dir, const std::vector<std::string>& fil
   });
 }
 
+const Precision* cached_variant(const fs::path& files_dir, const Precision& precision) {
+  if (files_cached(files_dir, precision.files)) return &precision;
+  for (const auto& [name, other] : precision.other_encoders)
+    if (files_cached(files_dir, other->files)) return other.get();
+  return nullptr;
+}
+
 bool pulled(const fs::path& home, const fs::path& files_dir, const Model& model, const Precision& precision) {
   if (needs_conversion(model, precision)) return converted_any(precision, converted_dir(home, model, precision));
-  // With any of its text encoders.
-  return files_cached(files_dir, precision.files) || std::ranges::any_of(precision.other_encoders, [&](const auto& other) {
-           return files_cached(files_dir, other.second->files);
-         });
+  return cached_variant(files_dir, precision) != nullptr;  // with any of its text encoders
 }
 
 // True when an earlier pull finished this model and its files have not changed since.

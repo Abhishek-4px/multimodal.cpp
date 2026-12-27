@@ -170,6 +170,9 @@ std::pair<bool, std::string> call_tool(const Catalog& catalog, const fs::path& h
   std::vector<std::string> args{utf8(frontend_binary()), "run", model->id + ":" + tag, "--quiet"};
   const auto add = [&](const std::string& flag, const std::string& value) { args.insert(args.end(), {flag, value}); };
   if (const auto voice = input.value("voice", ""); !voice.empty()) add("--voice", voice);
+  // The call downloads nothing, so a model that was pulled with another text encoder runs with that one.
+  if (const auto* here = cached_variant(files, model->precisions.at(tag)); here && !here->text_encoder.empty())
+    add("--text-encoder", here->text_encoder);
   for (const auto& path : input.value("images", std::vector<std::string>())) add("--in", "image=" + path);
   const auto settings = input.value("settings", json::object());
   for (const auto& [key, value] : settings.items())

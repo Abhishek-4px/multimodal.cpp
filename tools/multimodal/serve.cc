@@ -284,8 +284,6 @@ class RunnerPool {
 
     // Two requests can find that the runner has died. Files that are being deleted load on no device.
     while (slot.loading || removing_.contains(slot.id)) wait_for_change(lock, connected);
-    // A device holds one copy of a precision: an idle one with another text encoder makes way.
-    unload_idle(lock, [&](const Slot& other) { return other.id == slot.id && other.device == slot.device; });
     if (slot.runner && runner_alive(*slot.runner)) {
       start = "warm";
     } else {
@@ -311,6 +309,9 @@ class RunnerPool {
       if (!convert && !cached(precision, files_dir_)) {
         throw ServeError{503, key + " is not pulled", pull_hint(model, precision, device), "model_not_pulled"};
       }
+      // A device holds one copy of a precision: an idle one with another text encoder makes way.
+      unload_idle(lock, [&](const Slot& other) { return other.id == slot.id && other.device == slot.device; });
+      check_open();
       const double estimate = memory_gb(precision, device.backend);
 #ifdef __APPLE__
       if (device.backend == "cpu") warn_low_memory(model, precision, device, "", model.id, true);
@@ -791,12 +792,15 @@ class PullQueue {
   };
 
  public:
-  explicit PullQueue(fs::path files_dir)
-      : files_dir_(std::move(files_dir)), worker_([this](StopToken stop) { work(stop); }) {}
+  PullQueue(fs::path files_dir, std::string encoder)
+      : files_dir_(std::move(files_dir)), encoder_(std::move(encoder)), worker_([this](StopToken stop) { work(stop); }) {}
 
-  // A download's name: model:precision, and the text encoder when it is not the precision's own.
-  static std::string job_key(const Model& model, const Precision& precision) {
-    return model.id + ":" + precision.tag + (precision.text_encoder.empty() ? "" : "+" + precision.text_encoder);
+  // A download's name: model:precision, and its text encoder when that is not the one this server uses.
+  std::string job_key(const Model& model, const Precision& precision) const {
+    const auto& name = precision.text_encoder.empty() ? precision.default_encoder : precision.text_encoder;
+    const bool has = std::find(model.text_encoders.begin(), model.text_encoders.end(), encoder_) != model.text_encoders.end();
+    const bool usual = name.empty() || name == (has ? encoder_ : precision.default_encoder);
+    return model.id + ":" + precision.tag + (usual ? "" : "+" + name);
   }
 
   // Starts a download, or joins the one already waiting or running.
@@ -831,12 +835,15 @@ class PullQueue {
     return describe(key, job);
   }
 
-  // Before the files are deleted.
-  void forget(const std::string& key) {
+  // Before the files are deleted: the downloads of this precision with every text encoder.
+  void forget(const Model& model, const Precision& precision) {
+    std::vector<std::string> keys{job_key(model, precision)};
+    for (const auto& [name, other] : precision.other_encoders) keys.push_back(job_key(model, *other));
     std::lock_guard lock(mutex_);
-    if (waiting(key) || key == running_)
-      throw ServeError{409, key + " is downloading", "cancel it first with POST /v1/models/pull/cancel", "model_downloading"};
-    jobs_.erase(key);
+    for (const auto& key : keys)
+      if (waiting(key) || key == running_)
+        throw ServeError{409, key + " is downloading", "cancel it first with POST /v1/models/pull/cancel", "model_downloading"};
+    for (const auto& key : keys) jobs_.erase(key);
   }
 
   std::vector<json> status() {
@@ -901,6 +908,7 @@ class PullQueue {
   }
 
   fs::path files_dir_;
+  std::string encoder_;  // serve --text-encoder
   std::mutex mutex_;
   std::map<std::string, Job> jobs_;
   std::list<std::string> queue_;
@@ -2968,7 +2976,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
   options.threads = args.threads;
   options.verbose = args.verbose;
   RunnerPool runners(std::move(options), files_dir, max_memory, !args.max_memory.empty(), idle_time, config_prefix);
-  PullQueue pulls(files_dir);
+  PullQueue pulls(files_dir, args.text_encoder);
   ProxyServer server;
   server.set_payload_max_length(max_recording_mb << 20);
   server.allowed_origins = args.allow_origins;
@@ -3104,11 +3112,15 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
   server.Get("/health", [](const auto&, auto& res) {
     json_response(res, 200, {{"status", "ok"}});
   });
+  // A precision as this server runs it: with its --text-encoder, where the precision has it.
+  const auto served = [&](const Precision& listed) -> const Precision& {
+    const auto* own = with_text_encoder(listed, args.text_encoder);
+    return own ? *own : listed;
+  };
   const auto pulled_precisions = [&](const Model& model) {
     json pulled = json::array();
     for (const auto& [tag, listed] : model.precisions) {
-      const auto* own = with_text_encoder(listed, args.text_encoder);  // the server's --text-encoder, where it has it
-      const auto& precision = own ? *own : listed;
+      const auto& precision = served(listed);
       if (needs_conversion(model, precision) ? converted_any(precision, converted_dir(home, model, precision))
                                              : cached(precision, files_dir)) pulled.push_back(tag);
     }
@@ -3158,17 +3170,18 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
     json listing = json::array();
     for (const auto* model : catalog.all()) {
       auto pulled = pulled_precisions(*model);
-      const auto device = device_for(asked, model);
+      const auto device = device_for(asked, model, {}, args.text_encoder);
       json precisions = json::array(), devices = json::array();
       for (const auto& choice : choices) {
         if (std::any_of(model->precisions.begin(), model->precisions.end(),
                         [&](const auto& entry) { return runs_on(entry.second, choice); }))
           devices.push_back(choice.name);
       }
-      for (const auto& [tag, precision] : model->precisions) {
+      for (const auto& [tag, listed] : model->precisions) {
+        const auto& precision = served(listed);
         // A request that names a precision this GPU cannot run goes to the CPU, if select_device() finds room for it.
         // Available: pull and run accept it on the device that they take for it.
-        const auto named = asked.empty() ? device_for(asked, model, tag) : device;
+        const auto named = asked.empty() ? device_for(asked, model, tag, args.text_encoder) : device;
         const auto& place = named.backend == "cpu" ? named : device;
         json entry = {{"id", tag}, {"available", runs_on(precision, named)}};
         if (place.name != device.name) entry["device"] = place.name;
@@ -3502,8 +3515,10 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
   // Like the CLI: `rm` takes any precision that is named, `pull` only one that runs on this device.
   const auto managed = [&](const std::string& selector, bool pull,
                            const std::string& asked = {},
-                           const std::string& encoder = {}) -> std::pair<const Model*, const Precision*> {
+                           const httplib::Request* download = nullptr) -> std::pair<const Model*, const Precision*> {
     const auto [model, tag] = named(selector);
+    auto encoder = download ? encoder_field(*download) : std::string();
+    if (download && encoder.empty() && !model->text_encoders.empty()) encoder = args.text_encoder;  // the server's own
     const auto device = device_for(asked, model, tag, encoder);
     if (!device.phone.empty()) {
       throw ServeError{400, "models on the iPhone cannot be managed over HTTP",
@@ -3546,7 +3561,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
       allow_management(req);
       std::string device;
       const auto selector = request_model(req, &device);
-      const auto [model, precision] = managed(selector, true, device, encoder_field(req));
+      const auto [model, precision] = managed(selector, true, device, &req);
       json_response(res, 202, pulls.start(*model, *precision));
     });
   });
@@ -3555,8 +3570,8 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
       allow_management(req);
       std::string device;
       const auto selector = request_model(req, &device);
-      const auto [model, precision] = managed(selector, false, device, encoder_field(req));
-      json_response(res, 202, pulls.cancel(PullQueue::job_key(*model, *precision)));
+      const auto [model, precision] = managed(selector, false, device, &req);
+      json_response(res, 202, pulls.cancel(pulls.job_key(*model, *precision)));
     });
   });
   server.Delete(R"(/v1/models/([^/]+))", [&](const httplib::Request& req, httplib::Response& res) {
@@ -3566,7 +3581,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
       const auto key = model->id + ":" + precision->tag;
       std::size_t removed = 0;
       runners.while_unloaded(key, [&] {
-        pulls.forget(key);
+        pulls.forget(*model, *precision);
         DownloadOptions wait;
         wait.interrupted = [give_up = Clock::now() + 1s] { return Clock::now() > give_up; };
         try {

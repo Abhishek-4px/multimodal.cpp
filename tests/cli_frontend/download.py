@@ -284,6 +284,16 @@ def main(executable):
                 assert len(list(refs.glob("fixture-encoder*.json"))) == 1
                 listed = {m["id"]: m["pulled"] for m in json.loads(cli("list", "--json").stdout)["models"]}
                 assert listed["fixture-encoder"] == ["q8_0"], listed
+                # An assistant downloads nothing, so its call names the encoder that is here and gets as far as the runner.
+                call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                        "params": {"name": "speak", "arguments": {"model": "fixture-encoder", "text": "Hello"}}}
+                with subprocess.Popen([executable, "mcp"], env=dict(env, HOME=tmp), stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, text=True) as mcp:
+                    mcp.stdin.write(json.dumps(call) + "\n")
+                    mcp.stdin.flush()
+                    reply = json.loads(mcp.stdout.readline())["result"]
+                    mcp.stdin.close()
+                assert "runner 'qwen-tts' was not found" in reply["content"][0]["text"], reply
                 cli("rm", "fixture-encoder")
                 assert not list(refs.glob("fixture-encoder*.json")) and dest.exists()
                 calls = len(seen)
