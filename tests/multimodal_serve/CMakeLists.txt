@@ -58,6 +58,8 @@ if(WIN32)
   # Each fixture can launch several runners. Keep the Windows fixtures from competing for their short deadlines.
   get_property(serve_tests DIRECTORY PROPERTY TESTS)
   set_tests_properties(${serve_tests} PROPERTIES RESOURCE_LOCK mm_serve_fake_runner)
+  # These fixtures must also run alone against the heavy CPU shards in the same CTest process.
+  set_tests_properties(mm_serve_lru mm_serve_budget PROPERTIES RUN_SERIAL TRUE)
 endif()
 
 find_program(MM_NODE node)
