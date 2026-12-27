@@ -3,7 +3,7 @@
 // Ported (line by line from mithi_tts/text_norm, rules=True): the normalise_text wrapper (inline [tags], ALL-CAPS name
 // fold, whitespace), Normalizer.normalize: _ascii_digits, _preclean (quotes, ellipses, parentheses, // junk, "No.",
 // written unit abbreviations, emoji, dashes), the matchers _m_int (with the street-number year rule), _m_year,
-// _m_decimal, _m_num_range, English _m_ordinal, explicit English 12-hour colon clocks, span priority resolution,
+// _m_decimal, _m_num_range, English _m_ordinal, bounded English kg/km amounts, explicit English 12-hour colon clocks, span priority resolution,
 // the postposition merge loop (Tamil attach_postposition),
 // _final_sweep, _digit_fallback, the Latin/Indic glue rule, tidy, the Hindi nukta fold.
 // Language number words come from the reference code itself (tools/export_maya_tables.py: cardinal(n) for n < 10,000
@@ -245,6 +245,24 @@ struct MayaImpl {
 
   struct Span { int prio; size_t s, e; U32 rep; };
 
+  void m_english_units(const LangT& L, const U32& text, int prio, std::vector<Span>* out) {
+    // Keep amounts within the exported cardinal table; don't take part of a larger number, identifier or range.
+    const auto& units = R(R"((?<![\w.,+:/–—-])([1-9],[0-9]{3}|[1-9][0-9]{0,3}|0)(?:\.([0-9]{1,4}))?[ \t]*(kg|km)(?![\w-]))",
+                          PCRE2_CASELESS);
+    for (const auto& m : units.finditer(text)) {
+      size_t before = m.s;
+      while (before && isspace(text[before - 1])) --before;
+      if (before && (text[before - 1] == U'-' || text[before - 1] == U'+' ||
+                     text[before - 1] == U'\u2013' || text[before - 1] == U'\u2014')) continue;
+      if (keyword_before(text, m.s, L.id_keywords, 3)) continue;
+      U32 amount = m.group(text, 1), fraction = m.group(text, 2);
+      if (!fraction.empty()) amount += U"." + fraction;
+      U32 rep = number_words(L, amount);
+      rep += lower(m.group(text, 3)) == U"kg" ? U" kilograms" : U" kilometers";
+      out->push_back({prio, m.s, m.e, std::move(rep)});
+    }
+  }
+
   void m_english_clock(const LangT& L, const U32& text, int prio, std::vector<Span>* out) {
     const auto& clock = R(
         R"((?<![\w:/+–-])(?<![0-9][.,])(0?[1-9]|1[0-2]):([0-5][0-9])\s*([ap])(?:m|\.m\.)(?!\w|[./:]\w))",
@@ -450,6 +468,7 @@ struct MayaImpl {
     // _gather priorities (normalize.py:734): only the ported matchers fire; their priority numbers are kept
     if (L.code == "en") {
       m_english_clock(L, text, 7, &ms);
+      m_english_units(L, text, 15, &ms);
       m_english_ordinal(L, text, 20, &ms);
     }
     m_num_range(L, text, 25, &ms);
