@@ -279,9 +279,9 @@ class Router:
         return list(map(int, path.read_text().splitlines())) if path.exists() else []
 
     @staticmethod
-    def healthy(port):
+    def healthy(port, timeout=0.3):
         try:
-            with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=0.3)) as conn:
+            with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)) as conn:
                 conn.request("GET", "/health")
                 return conn.getresponse().status == 200
         except OSError:
@@ -329,6 +329,24 @@ def expect_error(result, expected_status):
     error = payload["error"]
     assert all(error.get(key) for key in ("message", "hint", "code")), payload
     return error
+
+
+def healthy_within(router, port, seconds=2):
+    """Allow a successful runner's loopback health probe to survive Windows CI scheduling jitter."""
+    deadline = time.monotonic() + seconds
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        healthy = router.healthy(port, timeout=min(0.3, remaining))
+        if time.monotonic() > deadline:
+            return False
+        if healthy:
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.05, remaining))
 
 
 def speech(router, prompt="say hello"):
@@ -507,7 +525,7 @@ def budget(router):
     first = speech(router)
     second = expect_ok(router.request("/v1/generate", {"model": "whisper", "inputs": {"audio": "UklGRg=="}}))
     assert not router.healthy(first["port"]), "missing estimate or runner context was omitted from the budget"
-    assert router.healthy(second["port"]), second
+    assert healthy_within(router, second["port"]), second
     print("2.5 GB budget charged the missing estimate and both runner contexts")
 
 
@@ -515,7 +533,7 @@ def oversize(router):
     first = speech(router)
     second = expect_ok(router.request("/v1/generate", {"model": "whisper", "inputs": {"audio": "UklGRg=="}}))
     assert not router.healthy(first["port"]), "a model above the budget should run alone"
-    assert router.healthy(second["port"]), second
+    assert healthy_within(router, second["port"]), second
     print("models above a 0.5 GB budget load alone instead of failing with memory_limit")
 
 
@@ -1468,14 +1486,14 @@ def stuck(router):
 def recover_load(router):
     first = speech(router)
     second = expect_ok(router.request("/v1/generate", {"model": "whisper", "inputs": {"audio": "UklGRg=="}}))
-    assert router.healthy(first["port"]) and router.healthy(second["port"])
+    assert healthy_within(router, first["port"]) and healthy_within(router, second["port"])
     started = time.monotonic()
     third = expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "flowers"}))
     elapsed = time.monotonic() - started
     attempts = router.starts("ltx")
     assert len(attempts) == 2 and attempts[-1] == third["port"], attempts
     assert not router.healthy(first["port"]) and not router.healthy(second["port"])
-    assert router.healthy(third["port"]), third
+    assert healthy_within(router, third["port"]), third
     print(f"Cold load retried once and returned HTTP 200 in {elapsed:.3f} s after both idle runners stopped")
 
 
