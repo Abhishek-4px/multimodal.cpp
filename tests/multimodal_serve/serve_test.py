@@ -685,11 +685,23 @@ def devices_seats(router):
 
 def overload(router):
     limit = 24
+    admitted = 0
     with ExitStack() as connections:
         def send(prompt, model=VOICE):
             conn = connections.enter_context(closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=3)))
             conn.request("POST", SPEECH, json.dumps({"model": model, "input": prompt}),
                          {"Content-Type": "application/json"})
+            return conn
+
+        def enqueue(prompt):
+            nonlocal admitted
+            conn = send(prompt)
+            admitted += 1
+            # A send on a separate connection can reach the router before an earlier send.
+            deadline = time.monotonic() + 3
+            while router.log.read_text(encoding="utf-8", errors="replace").count("test: model request queued") < admitted:
+                assert router.process.poll() is None and time.monotonic() < deadline, f"the router did not queue {prompt}"
+                time.sleep(0.01)
             return conn
 
         def expect_overloaded():
@@ -707,8 +719,7 @@ def overload(router):
         waiting = {}
         for i in range(limit):
             prompt = f"queued-{i}"
-            waiting[prompt] = send(prompt)
-            time.sleep(0.025)
+            waiting[prompt] = enqueue(prompt)
         expect_overloaded()
         for path in ("/health", "/v1/models"):
             start = time.monotonic()
@@ -724,8 +735,7 @@ def overload(router):
         assert router.log.read_text().count("status=499") == 20, "the router kept disconnected waiters"
         for i in range(20):
             prompt = f"replacement-{i}"
-            waiting[prompt] = send(prompt)
-            time.sleep(0.025)
+            waiting[prompt] = enqueue(prompt)
         expect_overloaded()
         (router.state / "release").touch()
         assert stream.read() == b"last"
@@ -973,11 +983,13 @@ def within(router, limit_gb, runners):
     def watch():
         while not stop.wait(0.005):
             models = expect_ok(router.request("/v1/models/loaded"))["data"]
-            alive = [port for model in RUNNERS for port in router.starts(model)[-1:] if router.healthy(port)]
+            alive = [(model, RUNNERS[model], port) for model in RUNNERS
+                     for port in router.starts(model)[-1:] if router.healthy(port)]
             # Asking takes time, on Windows 0.3 s for a port where nothing listens, so one runner may end and another
             # start in between. Those that also answer a second time were all there at the same moment.
-            alive = [port for port in alive if router.healthy(port)]
-            if sum(model["memory_gb"] for model in models) > limit_gb + 0.01 or len(alive) > runners:
+            alive = [(model, family, port) for model, family, port in alive if router.healthy(port)]
+            endpoints = {port for _, _, port in alive}
+            if sum(model["memory_gb"] for model in models) > limit_gb + 0.01 or len(endpoints) > runners:
                 over.append((models, alive))
 
     with ThreadPoolExecutor(1) as pool:

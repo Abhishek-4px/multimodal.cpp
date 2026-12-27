@@ -71,6 +71,7 @@ main>section{grid-row:2;min-height:0}
 .problem b{display:block;color:var(--bad);font-weight:600}
 .problem b::first-letter{text-transform:uppercase}
 #alert:empty,#voices:empty{display:none}
+.suggestion{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.suggestion p{flex-basis:100%}.suggestion .chip{min-height:44px}
 #voices{display:grid;gap:10px}
 .head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px}
 .head input{width:180px!important;height:40px!important;font-size:15px!important}
