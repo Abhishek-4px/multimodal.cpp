@@ -50,7 +50,6 @@ GAPS = {
 
     ("macos-arm64-metal", "qwen-image-2.1-turbo", "f32"),
 
-    ("macos-arm64-metal", "vieneu-v3-turbo", "bf16"),
 
 
 
@@ -73,7 +72,6 @@ GAPS = {
     ("macos-arm64-cpu", "qwen-image-2.1-turbo", "bf16"),
     ("macos-arm64-cpu", "qwen-image-2.1-turbo", "f16"),
 
-    ("macos-arm64-cpu", "vieneu-v3-turbo", "bf16"),
 
 
     ("macos-arm64-cpu", "z-image-turbo", "f32"),
