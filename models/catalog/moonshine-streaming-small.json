@@ -89,7 +89,8 @@
         "linux-x86_64",
         "windows",
         "darwin-arm64",
-        "android-arm64"
+        "android-arm64",
+        "linux-arm64"
       ],
       "backend_platforms": {
         "cuda": [
@@ -129,7 +130,8 @@
         "linux-x86_64",
         "windows",
         "darwin-arm64",
-        "android-arm64"
+        "android-arm64",
+        "linux-arm64"
       ],
       "backend_platforms": {
         "cuda": [
@@ -169,7 +171,8 @@
         "linux-x86_64",
         "windows",
         "darwin-arm64",
-        "android-arm64"
+        "android-arm64",
+        "linux-arm64"
       ],
       "backend_platforms": {
         "cuda": [
@@ -209,7 +212,8 @@
         "linux-x86_64",
         "windows",
         "darwin-arm64",
-        "android-arm64"
+        "android-arm64",
+        "linux-arm64"
       ],
       "backend_platforms": {
         "cuda": [
