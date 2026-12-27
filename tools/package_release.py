@@ -85,7 +85,7 @@ def shared_ggml_sdk(profile, cache, variables, env, log):
     patches = [ROOT / "tools" / name for name in (
         "ggml_cpu_type_traits.patch", "ggml_arm_f16_f32.patch", "ggml_arm_sme_optional.patch",
         "ggml_cpu_repack.patch", "ggml_arm_tiled_float.patch", "ggml_cpu_f16_activations.patch",
-        "ggml_cpu_attention_tiles.patch")]
+        "ggml_cpu_attention_tiles.patch", "ggml_amx_buffer_free.patch")]
     if variables["backend"] == "rocm":
         patches += [ROOT / "tools" / name for name in (
             "flux_q8f16_ggml.patch", "ggml_hip_global.patch", "ggml_hip_attention_fp32.patch",
@@ -281,6 +281,8 @@ def build_runner(name, recipe, profile, build_dir, cache, variables, stage, env,
     if os.name == "nt" and name == "kokoro":
         run(["cmake", "--install", build, "--config", "Release", "--prefix", stage,
              "--component", "MultimodalHostRuntime"], env, log)
+    if recipe.get("needs_armv8_2"):  # the CLI refuses this runner on a CPU without them (runner.cc)
+        (stage / "libexec" / "multimodal" / name / "needs-armv8.2").touch()
     print(f"  {name:<14} installed", flush=True)
     if env.get("GITHUB_ACTIONS") == "true" and os.name != "nt":
         scratch = [build, build.with_name(build.name + "-dep")]
@@ -509,7 +511,7 @@ def check_arm_baseline(library):
                 break
     if found:
         raise ValueError(f"{library.name} holds SVE, i8mm or BF16 instructions: {' '.join(found.split())}\n"
-                         "hint: set MM_GGML_TTS_ARM_ARCH in the runner's recipe")
+                         "hint: lower the Arm architecture in the runner's recipe")
     if objdump.returncode:
         raise ValueError(f"objdump could not read {library.name}")
 
@@ -547,6 +549,8 @@ def check_installed(stage, runners, clean_env, log, build_dir, windows_cuda, run
         run([server, "--help"], runner_env, build_dir / f"{name}.log", runner_help=True)
         if name.startswith("gguf-asr") and backend == "cpu":
             library = next(server.parent.rglob("speech.dll" if os.name == "nt" else "libspeech.*"))
+            if platform.machine() == "aarch64":
+                check_arm_baseline(library)
             run([sys.executable, ROOT / "tools" / "check_speech_weight_types.py", library, *recipe["models"]],
                 runner_env, build_dir / f"{name}.log")
         print(f"  {name:<14} passed installed --help", flush=True)
