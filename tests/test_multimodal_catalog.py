@@ -17,7 +17,15 @@ PLATFORMS = {"linux-x86_64", "linux-arm64", "darwin-arm64", "windows", "android-
 
 
 def read_json(path):
-    return json.loads(path.read_text(encoding="utf-8"))
+    def unique_object(pairs):
+        obj = {}
+        for key, value in pairs:
+            if key in obj:
+                raise ValueError(f"{path}: duplicate JSON key {key!r}")
+            obj[key] = value
+        return obj
+
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
 
 
 def check_gpu_packages(manifests, packaging, sources):
