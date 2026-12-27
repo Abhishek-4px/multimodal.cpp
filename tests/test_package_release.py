@@ -7,15 +7,20 @@ import shutil
 import struct
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import mock
 import zipfile
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import check_glibc_floor
 import check_windows_dlls
+import package_release
 from package_runtime import prepare_runtimes
-from package_release import (KITTEN_RUNNERS, ROOT, archive_basename, archive_release, bundle_duplicate_windows_dlls, ios_runners,
-                             needs_espeak, only_runners, package, package_models, prune_catalog, prune_windows_runtime)
+from package_windows_ffmpeg import bundle_video_ffmpeg_from_bin
+from package_release import (KITTEN_RUNNERS, ROOT, archive_basename, archive_release, bundle_duplicate_windows_dlls,
+                             check_installed, ios_runners, needs_espeak, only_runners, package, package_models,
+                             prune_catalog, prune_windows_runtime)
 
 
 platforms = json.loads((ROOT / "packaging/runners.json").read_text(encoding="utf-8"))["platforms"]
@@ -149,6 +154,121 @@ with TemporaryDirectory(prefix="mm-shared-dlls-") as tmp:
     assert sorted(path.relative_to(tmp).as_posix() for path in Path(tmp).rglob("*.dll")) == [
         "runtime/dlls/1/libomp.dll", "vieneu-cpu/soxr.dll", "vieneu/soxr.dll"]
 
+# The Windows video runner can use byte-identical FFmpeg DLLs beside the direct bin/ffmpeg.exe.
+# SHA-256, not ZIP CRC32 or size alone, decides whether a runner copy can be removed.
+ffmpeg_names = ("avcodec-63.dll", "avformat-63.dll", "avutil-61.dll", "libmp3lame.DLL",
+                "openh264-7.dll", "opus.dll", "swresample-7.dll", "swscale-10.dll")
+msvc = ("concrt140.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
+        "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll", "vcomp140.dll",
+        "vcruntime140.dll", "vcruntime140_1.dll")
+
+with TemporaryDirectory(prefix="mm-bin-video-cpu-") as tmp:
+    stage = Path(tmp)
+    bin_dir = stage / "bin"
+    video = stage / "libexec/multimodal/video"
+    whisper = stage / "libexec/multimodal/whisper"
+    for directory in (bin_dir, video, whisper):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    for index, name in enumerate(ffmpeg_names):
+        payload = (f"exact ffmpeg DLL {index}\0".encode() * 64)
+        (bin_dir / name).write_bytes(payload)
+        (video / name).write_bytes(payload)
+    for name in msvc:
+        payload = f"msvc runtime {name}".encode()
+        (bin_dir / name).write_bytes(payload)
+        (video / name).write_bytes(payload)
+    # A non-identical DLL in a non-video runner is untouched.
+    (whisper / "avcodec-63.dll").write_bytes(b"whisper-specific avcodec")
+
+    (video / "libomp.dll").write_bytes(b"shared OpenMP runtime")
+    (whisper / "libomp.dll").write_bytes(b"shared OpenMP runtime")
+    selected = [("video", {}, "cpu"), ("whisper", {}, "cpu")]
+    runtime = stage / "libexec/multimodal/runtime"
+    bundle_duplicate_windows_dlls(runtime, selected)
+    bundle_video_ffmpeg_from_bin(stage, selected)
+    expected_bin_entries = {f"bin/{name}" for name in ffmpeg_names}
+    assert set((video / "shared-dlls.txt").read_text(encoding="ascii").splitlines()) == (
+        expected_bin_entries | {"1/libomp.dll"})
+    assert not any((video / name).exists() for name in ffmpeg_names)
+    assert all((bin_dir / name).is_file() for name in ffmpeg_names)
+    assert all((video / name).is_file() for name in msvc)
+    assert (whisper / "avcodec-63.dll").is_file()
+
+    # Existing runtime/dlls entries survive repeated bin-manifest staging.
+    original_manifest = (video / "shared-dlls.txt").read_bytes()
+    bundle_video_ffmpeg_from_bin(stage, selected)
+    assert (video / "shared-dlls.txt").read_bytes() == original_manifest
+
+# Installed --help checks receive bin/, runtime/dlls, shared ggml and CUDA library paths separately.
+with TemporaryDirectory(prefix="mm-check-installed-paths-") as tmp:
+    stage = Path(tmp) / "stage"
+    build = Path(tmp) / "build"
+    runtime = stage / "libexec/multimodal/runtime"
+    runner = stage / "libexec/multimodal/video"
+    for directory in (stage / "bin", build, runtime / "dlls/1", runtime / "ggml/cuda", runner):
+        directory.mkdir(parents=True, exist_ok=True)
+    (stage / "bin/ffmpeg.exe").write_bytes(b"fake ffmpeg")
+    (runner / "multimodal-server.exe").write_bytes(b"fake runner")
+    (runner / "shared-dlls.txt").write_text("1/libomp.dll\nbin/avcodec-63.dll\n", encoding="ascii")
+    calls = []
+
+    def fake_run(command, env, log, runner_help=False, **_):
+        calls.append((command, env, runner_help))
+        log.parent.mkdir(parents=True, exist_ok=True)
+        if command[0].name == "ffmpeg.exe" and "-L" in command:
+            log.write_text("GNU Lesser General Public License\n", encoding="utf-8")
+        elif command[0].name == "ffmpeg.exe" and "-encoders" in command:
+            log.write_text(" V..... libopenh264\n", encoding="utf-8")
+
+    windows_os = SimpleNamespace(name="nt", pathsep=";")
+    with mock.patch.object(package_release, "os", windows_os), mock.patch.object(package_release, "run", fake_run):
+        check_installed(stage, [("video", {"shared_ggml": True}, "cuda")], {"PATH": "base"},
+                        build / "runtime.log", build, True, runtime)
+    runner_call = next((command, env) for command, env, help_call in calls if help_call)
+    command, env = runner_call
+    assert command[0] == runner / "multimodal-server.exe"
+    assert env["PATH"].split(";") == [str(runtime / "dlls/1"), str(runtime / "ggml/cuda"),
+                                       str(runtime), str(stage / "bin"), "base"]
+
+with TemporaryDirectory(prefix="mm-bin-video-cuda-") as tmp:
+    stage = Path(tmp)
+    bin_dir = stage / "bin"
+    video = stage / "libexec/multimodal/video"
+    video_cpu = stage / "libexec/multimodal/video-cpu"
+    for directory in (bin_dir, video, video_cpu):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    for index, name in enumerate(ffmpeg_names):
+        payload = (f"bin ffmpeg DLL {index}\0".encode() * 64)
+        (bin_dir / name).write_bytes(payload)
+        (video_cpu / name).write_bytes(payload)
+        # CUDA video DLLs may have matching names and sizes while differing in content.
+        (video / name).write_bytes((f"cuda video DLL {index}\0".encode() * 64))
+
+    # A real eight-byte CRC32 collision: same size and CRC must still fail the SHA-256 identity gate.
+    collision_a = bytes.fromhex("0e8b3f02fe0211a8")
+    collision_b = bytes.fromhex("b5b8851ac84e0949")
+    assert len(collision_a) == len(collision_b) and zlib.crc32(collision_a) == zlib.crc32(collision_b)
+    (bin_dir / "avcodec-collision.dll").write_bytes(collision_a)
+    (video_cpu / "avcodec-collision.dll").write_bytes(collision_b)
+
+    # VCRuntime remains separate from the bin-shared FFmpeg path.
+    for name in msvc:
+        payload = f"msvc runtime {name}".encode()
+        (bin_dir / name).write_bytes(payload)
+        (video_cpu / name).write_bytes(payload)
+
+    selected = [("video", {}, "cuda"), ("video-cpu", {}, "cpu")]
+    bundle_video_ffmpeg_from_bin(stage, selected)
+    entries = set((video_cpu / "shared-dlls.txt").read_text(encoding="ascii").splitlines())
+    assert entries == {f"bin/{name}" for name in ffmpeg_names}
+    assert not any((video_cpu / name).exists() for name in ffmpeg_names)
+    assert all((video / name).is_file() for name in ffmpeg_names)
+    assert (video_cpu / "avcodec-collision.dll").read_bytes() == collision_b
+    assert (bin_dir / "avcodec-collision.dll").read_bytes() == collision_a
+    assert all((video_cpu / name).is_file() for name in msvc)
+
 manifest = json.loads((ROOT / "packaging/runners.json").read_text(encoding="utf-8"))
 
 
@@ -215,6 +335,8 @@ assert chosen("linux-arm64-cpu", "kitten-tts-2-gguf") == ["ggml-tts", "kitten2"]
 for only in ("gguf-asr", "parakeet:q8_0", "qwen3-asr:q8_0"):
     assert chosen("linux-arm64-cpu", only) == ["gguf-asr"], only
 assert chosen("windows-x64-cpu", "kokoro,qwen3-asr:q8_0") == ["kokoro", "gguf-asr"]
+assert chosen("windows-x64-cpu", "video") == ["video"]
+assert chosen("windows-x64-cuda", "video") == ["video", "video-cpu"]
 phone = [(name, recipe, "cpu") for name, recipe in platforms["android-arm64"].items()]
 assert chosen("android-arm64", "qwen3-tts-base", phone) == ["qwen-tts"]
 assert chosen("linux-arm64-cpu", "ast-audioset") == ["cohere-asr"]

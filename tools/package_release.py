@@ -23,6 +23,7 @@ from check_glibc_floor import check_glibc_floor
 from check_windows_dlls import check_windows_dlls, windows_dll_references
 from iphone_tools import stage_iphone
 from package_runtime import bundle_release, link_duplicate_libraries, prepare_runtimes, sha256_stream
+from package_windows_ffmpeg import bundle_video_ffmpeg_from_bin
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -584,14 +585,24 @@ def check_installed(stage, runners, clean_env, log, build_dir, windows_cuda, run
     for name, recipe, backend in runners:
         server = stage / "libexec" / "multimodal" / name / ("multimodal-server.exe" if os.name == "nt" else "multimodal-server")
         runner_env = dict(clean_env)
-        paths = [runner_env["PATH"]]
-        if windows_cuda and backend == "cuda":
-            paths.insert(0, str(runtime))
-        if os.name == "nt" and recipe.get("shared_ggml"):
-            paths.insert(0, str(runtime / "ggml" / backend))
+        paths = []
+        uses_bin_dlls = False
         shared = server.parent / "shared-dlls.txt"
         if shared.is_file():
-            paths[:0] = [str((runtime / "dlls" / entry).parent) for entry in shared.read_text().splitlines()]
+            for entry in shared.read_text(encoding="ascii").splitlines():
+                if re.fullmatch(r"bin/[A-Za-z0-9_][A-Za-z0-9._+-]*(?i:\.dll)", entry):
+                    uses_bin_dlls = True
+                elif re.fullmatch(r"[1-9][0-9]*/[A-Za-z0-9_][A-Za-z0-9._+-]*(?i:\.dll)", entry):
+                    paths.append(str((runtime / "dlls" / entry).parent))
+                else:
+                    raise ValueError(f"{name} has an invalid shared DLL path: {entry}")
+        if os.name == "nt" and recipe.get("shared_ggml"):
+            paths.append(str(runtime / "ggml" / backend))
+        if windows_cuda or paths:
+            paths.append(str(runtime))
+        if uses_bin_dlls:
+            paths.append(str(stage / "bin"))
+        paths.append(runner_env["PATH"])
         runner_env["PATH"] = os.pathsep.join(paths)
         library = server.parent / "libaudiocpp.so"
         if platform.machine() == "aarch64" and library.is_file():
@@ -1036,6 +1047,7 @@ def package(args):
             print(f"  windows        removed {savings:,} staged bytes of unreferenced Microsoft runtime DLLs", flush=True)
             bundle_windows_ggml(runtime, runners)
             bundle_duplicate_windows_dlls(runtime, runners)
+            bundle_video_ffmpeg_from_bin(stage, runners)
         if args.backend == "cuda":
             gpu_runners = [name for name, _, backend in runners if backend == "cuda"]
             (runtime / "cuda-runners.txt").write_text("\n".join(gpu_runners) + "\n", encoding="ascii")

@@ -168,10 +168,13 @@ function Install-SharedLibraries($Staged) {
         $manifest = Join-Path $runner.FullName 'shared-dlls.txt'
         if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { continue }
         foreach ($entry in Get-Content -LiteralPath $manifest) {
-            if ($entry -cnotmatch '^[1-9][0-9]*/[A-Za-z0-9_][A-Za-z0-9._+-]*(?i:\.dll)\z') {
+            if ($entry -cmatch '^bin/[A-Za-z0-9_][A-Za-z0-9._+-]*(?i:\.dll)\z') {
+                $library = Get-Item -LiteralPath (Join-Path (Join-Path $Staged 'bin') $entry.Substring(4))
+            } elseif ($entry -cmatch '^[1-9][0-9]*/[A-Za-z0-9_][A-Za-z0-9._+-]*(?i:\.dll)\z') {
+                $library = Get-Item -LiteralPath (Join-Path $shared $entry)
+            } else {
                 throw 'the shared library manifest contains an invalid path'
             }
-            $library = Get-Item -LiteralPath (Join-Path $shared $entry)
             Install-RuntimeLibrary $library $runner.FullName
         }
     }
