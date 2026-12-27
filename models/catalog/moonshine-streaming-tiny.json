@@ -106,6 +106,7 @@
         "Moonshine-Streaming-GGUF/moonshine-streaming-tiny-f32.gguf"
       ],
       "memory_gb": 0,
+      "memory_by_backend": {"cpu": {"memory_gb": 0.3, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 0.1}},
       "server_config": {
         "name": "moonshine-streaming-tiny",
         "backend": "multimodal",
@@ -147,6 +148,7 @@
         "Moonshine-Streaming-GGUF/moonshine-streaming-tiny-bf16.gguf"
       ],
       "memory_gb": 0,
+      "memory_by_backend": {"cpu": {"memory_gb": 0.2, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 0.1}},
       "server_config": {
         "name": "moonshine-streaming-tiny",
         "backend": "multimodal",
@@ -188,6 +190,7 @@
         "Moonshine-Streaming-GGUF/moonshine-streaming-tiny-f16.gguf"
       ],
       "memory_gb": 0,
+      "memory_by_backend": {"cpu": {"memory_gb": 0.2, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 0.1}},
       "server_config": {
         "name": "moonshine-streaming-tiny",
         "backend": "multimodal",
@@ -229,6 +232,7 @@
         "Moonshine-Streaming-GGUF/moonshine-streaming-tiny-q8_0.gguf"
       ],
       "memory_gb": 0,
+      "memory_by_backend": {"cpu": {"memory_gb": 0.2, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 0.1}},
       "server_config": {
         "name": "moonshine-streaming-tiny",
         "backend": "multimodal",
