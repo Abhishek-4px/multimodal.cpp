@@ -1011,7 +1011,7 @@ def within(router, limit_gb, runners):
 
 def memory_turns(router):
     """Each model counts 1.5 GB of 2 GB. A request for another model than the one at work waits for it to finish."""
-    go, finished = lambda name: (router.state / name).touch(), []
+    go = lambda name: (router.state / name).touch()
     with ThreadPoolExecutor(8) as pool, within(router, 2, 1):
         held = pool.submit(picture, router, "until one")
         eventually(lambda: at_work(router, "flux"), "no picture is being made")
@@ -1024,18 +1024,22 @@ def memory_turns(router):
         assert expect_error(clip(router), 503)["code"] == "model_not_pulled"
         expect_error(router.request(SPEECH, {"model": "unknown", "input": "hello"}), 404)
         assert time.monotonic() - began < 1, "a request that cannot be answered waited"
-        # Later requests for the model at work go behind the others.
+        # Wait for the first model's post-load turn to end and the router to hold it for the memory waiters.
+        queued = "test: model request queued"
+        log = lambda: router.log.read_text(encoding="utf-8", errors="replace")
+        eventually(lambda: "test: model held for memory flux:q8_0" in log(), "Flux was not held for memory")
+        queued_before = log().count(queued)
         waiting.append(pool.submit(picture, router))
-        time.sleep(0.2)
-        for name, request in zip((VOICE, "whisper", "flux"), waiting):
-            request.add_done_callback(lambda _, name=name: finished.append(name))
-        assert not held.done() and not finished and not router.starts(VOICE)
+        eventually(lambda: log().count(queued) > queued_before, "the later Flux request was not queued")
+        assert not held.done() and all(not request.done() for request in waiting) and not router.starts(VOICE)
         go("one")
         expect_ok(held.result())
-        waiting[0].result()
+        waiting[0].result()  # speech checks HTTP success
         expect_ok(waiting[1].result())
         expect_ok(waiting[2].result())
-        assert finished == [VOICE, "whisper", "flux"], finished
+        reserve = "test: model reserved memory "
+        order = [line.removeprefix(reserve) for line in log().splitlines() if line.startswith(reserve)]
+        assert order == ["flux:q8_0", f"{VOICE}:q8_0", "whisper:q8_0", "flux:q8_0"], order
         starts = [len(router.starts(model)) for model in ("flux", VOICE, "whisper")]
         assert starts == [2, 1, 1], starts
 
@@ -2527,7 +2531,7 @@ def main():
         "devices_cpu": (lambda router: devices_held(router, "cpu", None, ["cuda:0", "cuda:1"]),
                         ["--device", "cpu"], {"gpus": True}),
         "page_off": (page_off, ["--no-ui"], {}),
-        "memory_turns": (memory_turns, ["--max-memory", "2GB"], {"missing": {"ltx"}}),
+        "memory_turns": (memory_turns, ["--max-memory", "2GB"], {"missing": {"ltx"}, "queue_limit": 512}),
         "memory_batch": (memory_batch, ["--max-memory", "2GB"], {"crash": RUNNERS["ltx"]}),
         "memory_one_by_one": (memory_one_by_one, ["--max-memory", "2GB"], {}),
         "memory_session": (memory_session, ["--max-memory", "2GB"], {"queue_limit": 2}),
