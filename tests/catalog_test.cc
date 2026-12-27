@@ -420,6 +420,14 @@ int main(int argc, char** argv) {
     require(mm::memory_gb(memory_fallback, "cpu") == 2.5, "memory lookup should use the common fallback");
     require(mm::memory_gb(memory_fallback, "cuda") == 3.75, "memory lookup should prefer the backend peak");
 
+    // serve's default budget on an 8 GB computer, a large one, one whose memory is unknown, and one with a larger card.
+    constexpr std::uint64_t gib = std::uint64_t{1} << 30;
+    constexpr double usual = 24 / mm::gib_in_gb;
+    require(mm::default_max_memory_gib(8 * gib, 0) == 8, "the default budget should not exceed main memory");
+    require(mm::default_max_memory_gib(128 * gib, 0) == usual && mm::default_max_memory_gib(0, 0) == usual,
+            "a large or unknown memory keeps 24 GB");
+    require(mm::default_max_memory_gib(16 * gib, 24) == usual, "a card with more memory than the computer counts");
+
     // Kitten TTS runs on CUDA only from the Linux x86-64 CUDA package.
     const auto& kitten = find(catalog, "kitten-tts-2-mini");
     const auto& kitten_cuda = kitten.precisions.at("int8").backends;
@@ -525,10 +533,11 @@ int main(int argc, char** argv) {
         auto expected = std::vector<std::string>{};
         if (platform == "linux-x86_64") expected = {"cpu", "cuda", "rocm"};
         if (platform == "linux-arm64") expected = {"cpu", "cuda", "rocm"};
-        if (tag == "f32" && !expected.empty()) expected.pop_back();
+        if (tag == "f32" && platform == "linux-arm64") expected = {"cpu", "cuda"};
         if (platform == "darwin-arm64" && (tag == "q8_0" || tag == "q4_k")) expected = {"cpu", "metal"};
-        // Metal streams their layers; on a 16 GB Mac's CPU they swap.
-        if (platform == "darwin-arm64" && (tag == "bf16" || tag == "f32" || tag == "f16")) expected = {"metal"};
+        // Metal streams their layers; on a 16 GB Mac's CPU bf16 and f16 swap but finish.
+        if (platform == "darwin-arm64" && (tag == "bf16" || tag == "f16")) expected = {"cpu", "metal"};
+        if (platform == "darwin-arm64" && tag == "f32") expected = {"metal"};
         if (platform == "android-arm64" && tag == "q4_k") expected = {"cpu"};
         if (platform == "windows") {
           expected = {"cpu"};
@@ -537,6 +546,9 @@ int main(int argc, char** argv) {
         require(find(there, "z-image-turbo").precisions.at(tag).backends == expected,
                 "Z-Image " + tag + " offers the wrong backends on " + platform);
       }
+      if (platform == "darwin-arm64")
+        require(mm::default_precision(find(there, "z-image-turbo"), "cpu") == "q8_0",
+                "Z-Image should still default to q8_0 on a Mac's CPU");
     }
     // On a phone, the image models offer the precisions that ran on a 16 GB one, and default to the largest that ran
     // every time.

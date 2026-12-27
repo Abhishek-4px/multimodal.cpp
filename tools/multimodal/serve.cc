@@ -309,6 +309,9 @@ class RunnerPool {
         throw ServeError{503, key + " is not pulled", pull_hint(model, precision, device), "model_not_pulled"};
       }
       const double estimate = memory_gb(precision, device.backend);
+#ifdef __APPLE__
+      if (device.backend == "cpu") warn_low_memory(model, precision, device, "", model.id, true);
+#endif
       // The iPhone runner app hosts one runner at a time (a new launch replaces the old one), so a phone model
       // claims the whole budget: an idle model is unloaded first and a busy one makes the request wait.
       const bool turn = reserve(
@@ -2910,8 +2913,9 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
   if (!args.device.empty()) select_device(args.device);
   const Seconds idle_time(quantity(args.keep_alive, "--keep-alive",
       {{"", 1}, {"MS", 0.001}, {"S", 1}, {"M", 60}, {"H", 3600}}, "5m"));
-  const double max_memory = quantity(args.max_memory.empty() ? "24GB" : args.max_memory, "--max-memory",
-      {{"", 1}, {"GB", 1 / gib_in_gb}, {"GIB", 1}, {"MB", 0.001 / gib_in_gb}, {"MIB", 1.0 / 1024}}, "24GB");
+  const double max_memory = args.max_memory.empty() ? default_max_memory(args.device) :
+      quantity(args.max_memory, "--max-memory",
+               {{"", 1}, {"GB", 1 / gib_in_gb}, {"GIB", 1}, {"MB", 0.001 / gib_in_gb}, {"MIB", 1.0 / 1024}}, "24GB");
   const auto allowed = allowed_models(catalog, args.models);
   const auto offload = offload_value(args.offload);
   const auto home = multimodal_home();
@@ -3052,6 +3056,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
     server.Get("/ui/cast.js", page(embedded(mm_ui_cast), "text/javascript; charset=utf-8"));
     server.Get("/ui/stream.js", page(embedded(mm_ui_stream), "text/javascript; charset=utf-8"));
     server.Get("/ui/mic.js", page(embedded(mm_ui_mic), "text/javascript; charset=utf-8"));
+    server.Get("/ui/microphone.js", page(embedded(mm_ui_microphone), "text/javascript; charset=utf-8"));
     server.Get("/ui/figtree.woff2", page(embedded(mm_ui_font), "font/woff2"));
     server.Get("/ui/kitten.svg", page(embedded(mm_ui_kitten), "image/svg+xml"));
   }
