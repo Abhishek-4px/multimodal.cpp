@@ -73,6 +73,7 @@
 #include "subtitles.h"
 #include "voice_detector.h"
 #include "realtime.h"
+#include "video_input.h"
 
 namespace beast = boost::beast;
 namespace http = beast::http;
@@ -221,6 +222,7 @@ class HttpSession : public std::enable_shared_from_this<HttpSession> {
   struct FileRequest {
     uint64_t id = 0;
     std::string name, text;
+    json more = json::object();  // a diarizer's turns, and the frame values that were asked for
   };
   std::vector<FileRequest> files_;
   size_t files_left_ = 0;
@@ -738,9 +740,38 @@ void HttpSession::generate_media(std::string_view task, bool requires_reference)
         return send_error(invalid("audio_start_time", "expected seconds from 0 to 3600 with an audio_reference"));
       p.audio_start_time = value.get<double>();
     }
+    // Video editing: redo a time range of a video. The source replaces the images and audio a new clip may take.
+    if (const auto ref = body.find("video_reference"); task == "video" && ref != body.end() && !ref->is_null()) {
+      if (!p.reference.empty() || !p.end_reference.empty() || !p.audio_reference.empty())
+        return send_error(invalid("video_reference", "video_reference cannot be combined with image, end_image or audio_reference"));
+      if (!ref->is_string() || !decode_media_reference(ref->get_ref<const std::string&>(), p.video_reference, 34u << 20))
+        return send_error(invalid("video_reference", "expected a base64-encoded MP4, MOV, MKV or WebM video of at most 25 MiB"));
+    }
+    for (const auto& [field, target] : {std::pair{"retake_start_time", &p.retake_start_time},
+                                        std::pair{"retake_end_time", &p.retake_end_time}}) {
+      if (task != "video" || (p.video_reference.empty() && !body.contains(field))) continue;
+      if (p.video_reference.empty() || !body.contains(field) || !body.at(field).is_number() ||
+          !(body.at(field).get<double>() >= 0 && body.at(field).get<double>() <= 3600))
+        return send_error(invalid(field, "expected seconds from 0 to 3600, with a video_reference"));
+      *target = body.at(field).get<double>();
+    }
+    for (const auto& [field, target] : {std::pair{"retake_video", &p.retake_video}, std::pair{"retake_audio", &p.retake_audio},
+                                        std::pair{"retake_keep_source", &p.retake_keep_source}}) {
+      if (task != "video" || !body.contains(field) || body.at(field).is_null()) continue;
+      if (p.video_reference.empty() || !body.at(field).is_boolean())
+        return send_error(invalid(field, "expected true or false, with a video_reference"));
+      *target = body.at(field).get<bool>();
+    }
+    if (!p.video_reference.empty()) {
+      if (float from = 0, to = 0; !vc::retake_range(p.retake_start_time, p.retake_end_time, std::numeric_limits<double>::infinity(), from, to))
+        return send_error(invalid("retake_end_time", "expected a time after retake_start_time"));
+      if (!p.retake_video && !p.retake_audio)
+        return send_error(invalid("retake_video", "retake_video and retake_audio cannot both be false"));
+    }
     const char* expected = p.reference.empty() ? "t2v" : "i2v";
     if (!p.end_reference.empty()) expected = p.reference.empty() ? "e2v" : "flf2v";
     if (!p.audio_reference.empty()) expected = "a2v";
+    if (!p.video_reference.empty()) expected = "retake";
     const auto clip_kind = body.value("task", expected);
     if (task == "video" && clip_kind != expected)
       return send_error(invalid("task", std::string("use ") + expected + " with the supplied reference images"));
@@ -1337,11 +1368,21 @@ void HttpSession::deliver_file_done(uint64_t batch, size_t index, int status, js
     return deliver_done(status, std::move(info));
   }
   files_[index].text = info.value("text", "");
+  // A diarizer's text holds the speakers' names alone: who spoke when is in its segments.
+  if (const auto segments = info.find("segments"); segments != info.end() && !segments->empty() && (*segments)[0].contains("speaker"))
+    files_[index].more["segments"] = std::move(*segments);
+  for (const char* key : {"frame_probabilities", "frame_embeddings"})
+    if (info.contains(key)) files_[index].more[key] = std::move(info[key]);
   if (--files_left_) return;
   json transcripts = json::array();
   std::string lines;
-  for (const auto& file : files_) {
-    transcripts.push_back({{"file", file.name}, {"text", file.text}});
+  const bool turns = std::any_of(files_.begin(), files_.end(), [](const auto& file) { return file.more.contains("segments"); });
+  for (auto& file : files_) {
+    json transcript = std::move(file.more);
+    transcript["file"] = file.name;
+    transcript["text"] = file.text;
+    if (turns && !transcript.contains("segments")) transcript["segments"] = json::array();  // a file with no speech
+    transcripts.push_back(std::move(transcript));
     lines += file.text + "\n";
   }
   if (similarity_ && !add_similarity(transcripts)) {
@@ -1695,7 +1736,8 @@ void HttpSession::deliver_done(int status, json info) {
         if (!headers_sent_) begin_stream("text/event-stream");
         json event = {{"type", "transcript.text.done"}, {"text", text}};
         if (info.contains("effective")) event["effective"] = info["effective"];
-        if (info.contains("frame_probabilities")) event["frame_probabilities"] = info["frame_probabilities"];
+        for (const char* key : {"frame_probabilities", "frame_embeddings"})
+          if (info.contains(key)) event[key] = std::move(info[key]);
         if (want_words_ || want_segments_) event["segments"] = std::move(segs);
         if (want_words_ && info.contains("words")) event["words"] = std::move(info["words"]);
         enqueue(chunk("data: " + vc::dump_text(event) + "\n\n"));
@@ -1712,7 +1754,8 @@ void HttpSession::deliver_done(int status, json info) {
         json out = {{"task", "transcribe"}, {"language", info.value("language", "")},
                     {"duration", info.value("duration", audio_s_)}, {"text", text}, {"segments", segs}};
         if (want_words_ && info.contains("words")) out["words"] = info["words"];
-        if (info.contains("frame_probabilities")) out["frame_probabilities"] = info["frame_probabilities"];
+        for (const char* key : {"frame_probabilities", "frame_embeddings"})
+          if (info.contains(key)) out[key] = std::move(info[key]);
         if (info.contains("effective")) out["effective"] = info["effective"];
         body = vc::dump_text(out);
       } else if (asr_format_ == "srt" || asr_format_ == "vtt") {
@@ -1764,7 +1807,9 @@ void HttpSession::deliver_done(int status, json info) {
       } else {
         json out = {{"text", text}};
         // A diarization's text holds the speakers' names alone: the times are in its segments.
-        if (labelled_ || (speaker_ && !segs.empty() && segs[0].contains("speaker"))) out["segments"] = segs;
+        if (labelled_ || (!segs.empty() && segs[0].contains("speaker"))) out["segments"] = segs;
+        for (const char* key : {"frame_probabilities", "frame_embeddings"})
+          if (info.contains(key)) out[key] = std::move(info[key]);
         if (info.contains("effective")) out["effective"] = info["effective"];
         body = vc::dump_text(out);
       }
