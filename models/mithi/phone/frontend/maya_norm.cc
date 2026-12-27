@@ -3,7 +3,7 @@
 // Ported (line by line from mithi_tts/text_norm, rules=True): the normalise_text wrapper (inline [tags], ALL-CAPS name
 // fold, whitespace), Normalizer.normalize: _ascii_digits, _preclean (quotes, ellipses, parentheses, // junk, "No.",
 // written unit abbreviations, emoji, dashes), the matchers _m_int (with the street-number year rule), _m_year,
-// _m_decimal, _m_num_range, English _m_ordinal, explicit English 12-hour colon clocks, span priority resolution,
+// _m_decimal, _m_num_range, English _m_ordinal, bounded English kg/km amounts, explicit English 12-hour colon clocks, span priority resolution,
 // the postposition merge loop (Tamil attach_postposition),
 // _final_sweep, _digit_fallback, the Latin/Indic glue rule, tidy, the Hindi nukta fold.
 // Language number words come from the reference code itself (tools/export_maya_tables.py: cardinal(n) for n < 10,000
@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <memory>
@@ -175,7 +176,7 @@ struct MayaImpl {
   }
 
   // ---------------------------------------------------------------- Normalizer._preclean
-  U32 preclean(const LangT& L, U32 t) {
+  U32 preclean(const LangT& L, U32 t, std::vector<size_t>* unit_dashes = nullptr) {
     t = ascii_digits(t);
     t = replace(t, U"\u2212", U"-");
     {
@@ -200,8 +201,28 @@ struct MayaImpl {
     t = emoji->sub(t, U" ");
     t = R("(?<=[\\d])\\s*[\u2013\u2014]\\s*(?=[\\d])").sub(t, U"\u2013");
     t = R("\\s+[\u2013\u2014]\\s+(?=\\d)").sub(t, U" \u2013 ");
+    std::vector<size_t> dash_positions;
+    if (unit_dashes) {
+      for (const auto& m : R(R"([0-9][ \t]*(?:kg|km)[ \t]*[–—])", PCRE2_CASELESS).finditer(t))
+        dash_positions.push_back(m.e - 1);
+    }
     t = R("[\u2014]").sub(t, U" ");
     t = R("(?<![\\d\\s])[\u2013](?![\\d\\s])").sub(t, U" ");
+    if (unit_dashes) {
+      size_t removed = 0, dash_index = 0;
+      for (size_t i = 0; i < t.size();) {
+        if (t[i] != U' ' && t[i] != U'\t') { ++i; continue; }
+        size_t end = i + 1;
+        while (end < t.size() && (t[end] == U' ' || t[end] == U'\t')) ++end;
+        while (dash_index < dash_positions.size() && dash_positions[dash_index] < i) ++dash_index;
+        while (dash_index < dash_positions.size() && dash_positions[dash_index] < end) {
+          if (t[dash_positions[dash_index]] == U' ') unit_dashes->push_back(i - removed);
+          ++dash_index;
+        }
+        removed += end - i - 1;
+        i = end;
+      }
+    }
     t = R("[ \\t]{2,}").sub(t, U" ");
     return t;
   }
@@ -244,6 +265,39 @@ struct MayaImpl {
   }
 
   struct Span { int prio; size_t s, e; U32 rep; };
+
+  void m_english_units(const LangT& L, const U32& text, const std::vector<size_t>& dashes, int prio, std::vector<Span>* out) {
+    // Keep amounts within the exported cardinal table; don't take part of a larger number, identifier or range.
+    const auto& units = R(R"((?<![\w.,+:/–—-])([1-9],[0-9]{3}|[1-9][0-9]{0,3}|0)(?:\.([0-9]{1,4}))?[ \t]*(kg|km)(?![\w/:\-–—]|\.\w))",
+                          PCRE2_CASELESS);
+    for (const auto& m : units.finditer(text)) {
+      auto adjacent = [&](size_t lo, size_t hi) {
+        for (size_t i = lo; i < hi; ++i) if (!isspace(text[i])) return false;
+        return true;
+      };
+      auto before_dash = std::lower_bound(dashes.begin(), dashes.end(), m.s);
+      if (before_dash != dashes.begin() && adjacent(*std::prev(before_dash), m.s)) continue;
+      auto after_dash = std::lower_bound(dashes.begin(), dashes.end(), m.e);
+      if (after_dash != dashes.end() && adjacent(m.e, *after_dash + 1)) continue;
+      size_t after = m.e;
+      while (after < text.size() && (text[after] == U' ' || text[after] == U'\t')) ++after;
+      if (after < text.size() && (text[after] == U'-' || text[after] == U'–' || text[after] == U'—')) {
+        ++after;
+        while (after < text.size() && (text[after] == U' ' || text[after] == U'\t')) ++after;
+        if (after < text.size() && text[after] >= U'0' && text[after] <= U'9') continue;
+      }
+      size_t before = m.s;
+      while (before && isspace(text[before - 1])) --before;
+      if (before && (text[before - 1] == U'-' || text[before - 1] == U'+' ||
+                     text[before - 1] == U'\u2013' || text[before - 1] == U'\u2014')) continue;
+      if (keyword_before(text, m.s, L.id_keywords, 3)) continue;
+      U32 amount = m.group(text, 1), fraction = m.group(text, 2);
+      if (!fraction.empty()) amount += U"." + fraction;
+      U32 rep = number_words(L, amount);
+      rep += lower(m.group(text, 3)) == U"kg" ? U" kilograms" : U" kilometers";
+      out->push_back({prio, m.s, m.e, std::move(rep)});
+    }
+  }
 
   void m_english_clock(const LangT& L, const U32& text, int prio, std::vector<Span>* out) {
     const auto& clock = R(
@@ -445,11 +499,13 @@ struct MayaImpl {
 
   // ---------------------------------------------------------------- Normalizer.normalize
   U32 normalize(const LangT& L, const U32& text0) {
-    U32 text = preclean(L, ascii_digits(text0));
+    std::vector<size_t> unit_dashes;
+    U32 text = preclean(L, ascii_digits(text0), L.code == "en" ? &unit_dashes : nullptr);
     std::vector<Span> ms;
     // _gather priorities (normalize.py:734): only the ported matchers fire; their priority numbers are kept
     if (L.code == "en") {
       m_english_clock(L, text, 7, &ms);
+      m_english_units(L, text, unit_dashes, 15, &ms);
       m_english_ordinal(L, text, 20, &ms);
     }
     m_num_range(L, text, 25, &ms);

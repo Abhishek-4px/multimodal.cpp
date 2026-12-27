@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <stdexcept>
 #include <string>
@@ -70,6 +71,8 @@ GenerationResult generate(const Model& model, const Precision& precision, int po
                           // Images only: how many to make. Each goes to its numbered_output().
                           int count = 1,
                           // Set when `port` is a `multimodal serve` and not a runner.
-                          const ServeTarget* server = nullptr);
+                          const ServeTarget* server = nullptr,
+                          // Keep one truncation notice per input when the command retries.
+                          std::set<std::string>* warned_wavs = nullptr);
 
 }  // namespace mm

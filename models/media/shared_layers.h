@@ -11,6 +11,7 @@
 #include <memory>
 #include <span>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace vc::media {
@@ -25,7 +26,11 @@ class SharedLayers {
     int first, last;
   };
 
-  static bool supported(ggml_backend* backend) { return is_recent_radeon(ggml_backend_get_device(backend)) && part_of(backend); }
+  static bool supported(ggml_backend* backend) {
+    return is_recent_radeon(ggml_backend_get_device(backend)) && supports_sections(backend);
+  }
+
+  static bool supports_sections(ggml_backend* backend) { return part_of(backend) != nullptr; }
 
   // Evenly spread over `count` layers, away from both ends.
   static std::vector<int> positions(int shared, int count) {
@@ -37,7 +42,8 @@ class SharedLayers {
   // layers[i] points to the fields that hold the host tensors of layer i, the same types and sizes in every layer. They get
   // the card's tensors instead. copies: a second backend of the same card to reuse, or null to make one.
   SharedLayers(ggml_backend* backend, std::vector<std::vector<ggml_tensor**>> layers, ggml_backend* copies = nullptr)
-      : backend_(backend), part_(part_of(backend)), copies_(copies) {
+      : backend_(backend), part_(part_of(backend)), copies_(copies),
+        join_(is_recent_radeon(ggml_backend_get_device(backend))) {
     auto* device = ggml_backend_get_device(backend);
     if (!copies) {
       own_copies_.reset(ggml_backend_dev_init(device, nullptr));
@@ -49,19 +55,24 @@ class SharedLayers {
       throw std::runtime_error("no memory on the device for a second queue");
     card_.reset(ggml_init({layers.size() * layers.front().size() * ggml_tensor_overhead(), nullptr, true}));
     if (!card_) throw std::runtime_error("shared layers: out of memory");
-    // in the order of host memory, so that a layer goes over as one copy
-    for (auto& layer : layers) std::sort(layer.begin(), layer.end(), [](auto** a, auto** b) { return (*a)->data < (*b)->data; });
+    // Registered Radeon weights share a host allocation and can be coalesced in address order.
+    // CUDA host buffers can span separate allocations. Pair their tensors by field instead.
+    if (join_)
+      for (auto& layer : layers)
+        std::sort(layer.begin(), layer.end(), [](auto** a, auto** b) { return (*a)->data < (*b)->data; });
     std::vector<ggml_tensor*> place;
     for (auto** field : layers.front()) place.push_back(ggml_dup_tensor(card_.get(), *field));
     buffer_.reset(ggml_backend_alloc_ctx_tensors(card_.get(), backend));
     if (!buffer_) throw std::runtime_error("shared layers do not fit on the device");
     ggml_backend_buffer_set_usage(buffer_.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
     for (const auto& layer : layers) {
+      if (layer.size() != place.size()) throw std::runtime_error("shared layer field count does not match the slot");
       auto& uploads = layers_.emplace_back();
       for (size_t i = 0; i < layer.size(); ++i) {
         auto*& field = *layer[i];
-        if (layer.size() != place.size() || !ggml_are_same_shape(field, place[i]) || field->type != place[i]->type)
-          throw std::runtime_error("shared layers must have one type and size");
+        if (!ggml_are_same_shape(field, place[i]) || field->type != place[i]->type)
+          throw std::runtime_error("shared layers must have one type and size: " + std::string(field->name) +
+                                   " is incompatible with slot field " + std::string(place[i]->name));
         auto* tensor = &layer == &layers.front() ? place[i] : ggml_dup_tensor(card_.get(), field);
         tensor->buffer = place[i]->buffer;
         tensor->data = place[i]->data;
@@ -117,7 +128,7 @@ class SharedLayers {
     return registry ? reinterpret_cast<Part>(ggml_backend_reg_get_proc_address(registry, "ggml_backend_graph_compute_part")) : nullptr;
   }
   void copy(size_t layer) {
-    upload_async(copies_, layers_[layer], true);
+    upload_async(copies_, layers_[layer], join_);
     ggml_backend_event_record(copied_.get(), copies_);
     present_ = int(layer);
   }
@@ -132,6 +143,7 @@ class SharedLayers {
   Part part_;
   std::unique_ptr<ggml_backend, Free> own_copies_;
   ggml_backend* copies_;
+  bool join_;
   std::unique_ptr<ggml_backend_event, Free> copied_, used_;
   std::unique_ptr<ggml_context, Free> card_;
   std::unique_ptr<ggml_backend_buffer, Free> buffer_;

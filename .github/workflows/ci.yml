@@ -241,8 +241,20 @@ jobs:
             git -C build/ggml-source apply "$PWD/tools/ggml_metal_on_demand.patch" "$PWD/tools/ggml_metal_report_failure.patch"
           fi
           if [[ $RUNNER_OS == Windows ]]; then git -C build/ggml-source apply "$PWD/tools/ggml_windows_stack_align.patch"; fi
-          cmake -S build/ggml-source -B build/ggml-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
-            ${{ matrix.ggml_options }} -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF
+          configure=(-S build/ggml-source -B build/ggml-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+            ${{ matrix.ggml_options }} -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF)
+          if [[ $RUNNER_OS == Windows ]]; then
+            if ! cmake "${configure[@]}" 2>&1 | tee build/ggml-configure.log; then
+              # The pinned ggml source downloads the LLVM OpenMP license at this line.
+              grep -Fq 'CMake Error at src/CMakeLists.txt:306 (file):' build/ggml-configure.log || exit 1
+              grep -Fq 'status: [22;"HTTP response code said error"]' build/ggml-configure.log || exit 1
+              echo 'Retrying the shared ggml configure after the LLVM OpenMP license HTTP failure'
+              sleep 2
+              cmake "${configure[@]}"
+            fi
+          else
+            cmake "${configure[@]}"
+          fi
           cmake --build build/ggml-build --parallel ${{ matrix.jobs }}
           cmake --install build/ggml-build --prefix "$PWD/build/ggml-sdk"
       - name: Configure and build the Cohere runner

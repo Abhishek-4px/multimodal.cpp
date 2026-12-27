@@ -96,8 +96,6 @@ GAPS = {
 
 
 
-    ("android-arm64", "qwen-image-2.1-turbo", "bf16"),
-    ("android-arm64", "qwen-image-2.1-turbo", "f16"),
 
 
 

@@ -578,6 +578,29 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
           ? inputs_hint(*model) : params_hint(*model);
       throw CliError(1, error, hint);
     }
+    // Only a definite answer from the exact fresh local runner can refuse an edit. An attached or already running
+    // runner, a phone, and old/custom runners with no recognized answer keep their existing request path.
+    if ((model->id == "ltx-2.5-distilled" || model->id == "ltx-2.5-dev") && task == "retake" && !server && !started_before && device.phone.empty()) {
+      bool unsupported = false;
+      try {
+        RunOptions probe;
+        probe.backend = device.backend;
+        probe.cancelled = interrupted;
+        const auto model_files = needs_conversion(*model, precision) ? converted_dir(home, *model, precision) : files_dir;
+        const auto config = runner_config(*model, precision, device.backend, model_files);
+        if (config.at("models").at(0).value("backend", "") == "edge-ltx") {
+          probe.environment = runner_environment(precision, device.backend, model_files);
+          probe.environment["ED_BACKEND"] = device.backend == "rocm" ? "ROCm" + std::to_string(device.index) : device.backend;
+          const auto answer = probe_runner(precision.runner, probe, std::chrono::seconds(2));
+          if (answer.code == 0) {
+            const auto capability = json::parse(answer.output, nullptr, false);
+            unsupported = capability.is_object() && capability.value("schema", "") == "multimodal.edge-ltx-retake.v1" &&
+                          capability.contains("supported") && capability["supported"].is_boolean() && !capability["supported"].get<bool>();
+          }
+        }
+      } catch (const std::exception&) { /* An unavailable or unrecognized probe is not a negative answer. */ }
+      if (unsupported) throw CliError(1, "this build of the video engine cannot edit videos", "use a runner that supports LTX video editing");
+    }
     if (model->kind == "transcription" && inputs.empty()) {
       throw CliError(1, model->id + " needs an audio input", "pass an audio file after the model name");
     }
@@ -780,6 +803,12 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   if (server && show_stages) std::cerr << "using    multimodal serve at " << address << '\n';
   const auto device_detail = label + " on " + device.label;
   // Starts this command's own model runner, unless one is kept from the recording before.
+  // --offload auto is worth naming in an out-of-memory hint only when the command did not set --offload and auto would
+  // add offload to this run.
+  const auto offload_untried = [&] {
+    return options.offload.empty() &&
+           offload_auto_applies(runner_config(*model, precision, device.backend, model_files), device);
+  };
   RunOptions run;
   fs::path path;
   const auto load = [&] {
@@ -817,6 +846,9 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
       clear_loading();
       if (!device.phone.empty())
         if (auto memory = phone_memory_error(error, *model, precision, files_dir, model->id)) throw *memory;
+      if (error.load_failure == RunnerError::LoadFailure::out_of_memory && error.hint == device_memory_hint &&
+          offload_untried())
+        throw RunnerError(error.what(), error.log_path, device_memory_offload_hint, error.load_failure);
       throw;
     } catch (...) {
       clear_loading();
@@ -932,11 +964,12 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
     length << std::fixed << std::setprecision(1) << bytes / 2.0 / result.sample_rate << " s";
     result.summary = length.str();
   };
+  std::set<std::string> warned_wavs;
   const auto request = [&] {
     if (live) return speak();
     result = generate(*model, precision, server ? *server : runner.port, params, inputs, prompt, task, output,
                       options.stream, options.json, options.verbose, progress, interrupted, audio_tap,
-                      options.count, server ? &target : nullptr);
+                      options.count, server ? &target : nullptr, &warned_wavs);
   };
   for (;;) {
     if (!server) {
@@ -981,9 +1014,9 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
       const auto* response_error = dynamic_cast<const RunnerResponseError*>(&ex);
       const bool invalid_input = response_error && (response_error->status == 400 || response_error->status == 422);
       const auto* load_error = dynamic_cast<const RunnerError*>(&ex);  // the runner that should repeat the clip did not start
-      const auto failure = interrupted() || invalid_input ? std::nullopt
-                           : load_error                   ? std::optional(*load_error)
-                                                          : runner_request_failure(runner, id, connection_lost);
+      auto failure = interrupted() || invalid_input ? std::nullopt
+                     : load_error                   ? std::optional(*load_error)
+                                                    : runner_request_failure(runner, id, connection_lost);
       if (!kept || !invalid_input || interrupted()) stop_runner(runner);
       if (interrupted()) {
         diagnostic("interrupted", "run the command again to retry");
@@ -996,6 +1029,7 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
             return 4;  // out of memory: the same exit code as a model that cannot load
           }
         }
+        if (failure->hint == device_memory_hint && offload_untried()) failure->hint = device_memory_offload_hint;
         diagnostic(failure->what(), failure->hint, failure->log_path);
         return 5;
       }
@@ -1018,9 +1052,12 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
       std::string message = ex.what();
       if (!invalid_input && runner_out_of_memory(runner.log_path)) {
         if (message.find("memory") == std::string::npos) message += ": out of memory";
+        const bool offload = offload_untried();
         hint = model->params.contains("output_resolution") && inputs.contains("image")
-                 ? "use fewer pictures, or add --set output_resolution=768"
-                 : "free memory, or choose a smaller precision, size or length";
+                 ? offload ? "use fewer pictures, add --set output_resolution=768, or add --offload auto"
+                           : "use fewer pictures, or add --set output_resolution=768"
+                 : offload ? "free memory, choose a smaller precision, size or length, or add --offload auto"
+                           : "free memory, or choose a smaller precision, size or length";
       }
       // A rejected request is not a runner failure: keep its error and hint last on stderr, without the log tail.
       diagnostic(message, hint, invalid_input ? fs::path{} : runner.log_path);

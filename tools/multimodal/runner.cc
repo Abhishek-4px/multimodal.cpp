@@ -155,6 +155,26 @@ void use_bundled_runtimes(RunOptions& options) {
     }
 }
 
+// Both the normal model runner and its no-model-load probes must see the same bundled libraries and defaults.
+RunOptions runner_launch_options(const fs::path& binary, const std::string& runner, const RunOptions& options) {
+    auto result = options;
+    use_bundled_runtimes(result);
+#if defined(_WIN32)
+    use_bundled_dlls(binary, result);
+#endif
+    // CPU runners get a short OpenMP spin unless the user chose a wait setting.
+#if defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__)
+    if (options.backend == "cpu" && !std::getenv("GOMP_SPINCOUNT") && !std::getenv("OMP_WAIT_POLICY")) {
+        result.environment.emplace("GOMP_SPINCOUNT", "1000");
+    }
+#endif
+    result.environment["ED_LTX_STUCK_EXIT"] = std::to_string(runner_stuck_exit);
+    if (runner == "gguf-asr" && options.backend == "cuda") {
+        result.environment["GGML_CUDA_MMQ_PREC"] = "q8";
+    }
+    return result;
+}
+
 fs::path cache_home() {
     if (auto home = env_path("MULTIMODAL_HOME"); !home.empty()) return home;
 #if defined(_WIN32)
@@ -293,7 +313,7 @@ RunnerError describe_failure(const fs::path& log, std::string_view model, bool l
     } else if (mentions(text, "unsupported type combination")) {
         hint = "the runner crashed while converting weight tensors; try the default precision or --device cpu";
     } else if (oom) {
-        hint = "free device memory, for example by unloading idle models, or choose a smaller precision";
+        hint = device_memory_hint;
     } else if (exit_detail.starts_with(" (signal ") || exit_detail.starts_with(" (Windows exception ")) {
         hint = "the runner crashed" + std::string(exit_detail) + "; see the runner log for the failing backend operation";
     } else {
@@ -694,6 +714,14 @@ fs::path runner_binary(const std::string& runner, const std::string& backend) {
     return env_path("MULTIMODAL_RUNNER_DIR").empty() || fs::is_regular_file(legacy) ? legacy : dir / binary;
 }
 
+ToolResult probe_runner(const std::string& runner, const RunOptions& options, std::chrono::seconds timeout) {
+    const auto binary = runner_binary(runner, options.backend);
+    if (!fs::is_regular_file(binary)) return {};
+    const auto launch = runner_launch_options(binary, runner, options);
+    return run_tool({path_arg(binary), "--edge-ltx-retake-capability"}, timeout, launch.environment,
+                    [&] { return !options.cancelled || !options.cancelled(); });
+}
+
 bool cpu_can_run(const std::string& runner, const std::string& backend) {
 #if defined(__linux__) && defined(__aarch64__) && !defined(__ANDROID__)
     std::error_code error;
@@ -805,22 +833,7 @@ RunnerHandle start_runner(const std::string& runner, const fs::path& config, con
         verbose_line(out.str());
     }
     handle.process_ = std::make_unique<RunnerHandle::Process>();
-    auto launch_options = options;
-    use_bundled_runtimes(launch_options);
-#if defined(_WIN32)
-    use_bundled_dlls(binary, launch_options);
-#endif
-    // OpenMP threads spin while they wait for each other. GCC's default spins so long that one busy logical CPU made
-    // a transcription several times slower, so CPU runners get a short spin unless the user chose a wait setting.
-#if defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__)
-    if (options.backend == "cpu" && !std::getenv("GOMP_SPINCOUNT") && !std::getenv("OMP_WAIT_POLICY")) {
-        launch_options.environment.emplace("GOMP_SPINCOUNT", "1000");
-    }
-#endif
-    launch_options.environment["ED_LTX_STUCK_EXIT"] = std::to_string(runner_stuck_exit);
-    if (runner == "gguf-asr" && options.backend == "cuda") {
-        launch_options.environment["GGML_CUDA_MMQ_PREC"] = "q8";
-    }
+    auto launch_options = runner_launch_options(binary, runner, options);
     handle.process_->launch(args, binary, handle.log_path, launch_options);
     if (options.verbose) handle.process_->log_follower = StopThread(follow_log, handle.log_path);
 

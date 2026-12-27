@@ -41,6 +41,12 @@ struct RunnerError : std::runtime_error {
     LoadFailure load_failure;
 };
 
+// The hint for a runner that ran out of device memory. The CLI adds "--offload auto" when the model takes that option.
+inline constexpr const char* device_memory_hint =
+    "free device memory, for example by unloading idle models, or choose a smaller precision";
+inline constexpr const char* device_memory_offload_hint =
+    "free device memory, for example by unloading idle models, choose a smaller precision, or add --offload auto";
+
 // A runner in another process space (the iPhone runner app), reached through a local port.
 struct RemoteRunner {
     virtual ~RemoteRunner() = default;
@@ -123,6 +129,9 @@ struct ToolResult {
 // `wanted` is asked meanwhile: once it says no, the helper is stopped.
 ToolResult run_tool(const std::vector<std::string>& args, std::chrono::seconds timeout,
                     const std::map<std::string, std::string>& environment = {}, const std::function<bool()>& wanted = {});
+// Uses the selected runner's normal bundled-runtime environment. A timeout can add up to the process stop grace
+// (currently 3 seconds on Windows and POSIX). Forced process cleanup can wait indefinitely, so this is not a hard bound.
+ToolResult probe_runner(const std::string& runner, const RunOptions& options, std::chrono::seconds timeout);
 // Runs a helper on the user's terminal. `input` goes to its stdin first; later lines typed by the user follow.
 int run_tool_interactive(const std::vector<std::string>& args, const std::string& input,
                          const std::map<std::string, std::string>& environment = {});

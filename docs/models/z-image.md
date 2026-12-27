@@ -147,6 +147,6 @@ multimodal run z-image 'A red fox in fresh snow at sunrise' --size 512x512 -o fo
 - On a Windows CPU a 512x512 picture peaks at about 25 GiB of resident memory with `bf16` and `f16`, 24 GiB with `q8_0` and
   20 GiB with `q4_k` (the server's peak working set, measured on a 32 GB machine).
 - On Windows, use `--device cpu` for `f32`. The CUDA package includes that CPU runner. On a Mac, `f32` runs on Metal
-  by streaming. `f32` needs more than 24 GB on an NVIDIA GPU.
+  by streaming. On Linux x86-64, a 24 GB RTX 4090 runs `f32` at 1024x1024 with `--offload auto` or `--offload 16GB`.
   With the Linux x86-64 ROCm package on an RX 7900 XTX, use `--offload auto` for `f32`. Default F32 placement on that
   card needs more than 24 GB of GPU memory.
