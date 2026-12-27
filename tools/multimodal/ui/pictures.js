@@ -9,7 +9,7 @@ const STEP = 32, SECONDS = [1, 2, 3, 5, 10]; // the page's sides are multiples o
 const PIXELS = 160e6; // the most a video may have in all its frames
 const queue = [];
 // Keep only request settings and references to the already prepared Blobs in this tab.
-const failed = new WeakMap(), retrying = new WeakMap();
+const failed = new WeakMap(), retrying = new WeakMap(), revealRetry = new WeakSet();
 let now = null; // the one the model is working on
 // The queue lives in this page only, so the browser asks before a reload or a closed tab loses it.
 addEventListener("beforeunload", event => { if (now || queue.length) event.preventDefault(); });
@@ -247,6 +247,7 @@ async function work() {
   clearInterval(watch);
   now = null;
   drawQueue();
+  rememberRetryFocus(take, replay);
   if (take.done || failed.has(take)) redraw(take, take.done);
   if (S.kind === take.kind) drawBox();
   work();
@@ -321,6 +322,16 @@ function redraw(take, fresh) {
   retile(take);
   if (S.kind === take.kind && S.on === take.id) select(take, take.kind, fresh);
 }
+// A completed image can grow the stage after the focused tile was restored.
+function rememberRetryFocus(take, replay) {
+  if (replay && take.done && document.getElementById("t-" + take.id)?.contains(document.activeElement)) revealRetry.add(take);
+}
+function revealRetryFocus(take) {
+  requestAnimationFrame(() => {
+    const tile = document.getElementById("t-" + take.id), focused = document.activeElement;
+    if (current() === take && tile?.contains(focused)) focused.scrollIntoView({block: "nearest", inline: "nearest"});
+  });
+}
 let shown = "";
 export async function drawStage(fresh) {
   const take = current(), el = $("#stage"), url = shown, focus = el.contains(document.activeElement);
@@ -329,12 +340,16 @@ export async function drawStage(fresh) {
   else if (!take.done) el.innerHTML = `<div class="wait"><canvas width="${take.width}" height="${take.height}"></canvas><div><b data-of="${take.id}" role="status">${state(take)}</b>${waiting(take)}<button type="button" class="chip" data-tool="cancel">Cancel</button></div></div><p>${esc(take.text)}</p>`;
   else {
     const file = await soundOf(take).catch(() => null);
-    if (current() !== take) return;
-    if (!file) el.innerHTML = "<p>This one is no longer in the browser.</p>";
+    if (current() !== take) { revealRetry.delete(take); return; }
+    if (!file) { revealRetry.delete(take); el.innerHTML = "<p>This one is no longer in the browser.</p>"; }
     else {
       shown = URL.createObjectURL(file);
       el.innerHTML = take.kind === "video" ? `<video src="${shown}" controls loop playsinline></video>` : `<button type="button" data-tool="large" title="Full screen"><img src="${shown}" alt="${esc(take.text)}"></button>`;
       const film = $("video", el);
+      if (revealRetry.delete(take)) {
+        $("img", el)?.addEventListener("load", () => revealRetryFocus(take), {once: true});
+        revealRetryFocus(take);
+      }
       if (film) film.onerror = () => { el.innerHTML = "<p>This browser cannot play the video. Save the file instead.</p>"; };
       if (film && fresh && S.page === "video" && !micOpen()) film.play().catch(() => {});
     }
