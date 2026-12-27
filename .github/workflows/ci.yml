@@ -247,7 +247,7 @@ jobs:
             config=(-C Release)
             export PATH="$PWD/build/ggml-sdk/bin:$PATH"
           fi
-          ctest --test-dir build/cohere "${config[@]}" -R 'cohere|mm_ast|mm_ggml|mm_moonshine|mm_kitten_text_numbers|wespeaker' --no-tests=error --output-on-failure
+          ctest --test-dir build/cohere "${config[@]}" -R 'cohere|mm_ast|mm_ggml|mm_moonshine|mm_kitten_text_numbers|wespeaker|mm_sha256' --no-tests=error --output-on-failure
       - name: Compile the KittenTTS 2 engine on this ggml
         if: runner.os != 'Windows'
         run: |
