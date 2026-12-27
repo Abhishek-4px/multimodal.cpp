@@ -12,13 +12,14 @@
 namespace vc::qwen_native {
 
 // Thread safe. Callers share the result, so dropping an entry never frees a reference a running request uses.
-// shortcut: make() runs unlocked and is not joined, so requests that miss on one clip at the same time each encode it.
+// shortcut: make() runs unlocked and is not joined, so requests that miss on one clip at the same time each encode it
+// (as with one entry before); join them if the first use of a voice under load has to stall less.
 template <typename Encoded>
 class ReferenceCache {
  public:
   ReferenceCache(size_t max_entries, size_t max_samples) : max_entries_(max_entries), max_samples_(max_samples) {}
 
-  // The kept encoding of pcm, else make()'s. A null result (failed or cancelled encode) is not kept.
+  // The kept encoding of pcm, else make()'s. A null result (a failed encode) is not kept, so it is tried again.
   template <typename Make>
   std::shared_ptr<Encoded> get(const std::vector<float>& pcm, const Make& make) {
     {
