@@ -312,28 +312,6 @@ function Build-Package($Backend) {
         } else {
             [Console]::Error.WriteLine('nvidia-smi lists no NVIDIA GPU: building for the CPU.')
         }
-    } else {
-        # The driver first: an old one can fail the queries after it, which must not read as an old GPU.
-        $driver = @(Invoke-Program { & $nvidia.Source --query-gpu=driver_version --format=csv,noheader })
-        $driver = "$($driver | Select-Object -First 1)".Trim()
-        if ($LASTEXITCODE -or $driver -notmatch '^\d+\.') {
-            Stop-Build 'nvidia-smi could not report the NVIDIA driver version' `
-                'install or repair the NVIDIA driver (580 or newer), then run the line again'
-        }
-        $oldDriver = [int]$driver.Split('.')[0] -lt 580
-        if (-not $oldDriver) {
-            $capabilities = @(Invoke-Program { & $nvidia.Source --query-gpu=compute_cap --format=csv,noheader } |
-                ForEach-Object { "$_".Trim() -replace '\.' } | Where-Object { $_ -match '^\d+$' })
-            if ($LASTEXITCODE -or -not $capabilities) {
-                Stop-Build 'nvidia-smi could not report what the NVIDIA GPU supports' `
-                    'install or repair the NVIDIA driver (580 or newer), then run the line again'
-            }
-            $architectures = @($capabilities | Where-Object { [int]$_ -ge 75 } | Sort-Object -Unique)
-            if (-not $architectures) {
-                [Console]::Error.WriteLine('CUDA 13 needs an RTX 20-series GPU or newer: building for the CPU.')
-                $Backend = 'cpu'
-            }
-        }
     }
     $git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $git) { $missing.Add('winget install --id Git.Git -e') }
@@ -386,6 +364,33 @@ function Build-Package($Backend) {
         if ($Backend -eq 'cuda' -and -not $names.Cuda) {
             [Console]::Error.WriteLine("There is no CUDA build of $($wanted -join ', ') for Windows: building for the CPU.")
             $Backend = 'cpu'
+        }
+    }
+    if ($Backend -eq 'cuda' -and $listed) {
+        # Query the driver only after selecting the runners. An old driver can fail the capability query.
+        $driver = @(Invoke-Program { & $nvidia.Source --query-gpu=driver_version --format=csv,noheader })
+        $driver = "$($driver | Select-Object -First 1)".Trim()
+        if ($LASTEXITCODE -or $driver -notmatch '^\d+\.') {
+            Stop-Build 'nvidia-smi could not report the NVIDIA driver version' `
+                'install or repair the NVIDIA driver (580 or newer), then run the line again'
+        }
+        $oldDriver = [int]$driver.Split('.')[0] -lt 580
+        if (-not $oldDriver) {
+            $capabilities = @(Invoke-Program { & $nvidia.Source --query-gpu=compute_cap --format=csv,noheader } |
+                ForEach-Object { "$_".Trim() -replace '\.' } | Where-Object { $_ -match '^\d+$' })
+            if ($LASTEXITCODE -or -not $capabilities) {
+                Stop-Build 'nvidia-smi could not report what the NVIDIA GPU supports' `
+                    'install or repair the NVIDIA driver (580 or newer), then run the line again'
+            }
+            $architectures = @($capabilities | Where-Object { [int]$_ -ge 75 } | Sort-Object -Unique)
+            if (-not $architectures) {
+                [Console]::Error.WriteLine('CUDA 13 needs an RTX 20-series GPU or newer: building for the CPU.')
+                $Backend = 'cpu'
+                if ($git -and $python) {
+                    $names = Get-OnlyRunners $source $Backend
+                    $wanted = $names.Wanted
+                }
+            }
         }
     }
     $cuda = $null

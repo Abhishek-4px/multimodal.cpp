@@ -57,6 +57,10 @@
       ],
       "default": "flash",
       "server": "control.attention"
+    },
+    "apple_cpu_sgemm": {
+      "type": "bool",
+      "server": "control.apple_cpu_sgemm"
     }
   },
   "outputs": {

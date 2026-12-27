@@ -7,6 +7,7 @@
 #include <functional>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <vector>
 
@@ -1042,6 +1043,39 @@ static void subtitle_test() {
   CHECK(!lines({{0, 9, std::string(200, '\xe4')}}).empty());
 }
 
+static void speech_finder_limits_test() {
+  const auto normal = vc::SpeechFinder::limits();
+  const auto explicit_default = vc::SpeechFinder::limits(0.5f);
+  CHECK(normal.start == 0.5f && normal.end == 0.35f);
+  CHECK(explicit_default.start == normal.start && explicit_default.end == normal.end);
+  const auto changed = vc::SpeechFinder::limits(0.7f);
+  CHECK(changed.start == 0.7f && changed.end == 0.7f - 0.15f);
+  CHECK(vc::SpeechFinder::valid_threshold(0));
+  CHECK(!vc::SpeechFinder::valid_threshold(-0.01));
+  CHECK(vc::SpeechFinder::limits(0.1f).end == 0.05f);
+  CHECK(vc::SpeechFinder::limits(0.f).end == 0.f);
+  CHECK(vc::SpeechFinder::valid_threshold(1));
+  CHECK(!vc::SpeechFinder::valid_threshold(1.01));
+  CHECK(!vc::SpeechFinder::valid_threshold(std::numeric_limits<double>::infinity()));
+  CHECK(!vc::SpeechFinder::valid_threshold(std::numeric_limits<double>::quiet_NaN()));
+  vc::VoiceDetector detector;
+  vc::SpeechFinder base(detector, 512), explicit_base(detector, 512, 0.5f), high(detector, 512, 0.7f);
+  for (int i = 0; i < 8; ++i) {
+    CHECK(base.next_probability(0.6f) == explicit_base.next_probability(0.6f));
+    CHECK(high.next_probability(0.6f) == vc::SpeechFinder::Change::kNone);
+  }
+  CHECK(base.speaking() && explicit_base.speaking() && !high.speaking());
+  CHECK(base.next_probability(0.4f) == vc::SpeechFinder::Change::kNone);  // hysteresis holds
+  CHECK(base.next_probability(0.2f) == vc::SpeechFinder::Change::kNone);
+  CHECK(base.next_probability(0.2f) == vc::SpeechFinder::Change::kEnded);
+  vc::SpeechFinder low(detector, 512, 0.1f);
+  for (int i = 0; i < 8; ++i) low.next_probability(0.12f);
+  CHECK(low.speaking());
+  CHECK(low.next_probability(0.08f) == vc::SpeechFinder::Change::kNone);
+  CHECK(low.next_probability(0.04f) == vc::SpeechFinder::Change::kNone);
+  CHECK(low.next_probability(0.04f) == vc::SpeechFinder::Change::kEnded);
+}
+
 // The expected times are silero-vad's get_speech_timestamps_from_probs(..., return_seconds=True) on the same values.
 static void speech_timestamps_test() {
   const auto times = [](const std::vector<std::pair<int, float>>& runs) {
@@ -1075,7 +1109,32 @@ static void joint_test() {
 
 // A model that revises its guesses: the deltas of the Realtime API only ever add, between whole characters.
 static void realtime_test() {
+  using json = vc::json;
   vc::Realtime session("a", "");
+  const auto update = [](json turns, const char* language = "en") {
+    return json{{"audio", {{"input", {{"transcription", {{"language", language}}}, {"turn_detection", std::move(turns)}}}}}};
+  };
+  const auto turn = [&] { return session.session()["audio"]["input"]["turn_detection"]; };
+  CHECK(!session.config().contains("vad_threshold") && !turn().contains("threshold"));
+  CHECK(!session.update(update({{"type", "server_vad"}, {"threshold", 0.25}})));
+  CHECK(turn()["threshold"] == 0.25 && session.config()["vad_threshold"] == 0.25);
+  const auto before = session.session();
+  for (const json& invalid : {json("bad"), json(nullptr), json(-0.01), json(1.01),
+                             json(std::numeric_limits<double>::infinity()), json(std::numeric_limits<double>::quiet_NaN())}) {
+    const auto error = session.update(update({{"threshold", invalid}}, "fr"));
+    CHECK(error.param == "session.audio.input.turn_detection.threshold");
+    CHECK(session.session() == before && session.config()["vad_threshold"] == 0.25);
+  }
+  CHECK(!session.update({{"audio", {{"input", {{"transcription", {{"prompt", "kept"}}}}}}}}));
+  CHECK(turn()["threshold"] == 0.25 && session.config()["vad_threshold"] == 0.25);
+  CHECK(!session.update(update(nullptr)) && turn().is_null() && !session.config().contains("vad_threshold"));
+  CHECK(!session.update(update({{"type", "server_vad"}})));
+  CHECK(!turn().contains("threshold") && !session.config().contains("vad_threshold"));
+  CHECK(!session.update(update({{"threshold", 0}})));
+  CHECK(turn()["threshold"] == 0 && session.config()["vad_threshold"] == 0);
+  CHECK(!session.update(update({{"threshold", 1}})));
+  CHECK(turn()["threshold"] == 1 && session.config()["vad_threshold"] == 1);
+  CHECK(!session.update(update({{"type", "server_vad"}})) && !session.config().contains("vad_threshold"));
   const auto told = [&](const std::string& text) {
     std::string deltas;
     for (const auto& event : session.events({{"type", "transcript.text.snapshot"}, {"text", text}, {"snapshot", 1}}))
@@ -1118,6 +1177,7 @@ int main() {
   media_reply_test();
   client_json_test();
   joint_test();
+  speech_finder_limits_test();
   speech_timestamps_test();
   subtitle_test();
 #ifdef MM_TEST_EDGE_MP4

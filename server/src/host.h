@@ -87,6 +87,7 @@ struct AsrParams {
   double source_duration_s = 0.0;
   int beam_size = 0;
   std::optional<bool> vad;
+  std::optional<float> vad_threshold;  // generic Silero speech detection, only when vad is enabled
   std::vector<AudioPiece> speech;  // with vad: the parts of the recording that the model hears
   std::shared_ptr<const VoiceDetector> detector;  // with vad in a live session: finds them while the audio comes
   size_t pause = 0;                               // and how many samples without speech end one
@@ -150,7 +151,10 @@ class Backend {
 };
 
 std::unique_ptr<Backend> make_backend(const std::string& name, const json& cfg, std::string* err);
+// A no-model-load answer from this executable's compiled Edge-dit SDK, or unknown when it has no Edge backend.
+std::optional<bool> edge_ltx_retake_capability();
 #ifdef MM_EDGE_WAN
+bool edge_ltx_retake_compiled();
 std::unique_ptr<Backend> make_edge_wan_backend(const std::string& name, const json& cfg, std::string* err);
 #endif
 #ifdef MM_QWEN_IMAGE_21

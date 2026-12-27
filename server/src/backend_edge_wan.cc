@@ -797,6 +797,14 @@ class EdgeVideoBackend final : public Backend {
 
 }  // namespace
 
+bool edge_ltx_retake_compiled() {
+#ifdef ED_VIDEO_RETAKE
+  return true;
+#else
+  return false;
+#endif
+}
+
 std::unique_ptr<Backend> make_edge_wan_backend(const std::string& name, const json& cfg, std::string* error) {
   try {
     return std::make_unique<EdgeVideoBackend>(name, cfg);

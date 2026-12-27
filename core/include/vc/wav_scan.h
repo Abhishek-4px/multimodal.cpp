@@ -17,6 +17,7 @@
 typedef struct {
   int format, channels, bits, rate;  // format: 1 integer PCM, 3 IEEE float
   size_t data, data_bytes;           // the samples are [data, data + data_bytes) of the input
+  int data_truncated;                // a finite data chunk extends past the input
 } vc_wav;
 
 typedef enum { VC_WAV_OK, VC_WAV_NOT_WAV, VC_WAV_ENCODING, VC_WAV_SAMPLE_SIZE, VC_WAV_NO_DATA } vc_wav_status;
@@ -50,12 +51,13 @@ static inline vc_wav_status vc_wav_scan(const unsigned char* d, size_t size, vc_
       w->bits = vc_le16(d + body + 14);
       if (w->format == 0xFFFE && len >= 40 && size - body >= 26) w->format = vc_le16(d + body + 24);  // EXTENSIBLE
     } else if (vc_tag(d + p, "data")) {
-      if (len == 0xFFFFFFFFu || len > size - body) len = size - body;  // streaming / truncated
       if (w->channels <= 0 || w->rate <= 0 || !(w->format == 1 || w->format == 3)) return VC_WAV_ENCODING;
       // Only the whole-byte sizes vc_wav_sample reads (libFuzzer found 12- and 20-bit PCM read past the buffer).
       if (w->format == 3 ? w->bits != 32 : (w->bits != 8 && w->bits != 16 && w->bits != 24 && w->bits != 32))
         return VC_WAV_SAMPLE_SIZE;
       w->data = body;
+      w->data_truncated = len != 0xFFFFFFFFu && len > size - body;
+      if (len == 0xFFFFFFFFu || len > size - body) len = size - body;  // streaming / truncated
       w->data_bytes = len;
       return VC_WAV_OK;
     }

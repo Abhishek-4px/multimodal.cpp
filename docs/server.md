@@ -147,7 +147,7 @@ curl -fsS http://127.0.0.1:8000/v1/audio/speech \
 
 Send multipart `file` and `model`. Optional fields are `language`, `prompt`, `temperature` (0–1), `stream` and a model-specific JSON object in `control`. `response_format` accepts `json` (default), `text`, `verbose_json`, `srt` and `vtt`, and `rttm` for who speaks when. Subtitles (`srt`, `vtt`) have lines of one or two rows that fit on a screen. Most models time only whole sentences or longer passages, so a line inside one is timed by the pauses in the recording and the length of its text, and can be off by about a second. With `verbose_json`, request supported word or segment timestamps using `timestamp_granularities[]`. With word timestamps, `srt` and `vtt` have one cue per word if the model returns word times. `diarizer=nemotron-3-diarization` adds who spoke, with models whose settings list it: `json` and `verbose_json` carry `speaker` in each of `segments`, `text` has a line per turn, `srt` and `vtt` start each cue with the speaker, and `rttm` has a line for each of `segments`. It needs a whole recording, so no `stream`, and the server's platform must be one the diarization model runs on. The bundled FFmpeg decodes compressed audio. A recording can be up to 4 hours long and 256 MiB large, or 25 MiB when the server listens on a network address.
 
-`vad=true` finds the parts of the recording with speech and gives the model only those, so that it makes up fewer words for silence and noise. Times still count from the start of the recording, and one without speech gets an empty text. Pauses of less than two seconds stay in. It works with every speech recognition model. Models that take live audio can also use it [turn by turn](#websocket-speech-and-live-transcription).
+`vad=true` finds the parts of the recording with speech and gives the model only those, so that it makes up fewer words for silence and noise. Times still count from the start of the recording, and one without speech gets an empty text. Pauses of less than two seconds stay in. It works with every speech recognition model. Models that take live audio can also use it [turn by turn](#websocket-speech-and-live-transcription). With `vad=true`, `vad_threshold` sets the speech threshold from 0 to 1 (default 0.5). WeSpeaker keeps its own detector settings.
 
 A model that reports who spoke returns one segment per speaker turn with a `speaker` field. With `stream=true` it sends each turn as a `transcript.text.segment` event instead of text deltas. If its `control` asks for frame probabilities, they come in a top-level `frame_probabilities` field of `verbose_json`, or of the stream's final event.
 
@@ -207,7 +207,7 @@ Use a WebSocket client and wait for `session.created` before sending input.
 
 A live transcription can go on for hours. If the model takes a limited length of audio at once, such as 60 seconds, the server moves on to the next part at a quiet moment and returns one text. A model that writes only at the end of a part gets parts of at most 20 seconds, so its words appear sooner, or 30 seconds while it is behind the speaker. You can send audio faster than it was spoken, up to 10 minutes ahead of the model.
 
-For a voice assistant, add `"vad":true` to the session. The server then finds the turns in the audio, and the model hears nothing in between, so it makes up fewer words for silence and noise. A turn ends after a pause of 0.7 seconds, and its text comes right away. Set another pause with `silence_ms`, from 200 to 5000. The session gets three more events, with times from the start of the session:
+For a voice assistant, add `"vad":true` to the session. The server then finds the turns in the audio, and the model hears nothing in between, so it makes up fewer words for silence and noise. A turn ends after a pause of 0.7 seconds, and its text comes right away. Set another pause with `silence_ms`, from 200 to 5000. Set the speech threshold with `vad_threshold`. The session gets three more events, with times from the start of the session:
 
 ```text
 {"type":"input_audio.speech_started","audio_start_ms":2608}
@@ -253,20 +253,20 @@ with client.realtime.connect(extra_query={"intent": "transcription"}) as connect
             raise SystemExit(event.error.message)
 ```
 
-`"turn_detection": None` means that the client ends each turn with a commit. Leave it out for server VAD, the default: the server ends a turn at a pause and sends its text, so a client that streams a microphone only reads events.
+`"turn_detection": null` means that the client ends each turn with a commit. Leave it out for server VAD, the default: the server ends a turn at a pause and sends its text, so a client that streams a microphone only reads events. A new `turn_detection` object resets any omitted threshold and silence duration to their defaults.
 
 The server takes these events:
 
 | Event | What you can set |
 |---|---|
-| `session.update` | `session.type` `"transcription"`. In `audio.input`: `transcription` with `model`, `language` and `prompt`; `turn_detection` `server_vad` with `silence_duration_ms` from 200 to 5000 (default 500), or `null`; `format` `audio/pcm` at 24000 Hz. Send it before audio, or after a commit. |
+| `session.update` | `session.type` `"transcription"`. In `audio.input`: `transcription` with `model`, `language` and `prompt`; `turn_detection` `server_vad` with `silence_duration_ms` from 200 to 5000 (default 500) and `threshold` from 0 to 1 (default 0.5), or `null`; `format` `audio/pcm` at 24000 Hz. Send it before audio, or after a commit. |
 | `input_audio_buffer.append` | `audio`: 16-bit mono PCM at 24 kHz in base64, at most 8 MiB in one event |
 | `input_audio_buffer.commit` | ends the turn |
 | `input_audio_buffer.clear` | drops the audio of the turn |
 
 It sends `session.created`, `session.updated`, `input_audio_buffer.speech_started`, `speech_stopped`, `committed` and `cleared`, `conversation.item.input_audio_transcription.delta`, `completed` and `failed`, and `error`. A model that writes while it hears sends `delta` events during the turn; other models send the text when the turn ends. A delta cannot take a word back, so if a model changes one, the transcript in `completed` is the right one.
 
-Any other event, such as `response.create`, gets an `error` with the code `unsupported_event`, and the session goes on. There are no conversation sessions, `semantic_vad`, G.711 audio or log probabilities. `noise_reduction`, `threshold`, `prefix_padding_ms` and `include` are accepted and change nothing.
+Any other event, such as `response.create`, gets an `error` with the code `unsupported_event`, and the session goes on. There are no conversation sessions, `semantic_vad`, G.711 audio or log probabilities. `noise_reduction`, `prefix_padding_ms` and `include` are accepted and change nothing.
 
 ## Errors
 
