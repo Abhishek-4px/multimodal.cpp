@@ -1,6 +1,6 @@
 // The page of `multimodal serve`. Settings are drawn from the model catalog, so a new model needs no code here.
 import {again, correct, drawDrop, drawPaper, followText, history, micOpen, record, save, saveMenu, transcriptCommand, transcriptLine, useFiles} from "./transcribe.js";
-import {PICTURES, cancelAll, create, drawRefs, drawShapes, drawStage, drawTiles, pickModel, pickSize, pictureCommand, pictureFacts, pictureTools, takeFiles, unref, usePicture} from "./pictures.js";
+import {PICTURES, cancelAll, create, drawRefs, drawShapes, drawStage, drawTiles, pickModel, pickSize, pictureCommand, pictureFacts, pictureTools, resetPreview, setPreview, takeFiles, unref, usePicture} from "./pictures.js";
 import {choose as chooseTake, drawList, favour, listed, openLibrary, search, showTools, star, useLibrary} from "./library.js";
 import {assembleLines, cast, clipPCM, editableLines, editLine, joined, lineWav, plain, wavHeader} from "./cast.js";
 import {speechOptions, switchShown, watching} from "./stream.js";
@@ -144,7 +144,11 @@ const refresh = () => refreshing ??= (async () => {
     S.modelListings = listings;
     for (const [kind, first] of Object.entries(FIRST_MODEL)) {
       const best = [S.models.get(first), ...list(kind).filter(m => !WORDLESS.includes(m.id))].filter(Boolean);
-      if (S.models.get(S[kind].model)?.kind !== kind) S[kind].model = (best.find(m => m.pulled) ?? best[0])?.id;
+      if (S.models.get(S[kind].model)?.kind !== kind) {
+        const previous = S[kind].model, next = (best.find(m => m.pulled) ?? best[0])?.id;
+        if (kind === "image" && previous !== next) resetPreview();
+        S[kind].model = next;
+      }
       if (S[kind].model) await manifest(S[kind].model);
     }
     await findVoices(S.manifests[S.speech.model]);
@@ -170,6 +174,7 @@ async function choose(id) {
   const {kind} = S.models.get(id), at = S[kind];
   at.problem = null;
   try { await findVoices(await manifest(id)); } catch (error) { at.problem = error; return; }
+  if (kind === "image" && at.model !== id) resetPreview();
   at.model = id;
   at.chosen = true;
   store.set(kind + "-model", id);
@@ -1529,6 +1534,7 @@ document.addEventListener("change", ({target: el}) => {
   if (el.id === "ref" && el.files[0]) useRecording(el.files[0]);
   else if (el.id === "file" && el.files[0]) { const files = [...el.files]; el.value = ""; useFiles(files); }
   else if (el.id === "format") S.format = el.value;
+  else if (el.id === "image-preview") setPreview(el.checked);
   else if (el.id === "speed") { audio.defaultPlaybackRate = audio.playbackRate = Number(el.value); store.set("speed", el.value); handOver(); } // the default one stays for the next take
   else if (el.id === "stream") { S[S.kind].stream = el.checked; store.set(S.kind + "-stream", el.checked ? "" : "off"); }
   else if (el.dataset.ref && el.files.length) takeFiles([...el.files], el.dataset.ref);

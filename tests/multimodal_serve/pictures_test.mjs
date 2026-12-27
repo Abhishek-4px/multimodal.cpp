@@ -12,12 +12,12 @@ Object.assign(globalThis, {S, choose, drawBox() {}, value: (m, name) => S.values
 // Enough of a page to queue a result: the elements take anything, and a model that is asked for never arrives.
 const listeners = {}, element = {value: "a kite", textContent: "", prepend() {}, scrollIntoView() {}, focus() {}, contains: () => false};
 Object.assign(globalThis, {
-  $: query => query === "img" ? null : element, document: {getElementById: () => null, createElement: () => ({}), querySelectorAll: () => []}, matchMedia: () => ({matches: false}),
+  $: query => query === "img" || query === "#stage canvas" ? null : element, document: {getElementById: () => null, createElement: () => ({}), querySelectorAll: () => []}, matchMedia: () => ({matches: false}),
   addEventListener: (type, listener) => listeners[type] = listener, setInterval: () => 0,
   grow() {}, drawEmpty() {}, select() {}, isCold() {}, manifest: () => new Promise(() => {}), params: () => ({}), letters: () => 0, keyOf: id => id,
   esc: String, icon: () => "", star: () => "", TONES: 8,
 });
-const {addRefs, cancelAll, create, drawRefs, drawStage, pickModel, pickSize, unref, usePicture} = await import("data:text/javascript," + encodeURIComponent(source));
+const {addRefs, cancelAll, create, drawRefs, drawShapes, drawStage, paintPreview, pickModel, pickSize, resetPreview, setPreview, unref, usePicture} = await import("data:text/javascript," + encodeURIComponent(source));
 const reload = () => { let asked = false; listeners.beforeunload({preventDefault: () => asked = true}); return asked; };
 
 // Every size the page offers is one the model takes: this one wants multiples of 64.
@@ -47,10 +47,112 @@ assert.ok(!fixed(distilled.params.seed) && !fixed(distilled.params.fps));
 // A very wide picture leaves no trace: the size from before is back when it goes, also when a reload takes it.
 const klein = manifest("flux-3-image-klein"); // sides up to 1024, 512 x 512 by itself
 S.manifests[klein.id] = klein;
+S.kind = "image";
+S.image = {model: klein.id, refs: {}};
+S.values[klein.id] = {};
+setPreview(false);
+assert.match(drawShapes(klein), /type="checkbox" id="image-preview"/);
+assert.doesNotMatch(drawShapes(klein), /data-param="preview"/);
+assert.doesNotMatch(drawShapes(klein), /id="image-preview" checked/);
+setPreview(true);
+assert.match(drawShapes(klein), /id="image-preview" checked/);
+assert.equal(S.values[klein.id].preview, undefined);
+resetPreview();
+assert.doesNotMatch(drawShapes(klein), /id="image-preview" checked/);
+const baseQuery = globalThis.$;
+for (const getContext of [() => null, () => { throw Error("canvas unavailable"); }]) {
+  globalThis.$ = query => query === "#stage canvas" ? {width: 100, height: 100, getContext} : baseQuery(query);
+  setPreview(true);
+  resetPreview();
+  assert.doesNotMatch(drawShapes(klein), /id="image-preview" checked/);
+}
+globalThis.$ = baseQuery;
+
+// A decoded frame that finishes after cancellation cannot paint into the reused stage canvas.
+let finishBitmap, closed = 0, draws = 0, stillCurrent = true;
+globalThis.createImageBitmap = () => new Promise(resolve => { finishBitmap = resolve; });
+const previewCanvas = {isConnected: true, width: 100, height: 100, getContext: () => ({
+  clearRect() {}, drawImage() { draws++; },
+})};
+const controller = new AbortController();
+const stalePreview = paintPreview(previewCanvas, "AA==", controller.signal, () => stillCurrent);
+await Promise.resolve();
+stillCurrent = false;
+controller.abort();
+finishBitmap({width: 20, height: 10, close() { closed++; }});
+assert.equal(await stalePreview, false);
+assert.equal(draws, 0);
+assert.equal(closed, 1);
+globalThis.createImageBitmap = async () => ({width: 20, height: 10, close() { closed++; }});
+assert.equal(await paintPreview(previewCanvas, "AA==", new AbortController().signal, () => true), true);
+assert.equal(draws, 1);
+assert.equal(closed, 2);
+
+// Cancelling while the preview bitmap decodes fences the final event in that same stream read.
+let finishCancelledBitmap, acceptedFinal = false, kept = 0, sent;
+globalThis.createImageBitmap = () => new Promise(resolve => { finishCancelledBitmap = resolve; });
+globalThis.$ = query => query === "#stage canvas" ? previewCanvas : query === "img" ? null : element;
+globalThis.manifest = async () => klein;
+globalThis.params = () => ({seed: 1, width: 512, height: 512});
+globalThis.api = async (_path, options) => { sent = options.body; return {}; };
+globalThis.eventsOf = async function* () {
+  yield {step: 1, steps: 2, preview_b64: "AA=="};
+  acceptedFinal = true;
+  yield {b64_json: "AA=="};
+};
+globalThis.keep = async () => { kept++; };
+globalThis.drop = take => { S.takes = S.takes.filter(item => item !== take); };
+globalThis.giveBack = () => {};
+Object.assign(S, {kind: "image", takes: [], runOn: {}, image: {model: klein.id, refs: {}, on: null}});
+S.values[klein.id] = {};
+setPreview(true);
+element.value = "canceled preview";
+await create();
+await new Promise(setImmediate);
+assert.equal(sent.preview, true);
+const canceledTake = S.takes[0];
+assert.ok(canceledTake && !Object.hasOwn(canceledTake, "preview"));
+usePicture(canceledTake, "cancel");
+finishCancelledBitmap({width: 20, height: 10, close() { closed++; }});
+await new Promise(setImmediate);
+assert.equal(acceptedFinal, false);
+assert.equal(kept, 0);
+assert.equal(S.takes.length, 0);
+assert.equal(S.values[klein.id].preview, undefined);
+assert.doesNotMatch(drawShapes(klein), /id="image-preview" checked/);
+
+// A missing or broken canvas context cannot fail a generation's valid final image.
+globalThis.current = () => S.takes.find(take => take.id === S.image.on);
+globalThis.select = take => { S.image.on = take?.id; };
+for (const getContext of [() => null, () => { throw Error("canvas unavailable"); }]) {
+  let finalSeen = false;
+  const unavailableCanvas = {isConnected: true, width: 100, height: 100, getContext};
+  globalThis.$ = query => query === "#stage canvas" ? unavailableCanvas : query === "img" ? null : element;
+  globalThis.createImageBitmap = async () => ({width: 20, height: 10, close() { closed++; }});
+  globalThis.eventsOf = async function* () {
+    yield {step: 1, steps: 2, preview_b64: "AA=="};
+    finalSeen = true;
+    yield {b64_json: "AA=="};
+  };
+  Object.assign(S, {kind: "image", takes: [], runOn: {}, image: {model: klein.id, refs: {}, on: null}});
+  setPreview(true);
+  element.value = "keep final despite preview canvas";
+  const beforeKeep = kept;
+  await create();
+  await new Promise(setImmediate);
+  assert.equal(finalSeen, true);
+  assert.equal(kept, beforeKeep + 1);
+  assert.equal(S.takes.at(-1).done, true);
+}
+
+globalThis.$ = query => query === "#stage canvas" || query === "img" ? null : element;
+globalThis.manifest = () => new Promise(() => {});
 globalThis.createImageBitmap = async () => ({width: 1600, height: 100});
 const attach = async () => {
   Object.assign(S, {kind: "image", values: {}, before: {}, image: {model: klein.id, refs: {}}});
+  setPreview(true);
   await addRefs([new File(["x"], "wide.png", {type: "image/png"})], "image");
+  assert.doesNotMatch(drawShapes(klein), /id="image-preview"/);
   drawRefs(klein);
   assert.deepEqual(S.values[klein.id], {width: 1024, height: 64});
 };
@@ -89,12 +191,13 @@ unref("image", "image", 0);
 assert.ok(!reload());
 Object.assign(S, {kind: "video", takes: [], runOn: {}});
 S.video.refs = {};
+element.value = "a kite";
 await create();
 assert.ok(reload());
 
 // A picture behind a video says what it waits for; the video screen is not the one on show.
 const stage = {contains: () => false};
-Object.assign(globalThis, {current: () => S.takes.at(-1), $: query => query === "img" ? null : query === "#stage" ? stage : element});
+Object.assign(globalThis, {current: () => S.takes.at(-1), $: query => query === "img" || query === "#stage canvas" ? null : query === "#stage" ? stage : element});
 Object.assign(S, {kind: "image", image: {model: "flux", refs: {}}});
 S.manifests.flux = manifest("flux-3-image-klein");
 element.value = "a kite";

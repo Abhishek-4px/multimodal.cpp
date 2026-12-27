@@ -117,6 +117,7 @@ struct MediaParams {
   std::string mask;  // PNG: which part of the reference an inpainting request repaints
   json settings;
   int count = 1;  // the images of one request ("n")
+  bool preview = false;
   int64_t deadline_ns = 0;
 };
 #endif
@@ -136,6 +137,7 @@ class Backend {
 #ifdef MM_GGML_MEDIA
   virtual Error start_media(MediaParams&&, std::shared_ptr<Sink>, uint64_t* handle);
   virtual bool takes_mask() const { return false; }  // an image model that repaints where MediaParams::mask says
+  virtual bool takes_preview() const { return false; }  // enabled only when a backend can produce previews
 #endif
   virtual void cancel(uint64_t handle, int reason) = 0;  // reason: 0 client, 1 deadline, 2 shutdown
   // Whether another process has a model on the same device, or loads one. A model that holds more device memory than it needs

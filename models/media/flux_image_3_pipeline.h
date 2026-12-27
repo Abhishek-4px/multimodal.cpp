@@ -61,7 +61,8 @@ class FluxImage3Pipeline {
   FluxImage3Output generate(std::string_view prompt, int width, int height, int steps, uint64_t seed,
                             std::span<const FluxImage3Reference> references,
                             const std::function<void()>& check_cancel, std::span<const float> fixed_noise,
-                            float flow_shift, const std::function<void(int)>& step_done = {}) const;
+                            float flow_shift, const std::function<void(int)>& step_done = {},
+                            const std::function<void(std::span<const float>)>& preview = {}) const;
 
  private:
   struct Model;
