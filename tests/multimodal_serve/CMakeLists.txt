@@ -28,7 +28,12 @@ foreach(case routing idle lru budget oversize keep_alone keep_shared streaming q
       "${PROJECT_SOURCE_DIR}/tools/gguf-release.json")
   set_tests_properties(mm_serve_${case} PROPERTIES LABELS "cpu;serve" TIMEOUT 40)
 endforeach()
+set_tests_properties(mm_serve_queue PROPERTIES TIMEOUT 90)  # its held-stream failsafe is 60 seconds
 set_tests_properties(mm_serve_page PROPERTIES TIMEOUT 90)  # it starts a browser, and waits up to a minute for it
+if(MM_SANITIZE STREQUAL "thread")
+  # Leave the instrumented large multipart request its existing time budget.
+  set_tests_properties(mm_serve_image_form PROPERTIES RUN_SERIAL TRUE COST 250)
+endif()
 
 if(NOT WIN32)  # the two graphics cards are a stand-in nvidia-smi, a script
   foreach(case devices devices_seats devices_card devices_cpu)
@@ -48,6 +53,14 @@ foreach(case stuck recording_seats cpu_recording_seats cpu_seats
       "${PROJECT_SOURCE_DIR}/tools/gguf-release.json")
   set_tests_properties(mm_serve_${case} PROPERTIES LABELS "cpu;serve" TIMEOUT 40)
 endforeach()
+
+if(WIN32)
+  # Each fixture can launch several runners. Keep the Windows fixtures from competing for their short deadlines.
+  get_property(serve_tests DIRECTORY PROPERTY TESTS)
+  set_tests_properties(${serve_tests} PROPERTIES RESOURCE_LOCK mm_serve_fake_runner)
+  # These fixtures must also run alone against the heavy CPU shards in the same CTest process.
+  set_tests_properties(mm_serve_lru mm_serve_budget PROPERTIES RUN_SERIAL TRUE)
+endif()
 
 find_program(MM_NODE node)
 if(MM_NODE)
