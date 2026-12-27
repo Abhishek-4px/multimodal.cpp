@@ -70,7 +70,7 @@ curl -fsS http://127.0.0.1:8000/v1/audio/speech \
 
 ### Streaming
 
-Stream raw 24 kHz PCM as Kokoro generates it. On a CPU the sound starts when the first sentence is ready, or the first few if a long one follows, and the rest comes in pieces of whole sentences. The pauses between sentences can differ a little from the same text without `--stream`.
+Stream raw 24 kHz PCM as Kokoro generates it. With `cpu-avx2` or `cpu-neon`, the sound starts when the first sentence is ready, or the first few if a long one follows. Streaming pauses can differ from buffered output. The `vcn-arm64` backend uses the same phoneme chunks for streaming and buffered output.
 
 ```sh
 multimodal run kokoro 'Hello there. How are you today?' --stream -o speech.pcm
@@ -106,6 +106,8 @@ curl -fsS http://127.0.0.1:8000/v1/audio/speech \
 
 ## Precisions and memory
 
-`f32` is the default. CPU, CUDA, ROCm and iPhone (with Metal) also offer `bf16`, `f16`, `q4_k` and `f32-multilingual`. The default uses about 1.7 GB of host memory on CPU, device memory on CUDA as requests need it (we measured up to 3.5 GB, and 5.5 GB for long texts at speed 0.5; these are measurements, not limits) and about 9.6 GB on ROCm, or 0.95 GB of process memory on Metal. On an iPhone 17 Pro, `f32-multilingual` reached the default memory limit of one app (3,376 MiB): it ran, with no headroom under that limit. The test app did not have Apple's increased memory limit, which the CLI's signing asks for.
+`f32` is the default. CPU, CUDA, ROCm and iPhone (with Metal) also offer `bf16`, `f16`, `q4_k` and `f32-multilingual`. On CPU the default uses up to about 1 GB of host memory on Linux and 1.8 GB on a Mac for one request at a time (about 2 GB on a Mac for long texts at speed 0.5). It uses device memory on CUDA and ROCm as requests need it (we measured up to 3.5 GB on CUDA, and 5.5 GB for long texts at speed 0.5; up to 2.1 GB on ROCm, those texts included; these are measurements, not limits), or 0.95 GB of process memory on Metal. On an iPhone 17 Pro, `f32-multilingual` reached the default memory limit of one app (3,376 MiB): it ran, with no headroom under that limit. The test app did not have Apple's increased memory limit, which the CLI's signing asks for.
+
+In v0.1.5, a single `f32` CPU request reached 4.6 GiB of process footprint on an Apple M6. [Memory measurements](https://github.com/KittenML/multimodal.cpp/issues/608)
 
 For Japanese, use the multilingual pack (`f32-multilingual`) with MeCab (`sudo apt install libmecab2` on Ubuntu or Debian). On an iPhone only English was checked: Japanese needs MeCab, which the runner app does not include. See the [Android](../hardware/android.md) and [iPhone](../hardware/iphone.md) guides and [build from source](../build.md#model-builds).

@@ -34,6 +34,9 @@ struct CliOptions {
        list_mics = false;
   std::vector<Assignment> params, inputs;
   std::vector<std::string> more;  // recordings after the first one
+  std::string listed_path;  // the file that a list named, when the upload is a copy of it
+  std::string listed_name;  // the name that a list gave the recording
+  double listed_offset = 0;  // where in that file the upload starts, in seconds
 };
 
 struct Device {
@@ -82,8 +85,9 @@ std::optional<RunnerError> phone_memory_error(const RunnerError& error, const Mo
                                               const std::filesystem::path& files_dir, std::string_view display_id);
 // Puts --offload into a runner's model entry, and the placement that Wan needs on a small Radeon card.
 void set_offload(json& entry, const json& offload, const Device& device);
+// Says on standard error when a model is unlikely to fit in memory; never stops. `loading`: it loads now, not only pulls.
 void warn_low_memory(const Model& model, const Precision& precision, const Device& device, const std::string& offload,
-                     std::string_view display_id);
+                     std::string_view display_id, bool loading);
 std::string model_hint(const Catalog& catalog, std::string_view query);
 std::string params_hint(const Model& model);
 std::string inputs_hint(const Model& model);

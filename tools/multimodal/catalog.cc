@@ -61,6 +61,21 @@ std::string number(double value) {
   return out.str();
 }
 
+// On Windows, also under WSL, the driver moves GPU memory to system memory before it refuses an allocation.
+bool gpu_memory_pages() {
+#ifdef _WIN32
+  return true;
+#else
+  static const bool wsl = [] {
+    std::ifstream file("/proc/sys/kernel/osrelease");
+    std::string release;
+    file >> release;
+    return release.find("icrosoft") != std::string::npos;  // "Microsoft" (WSL 1) or "microsoft" (WSL 2)
+  }();
+  return wsl;
+#endif
+}
+
 // The python.org installer for Windows provides python, not python3.
 std::string host_python(std::string command) {
 #ifdef _WIN32
@@ -70,9 +85,12 @@ std::string host_python(std::string command) {
 }
 
 Model load_model(const std::filesystem::path& path) {
-  std::ifstream stream(path);
+  std::ifstream stream(path, std::ios::binary);
   if (!stream) throw std::runtime_error("cannot open manifest");
-  auto doc = json::parse(stream);
+  // Every command reads all manifests before it does anything: from one block of memory, not character by character.
+  std::string text(std::filesystem::file_size(path), '\0');
+  stream.read(text.data(), static_cast<std::streamsize>(text.size()));
+  auto doc = json::parse(text);
   if (doc.value("schema", "") != "multimodal.model.v1")
     throw std::runtime_error("expected schema multimodal.model.v1");
 
@@ -114,6 +132,7 @@ Model load_model(const std::filesystem::path& path) {
     if (entry.contains("step")) param.step = entry.at("step").get<double>();
     param.values = entry.value("values", std::vector<std::string>{});
     param.status = entry.value("status", "");
+    param.load = entry.value("load", false);
     model.params.emplace(name, std::move(param));
   }
   std::vector<std::string> own_cpu_default;  // platforms that already have a cpu_default_platforms precision
@@ -149,7 +168,7 @@ Model load_model(const std::filesystem::path& path) {
       for (const auto& [backend, peak] : peaks->items())
         precision.memory_by_backend.emplace(backend, MemoryPeak{
             peak.at("memory_gb").get<double>(), peak.at("memory_gb_source").get<std::string>(),
-            peak.value("memory_gb_scope", ""), peak.value("minimum_gb", 0.0)});
+            peak.value("memory_gb_scope", ""), peak.value("minimum_gb", 0.0), peak.value("minimum_gb_linux_only", false)});
     }
     precision.server_config = entry.value("server_config", json::object());
     if (!precision.server_config.is_object())
@@ -588,8 +607,10 @@ double memory_gb(const Precision& precision, std::string_view backend) {
 
 double minimum_memory_gb(const Precision& precision, std::string_view backend) {
   const auto peak = precision.memory_by_backend.find(backend);
-  return peak != precision.memory_by_backend.end() && peak->second.minimum_gb > 0 ? peak->second.minimum_gb
-                                                                                  : memory_gb(precision, backend);
+  if (peak == precision.memory_by_backend.end() || peak->second.minimum_gb <= 0 ||
+      (peak->second.minimum_gb_linux_only && gpu_memory_pages()))
+    return memory_gb(precision, backend);
+  return peak->second.minimum_gb;
 }
 
 std::string format_memory_gb(double gib) {
@@ -750,6 +771,13 @@ void set_threads(json& model_config, int threads) {
   auto& options = model_config["options"];
   options["threads"] = threads;
   if (options.contains("text_threads")) options["text_threads"] = threads;
+}
+
+json load_options(const Model& model, const json& request) {
+  auto options = json::object();
+  for (const auto& [name, param] : model.params)
+    if (const auto value = param.load ? request.find(param.server) : request.end(); value != request.end()) options[param.server] = *value;
+  return options;
 }
 
 std::string validate_request(const Model& model, const json& params, const json& inputs,

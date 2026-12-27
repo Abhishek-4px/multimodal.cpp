@@ -24,12 +24,14 @@ struct Param {
   std::vector<std::string> values;
   std::optional<double> step;
   std::string status;
+  bool load = false;  // a runner's option too: it loads the model as the first request wants it
 };
 
 struct MemoryPeak {
   double gb;
   std::string source, scope;
   double minimum_gb = 0;  // least free memory that a clip was made with, for a model that streams its weights; 0: gb
+  bool minimum_gb_linux_only = false;  // minimum_gb is reached where an allocation is refused, not on Windows or WSL
 };
 
 struct Precision {
@@ -123,6 +125,8 @@ std::map<std::string, std::string> runner_environment(const Precision&, std::str
 std::string param_name(const Model&, std::string_view name);
 // --threads for one entry of a runner config: every CPU thread count the model has.
 void set_threads(json& model_config, int threads);
+// Of a request's settings those that the catalog marks with "load": options for the runner that it starts.
+json load_options(const Model&, const json& request);
 std::string validate_request(const Model&, const json& params, const json& inputs,
                              std::string_view task);
 

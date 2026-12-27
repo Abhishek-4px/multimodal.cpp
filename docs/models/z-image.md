@@ -1,8 +1,9 @@
 # Z-Image Turbo
 
 Text to image, image to image and inpainting with [Tongyi-MAI/Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0). Text to image is verified
-on NVIDIA and AMD GPUs with 24 GB and on x86-64 CPUs, image to image and inpainting on NVIDIA GPUs and x86-64 CPUs. The
-release packages include it for x86-64 Linux.
+on NVIDIA GPUs with 24 GB, AMD GPUs with 16 and 24 GB, x86-64 and ARM64 CPUs and an Apple M6 Mac with 16 GB. Image to image and
+inpainting were checked on NVIDIA GPUs and x86-64 and ARM64 CPUs, and on the Mac with `q8_0`. The release packages include it for
+x86-64 and ARM64 Linux and macOS, Windows (CPU or NVIDIA), and `q4_k` for Android.
 
 ## Run it
 
@@ -85,18 +86,51 @@ It is slower. Send it with a request (`"publisher_precision": true`, or `--set p
 
 ### Memory
 
-By default the whole model stays on the card. At 1024x1024 `bf16` and `f16` peak at about 20.0 GiB, `q8_0` at 14.6 GiB and
-`q4_k` at 11.7 GiB on NVIDIA (22.0, 16.6 and 13.9 GiB on AMD).
+By default the whole model stays on the card. Peak at 1024x1024:
+
+| | `bf16`, `f16` | `q8_0` | `q4_k` |
+| --- | --- | --- | --- |
+| NVIDIA | 20.0 GiB | 14.6 GiB | 11.7 GiB |
+| NVIDIA, with offload | 12.7 GiB | 7.6 GiB | 4.9 GiB |
+| Radeon RX 7000 and 9000 with up to 24 GB | 19.8 GiB | 14.4 GiB | 11.7 GiB |
+| The same, with offload | 11.5 GiB | 7.0 GiB | 4.6 GiB |
+| Other AMD GPUs | 22.1 GiB | 16.6 GiB | 13.9 GiB |
+| The same, with offload | 12.9 GiB | 8.7 GiB | |
+
+Image to image and inpainting take 0.6 GiB more on an RX 7900 XTX, with and without offload.
 
 `--offload auto` (with `multimodal serve` or `run`) turns offload on when the model does not fit in the card's free memory; a
 size such as `--offload 16GB` turns it on when the model does not fit in that size. The text encoder then stays in system
-memory and passes through the card one layer at a time, and the last layers of the transformer are copied in for each picture.
-The pictures are the same. At 1024x1024 `bf16` and `f16` then peak at about 12.7 GiB, `q8_0` at 7.6 GiB and `q4_k` at
-4.9 GiB on NVIDIA (on AMD: `bf16` and `f16` 12.9 GiB, `q8_0` 8.7 GiB). It costs time: on an RTX 4090 a 1024x1024 picture takes about 3.5 s instead of 3.1 s (512x512: 1.1 s instead
-of 0.8 s), on an RX 7900 XTX about 10.9 s instead of 7.8 s (512x512: 5.2 s instead of 2.0 s).
+memory and passes through the card one layer at a time. The last layers of the transformer are copied in for each picture; on
+Radeon RX 7000 and 9000 cards with up to 24 GB, six of its 30 layers take turns in the memory of one instead. The pictures are the same. It costs
+time: on an RTX 4090 a 1024x1024 picture takes about 3.5 s instead of 3.1 s (512x512: 1.1 s instead of 0.8 s), on an
+RX 7900 XTX 7.9 s instead of 7.4 s (512x512: 2.6 s instead of 1.9 s). The weights cross the PCIe link again and again, so
+a slow link costs more: at 3.5 GB/s that card takes 10.1 s (512x512: 8.2 s). It also takes system memory: up to 9.6 GiB on AMD
+instead of 1 GiB.
 
-A size decides only whether to offload. What moves is fixed, so it is not a hard limit: when what stays on the card is more
-than the size, the server says so in its log. On a CPU the option does nothing.
+On a Mac with 16 GB, Metal runs `q8_0`, the default there, and `q4_k` with the text encoder streamed from the model file
+(`--offload` is on by itself there): a 1024x1024 picture takes about 1.5 minutes on an Apple M6. `bf16`, `f16` and `f32`
+also stream the transformer's main layers from the file: a picture takes about 2 to 3.5 minutes with `bf16` or `f16`, and
+about 4 minutes with `f32`, a 33 GB download.
+
+On the CPU (`--device cpu`) `q8_0` is also the default, about 3.5 minutes for a 512x512 picture. `bf16`, `f16` and `f32`
+are not offered on a Mac's CPU. There, on 16 GB, a 512x512 `bf16` or `f16` picture took about 6 minutes but needed 19 GB
+and swapped. An `f32` one was stopped after 15 seconds: its download had left only 3.2 GiB of disk free, and swap was
+filling it.
+
+A size decides whether to offload and, on a Mac, whether to stream the transformer's main layers. With NVIDIA or AMD
+offload, the server logs when the part kept on the card exceeds the requested size. The CPU ignores the option.
+
+### On an Android phone
+
+A phone with 16 GB of memory runs `q4_k`, the default there. `q8_0`, `bf16`, `f16` and `f32` ran such a phone out of memory.
+On a Pixel 10 Pro XL, a 512x512 picture takes about 9 minutes and 11 GiB. A picture at the default 1024x1024 takes about 41 minutes and
+11.4 GiB, so pass `--size 512x512` on a phone.
+
+```sh
+multimodal pull z-image
+multimodal run z-image 'A red fox in fresh snow at sunrise' --size 512x512 -o fox.png
+```
 
 ## Limits
 
@@ -104,8 +138,11 @@ than the size, the server says so in its log. On a CPU the option does nothing.
 - LoRA, ControlNet and batches of prompts are not supported.
 - 2048x2048 does not fit a 24 GB card: the request fails with "graph does not fit on the device" (the publisher's
   pipeline with everything on the card runs out of memory there too).
-- On a 24 GB AMD card, `bf16` and `f16` at 1024x1024 need the card nearly free (about 22 GiB at the peak); `q8_0` (17 GiB)
-  and `q4_k` (14 GiB) leave room for other programs.
+- `bf16` and `f16` do not fit a 16 GB AMD card by default; with `--offload auto` they do.
 - On 8 cores of an AMD EPYC 9V74 a 256x256 picture takes about 22 seconds and 20 GB of RAM (`bf16`), 18 seconds with `q4_k`.
-- `f32` needs more than 24 GB of GPU memory; it runs on a CPU. It has not run on an AMD GPU, so ROCm does not offer it.
-- macOS, Arm Linux and Windows packages do not include it yet.
+- On an ARM64 Linux CPU the default is `q4_k`, so that it fits a 16 GB machine: a 1024x1024 picture takes about 13 GiB of
+  memory (`q8_0` 16 GiB, `bf16` 21 GiB) and about 54 minutes on 8 Neoverse V3 cores.
+- On a Windows CPU a 512x512 picture peaks at about 25 GiB of resident memory with `bf16` and `f16`, 24 GiB with `q8_0` and
+  20 GiB with `q4_k` (the server's peak working set, measured on a 32 GB machine).
+- On Windows, use `--device cpu` for `f32`. The CUDA package includes that CPU runner. On a Mac, `f32` runs on Metal
+  by streaming. `f32` needs more than 24 GB on an NVIDIA GPU and is unavailable on ROCm.

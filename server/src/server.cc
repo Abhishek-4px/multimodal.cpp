@@ -50,6 +50,8 @@
 #include <vector>
 
 #if defined(__APPLE__)
+#include <dlfcn.h>
+#include <fcntl.h>
 #include <mach-o/dyld.h>
 #include <TargetConditionals.h>
 #endif
@@ -71,6 +73,7 @@
 #include "subtitles.h"
 #include "voice_detector.h"
 #include "realtime.h"
+#include "video_input.h"
 
 namespace beast = boost::beast;
 namespace http = beast::http;
@@ -213,11 +216,13 @@ class HttpSession : public std::enable_shared_from_this<HttpSession> {
   // Speaker turns that came with a recording: the transcript says who said what.
   bool labelled_ = false, label_words_ = false;  // label_words_: the model times words, so use them
   bool speaker_ = false;  // the model is WeSpeaker, whose vad follows its own publisher
+  std::string rttm_name_;  // of the recording, for response_format rttm
   std::vector<vc::SpeakerTurn> turns_;
   // A transcription request with several files runs one backend request per file.
   struct FileRequest {
     uint64_t id = 0;
     std::string name, text;
+    json more = json::object();  // a diarizer's turns, and the frame values that were asked for
   };
   std::vector<FileRequest> files_;
   size_t files_left_ = 0;
@@ -735,9 +740,38 @@ void HttpSession::generate_media(std::string_view task, bool requires_reference)
         return send_error(invalid("audio_start_time", "expected seconds from 0 to 3600 with an audio_reference"));
       p.audio_start_time = value.get<double>();
     }
+    // Video editing: redo a time range of a video. The source replaces the images and audio a new clip may take.
+    if (const auto ref = body.find("video_reference"); task == "video" && ref != body.end() && !ref->is_null()) {
+      if (!p.reference.empty() || !p.end_reference.empty() || !p.audio_reference.empty())
+        return send_error(invalid("video_reference", "video_reference cannot be combined with image, end_image or audio_reference"));
+      if (!ref->is_string() || !decode_media_reference(ref->get_ref<const std::string&>(), p.video_reference, 34u << 20))
+        return send_error(invalid("video_reference", "expected a base64-encoded MP4, MOV, MKV or WebM video of at most 25 MiB"));
+    }
+    for (const auto& [field, target] : {std::pair{"retake_start_time", &p.retake_start_time},
+                                        std::pair{"retake_end_time", &p.retake_end_time}}) {
+      if (task != "video" || (p.video_reference.empty() && !body.contains(field))) continue;
+      if (p.video_reference.empty() || !body.contains(field) || !body.at(field).is_number() ||
+          !(body.at(field).get<double>() >= 0 && body.at(field).get<double>() <= 3600))
+        return send_error(invalid(field, "expected seconds from 0 to 3600, with a video_reference"));
+      *target = body.at(field).get<double>();
+    }
+    for (const auto& [field, target] : {std::pair{"retake_video", &p.retake_video}, std::pair{"retake_audio", &p.retake_audio},
+                                        std::pair{"retake_keep_source", &p.retake_keep_source}}) {
+      if (task != "video" || !body.contains(field) || body.at(field).is_null()) continue;
+      if (p.video_reference.empty() || !body.at(field).is_boolean())
+        return send_error(invalid(field, "expected true or false, with a video_reference"));
+      *target = body.at(field).get<bool>();
+    }
+    if (!p.video_reference.empty()) {
+      if (float from = 0, to = 0; !vc::retake_range(p.retake_start_time, p.retake_end_time, std::numeric_limits<double>::infinity(), from, to))
+        return send_error(invalid("retake_end_time", "expected a time after retake_start_time"));
+      if (!p.retake_video && !p.retake_audio)
+        return send_error(invalid("retake_video", "retake_video and retake_audio cannot both be false"));
+    }
     const char* expected = p.reference.empty() ? "t2v" : "i2v";
     if (!p.end_reference.empty()) expected = p.reference.empty() ? "e2v" : "flf2v";
     if (!p.audio_reference.empty()) expected = "a2v";
+    if (!p.video_reference.empty()) expected = "retake";
     const auto clip_kind = body.value("task", expected);
     if (task == "video" && clip_kind != expected)
       return send_error(invalid("task", std::string("use ") + expected + " with the supplied reference images"));
@@ -824,7 +858,7 @@ void HttpSession::generate_media(std::string_view task, bool requires_reference)
       p.settings["boxes"] = boxes;
     }
     if (task == "image" && body.contains("sigmas") && !body.at("sigmas").is_null()) p.settings["sigmas"] = body.at("sigmas");  // checked by the backend
-    for (const char* field : {"cfg_normalization", "cfg_truncation", "max_sequence_length", "publisher_precision"})  // checked by the backend
+    for (const char* field : {"cfg_normalization", "cfg_truncation", "max_sequence_length", "publisher_precision", "pack_weights"})  // checked by the backend
       if (task == "image" && body.contains(field) && !body.at(field).is_null()) p.settings[field] = body.at(field);
     if (task == "image" && body.contains("prompt_upsampling")) {
       if (!body.at("prompt_upsampling").is_boolean()) return send_error(invalid("prompt_upsampling", "expected true or false"));
@@ -972,11 +1006,11 @@ void HttpSession::speech() {
   start_deadline(p.deadline_ns);
 }
 
-// Whether the model is a WeSpeaker speaker model.
-bool speaker_model(const vc::Host& host, const std::string& id) {
+// Whether the plugin behind the model has a name that starts so.
+bool plugin_is(const vc::Host& host, const std::string& id, std::string_view prefix) {
   const json models = host.models_json();
   return std::any_of(models.begin(), models.end(), [&](const json& m) {
-    return m.value("id", "") == id && m.value("plugin", "").starts_with("wespeaker-");
+    return m.value("id", "") == id && m.value("plugin", "").starts_with(prefix);
   });
 }
 
@@ -1088,10 +1122,11 @@ void HttpSession::transcriptions() {
     return send_error(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_request_error", "file is required", "file"));
   if (std::any_of(files.begin(), files.end(), [](const vc::Part& f) { return f.data.empty(); }))
     return send_error(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_request_error", "the file is empty", "file"));
-  static const std::set<std::string> kFormats = {"json", "text", "verbose_json", "srt", "vtt"};
+  static const std::set<std::string> kFormats = {"json", "text", "verbose_json", "srt", "vtt", "rttm"};
   if (!kFormats.count(asr_format_))
     return send_error(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_response_format",
-                                      "response_format must be json, text, verbose_json, srt or vtt", "response_format"));
+                                      "response_format must be json, text, verbose_json, srt, vtt or rttm",
+                                      "response_format"));
   if (!srv_.host->has_model(p.model))
     return send_error(vc::Error::make(MM_ERR_MODEL_NOT_FOUND, 404, "model_not_found", "model " + p.model + " is not served here", "model"));
   if (labelled_ && (asr_stream_ || files.size() > 1))
@@ -1099,10 +1134,23 @@ void HttpSession::transcriptions() {
                                       "speaker labels need one whole recording, without stream", "speaker_turns"));
   // Only these need to know the model, and finding out lists every model: other requests pay nothing.
   speaker_ = (p.vad.value_or(false) || p.control.contains("speech") || p.control.contains("diarization")) &&
-             speaker_model(*srv_.host, p.model);
+             plugin_is(*srv_.host, p.model, "wespeaker-");
   if (speaker_ && p.control.contains("speech"))
     return send_error(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_request_error",
                                       "speech is not a control: the server finds the speech with vad", "control"));
+  if (asr_format_ == "rttm") {  // who speaks when, one line for each turn, as diarization tools read it
+    // Nemotron's turns name their speaker, and so do WeSpeaker's and a transcript that came with turns.
+    if (asr_stream_ || !(labelled_ || (speaker_ && diarizes(p.control)) ||
+                         plugin_is(*srv_.host, p.model, "nemotron-3-diarization")))
+      return send_error(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_response_format",
+                                        "rttm needs speaker turns, without stream", "response_format"));
+    // The recording's name is the second field of every line, which spaces would split.
+    rttm_name_ = files[0].filename.substr(files[0].filename.find_last_of("/\\") + 1);
+    rttm_name_ = rttm_name_.substr(0, rttm_name_.find_last_of('.'));
+    for (char& c : rttm_name_)
+      if (static_cast<unsigned char>(c) <= ' ') c = '_';
+    if (rttm_name_.empty()) rttm_name_ = "audio";
+  }
   if (files.size() > 1) {
     if (asr_stream_ || want_words_ || want_segments_ || (asr_format_ != "json" && asr_format_ != "text"))
       return send_error(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_request_error",
@@ -1124,7 +1172,7 @@ void HttpSession::transcriptions() {
       similarity_ = it->get<bool>();
       p.control.erase("similarity");  // the models do not see it: each embeds one file
       if (similarity_) {  // refused here, before any file is decoded or transcribed
-        if (!speaker_model(*srv_.host, p.model))
+        if (!plugin_is(*srv_.host, p.model, "wespeaker-"))
           return send_error(vc::Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_request_error",
                                             "similarity needs a speaker embedding model", "control"));
       }
@@ -1160,7 +1208,7 @@ void HttpSession::transcribe(vc::AsrParams p) {
   p.request_id = rid_;
   p.word_timestamps = want_words_ || label_words_;
   p.segment_timestamps = want_words_ || want_segments_ || labelled_ || asr_format_ == "verbose_json" ||
-                         asr_format_ == "srt" || asr_format_ == "vtt";
+                         asr_format_ == "srt" || asr_format_ == "vtt" || asr_format_ == "rttm";
   p.partial_text = asr_stream_;
   audio_s_ = double(p.pcm.size()) / p.sample_rate;
   // A long recording gets at least its own length.
@@ -1320,11 +1368,21 @@ void HttpSession::deliver_file_done(uint64_t batch, size_t index, int status, js
     return deliver_done(status, std::move(info));
   }
   files_[index].text = info.value("text", "");
+  // A diarizer's text holds the speakers' names alone: who spoke when is in its segments.
+  if (const auto segments = info.find("segments"); segments != info.end() && !segments->empty() && (*segments)[0].contains("speaker"))
+    files_[index].more["segments"] = std::move(*segments);
+  for (const char* key : {"frame_probabilities", "frame_embeddings"})
+    if (info.contains(key)) files_[index].more[key] = std::move(info[key]);
   if (--files_left_) return;
   json transcripts = json::array();
   std::string lines;
-  for (const auto& file : files_) {
-    transcripts.push_back({{"file", file.name}, {"text", file.text}});
+  const bool turns = std::any_of(files_.begin(), files_.end(), [](const auto& file) { return file.more.contains("segments"); });
+  for (auto& file : files_) {
+    json transcript = std::move(file.more);
+    transcript["file"] = file.name;
+    transcript["text"] = file.text;
+    if (turns && !transcript.contains("segments")) transcript["segments"] = json::array();  // a file with no speech
+    transcripts.push_back(std::move(transcript));
     lines += file.text + "\n";
   }
   if (similarity_ && !add_similarity(transcripts)) {
@@ -1678,7 +1736,8 @@ void HttpSession::deliver_done(int status, json info) {
         if (!headers_sent_) begin_stream("text/event-stream");
         json event = {{"type", "transcript.text.done"}, {"text", text}};
         if (info.contains("effective")) event["effective"] = info["effective"];
-        if (info.contains("frame_probabilities")) event["frame_probabilities"] = info["frame_probabilities"];
+        for (const char* key : {"frame_probabilities", "frame_embeddings"})
+          if (info.contains(key)) event[key] = std::move(info[key]);
         if (want_words_ || want_segments_) event["segments"] = std::move(segs);
         if (want_words_ && info.contains("words")) event["words"] = std::move(info["words"]);
         enqueue(chunk("data: " + vc::dump_text(event) + "\n\n"));
@@ -1695,7 +1754,8 @@ void HttpSession::deliver_done(int status, json info) {
         json out = {{"task", "transcribe"}, {"language", info.value("language", "")},
                     {"duration", info.value("duration", audio_s_)}, {"text", text}, {"segments", segs}};
         if (want_words_ && info.contains("words")) out["words"] = info["words"];
-        if (info.contains("frame_probabilities")) out["frame_probabilities"] = info["frame_probabilities"];
+        for (const char* key : {"frame_probabilities", "frame_embeddings"})
+          if (info.contains(key)) out[key] = std::move(info[key]);
         if (info.contains("effective")) out["effective"] = info["effective"];
         body = vc::dump_text(out);
       } else if (asr_format_ == "srt" || asr_format_ == "vtt") {
@@ -1734,10 +1794,22 @@ void HttpSession::deliver_done(int status, json info) {
           }
           body += "\n\n";
         }
+      } else if (asr_format_ == "rttm") {
+        ctype = "text/plain; charset=utf-8";
+        for (const auto& segment : segs) {
+          const auto who = segment.value("speaker", "");
+          if (who.empty()) continue;
+          const double start = segment.value("start", 0.0);
+          char times[64];
+          std::snprintf(times, sizeof(times), "%.3f %.3f", start, segment.value("end", start) - start);
+          body += "SPEAKER " + rttm_name_ + " 1 " + times + " <NA> <NA> " + who + " <NA> <NA>\n";
+        }
       } else {
         json out = {{"text", text}};
         // A diarization's text holds the speakers' names alone: the times are in its segments.
-        if (labelled_ || (speaker_ && !segs.empty() && segs[0].contains("speaker"))) out["segments"] = segs;
+        if (labelled_ || (!segs.empty() && segs[0].contains("speaker"))) out["segments"] = segs;
+        for (const char* key : {"frame_probabilities", "frame_embeddings"})
+          if (info.contains(key)) out[key] = std::move(info[key]);
         if (info.contains("effective")) out["effective"] = info["effective"];
         body = vc::dump_text(out);
       }
@@ -2450,6 +2522,37 @@ std::string read_file(const std::string& p) {
   return std::string(std::istreambuf_iterator<char>(f), {});
 }
 
+#if defined(__APPLE__)
+// Starting a model waits for macOS to open the GPU (28 ms on an M6), then for the disk if its file is not in memory.
+// Begin both here, so that they run while the engine's libraries load. Nothing depends on them: without them the engine
+// does the same work later. Join the thread it returns, if there is one, before the process ends.
+std::thread begin_model_start(const json& config) {
+  bool metal = false;
+  for (const auto& engine : config.value("engines", json::object()))
+    metal |= engine.is_object() && engine.value("device_kind", json()) == "metal";
+  std::thread gpu;
+  if (metal) {
+    gpu = std::thread([] {
+      void* framework = dlopen("/System/Library/Frameworks/Metal.framework/Metal", RTLD_LAZY);
+      void* open_gpu = framework ? dlsym(framework, "MTLCreateSystemDefaultDevice") : nullptr;
+      if (open_gpu) reinterpret_cast<void* (*)()>(open_gpu)();  // one object for the whole process, never released
+    });
+  }
+  for (const auto& model : config.value("models", json::array())) {
+    const auto pack = model.is_object() ? model.value("pack", json()) : json();
+    std::error_code error;
+    if (!pack.is_string() || !std::filesystem::is_regular_file(pack.get<std::string>(), error)) continue;
+    const auto size = std::filesystem::file_size(pack.get<std::string>(), error);
+    const int file = open(pack.get<std::string>().c_str(), O_RDONLY | O_CLOEXEC);
+    if (file < 0) continue;
+    radvisory ahead{0, static_cast<int>(std::min<std::uintmax_t>(size, 256 << 20))};
+    fcntl(file, F_RDADVISE, &ahead);
+    close(file);
+  }
+  return gpu;
+}
+#endif
+
 int usage() {
   std::cerr << "usage: multimodal-server (--config models.json | --model NAME [--backend cpu|cuda|rocm|metal|vulkan])\n"
                "  [--check-config] [--host 127.0.0.1] [--port 8000] [--threads 4]\n"
@@ -2581,6 +2684,10 @@ int main(int argc, char** argv) {
     std::cerr << "config: " << e.what() << "\n";
     return 2;
   }
+#if defined(__APPLE__)
+  std::thread opening_gpu;
+  if (cfg.is_object()) opening_gpu = begin_model_start(cfg);
+#endif
   // A file of the package, or of the source tree, next to the binary.
   const auto packaged = [](const std::string& name) -> std::string {
     std::error_code fec;
@@ -2626,6 +2733,9 @@ int main(int argc, char** argv) {
   const int64_t t0 = vc::now_ns();
   std::string err;
   auto host = vc::Host::create(cfg, &err);
+#if defined(__APPLE__)
+  if (opening_gpu.joinable()) opening_gpu.join();  // a start that failed at once would end the process under it
+#endif
   if (!host) {
     vc::log_json({{"level", "error"}, {"event", "start_failed"}, {"error", err}});
     return 1;

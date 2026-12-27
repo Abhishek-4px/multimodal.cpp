@@ -17,6 +17,10 @@
 #include <fstream>
 #include <stdexcept>
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 namespace vc {
 namespace {
 
@@ -179,11 +183,14 @@ int activation_planes(const json& options) {
   return planes;
 }
 
-// Automatic offload streams text layers while the denoiser stays resident.
+// Automatic offload streams text layers while the denoiser stays resident. On AMD cards with up to 24 GB, six of the
+// denoiser's joint blocks then also take turns in the place of one.
 json flux_options(json options) {
-  if (const auto offload = parse_offload(options); offload.streams()) options["stream_text"] = true;
+  if (const auto offload = parse_offload(options); offload.streams())
+    options["stream_text"] = true, options.emplace("streamed_layers", 6);
   else if (offload.mode == Offload::Mode::none)
-    options.update({{"stream_text", false}, {"pin_text_weights", false}, {"text_device", options.value("device", "CUDA0")}});
+    options.update({{"stream_text", false}, {"pin_text_weights", false}, {"streamed_layers", 0},
+                    {"text_device", options.value("device", "CUDA0")}});
   return options;
 }
 
@@ -201,9 +208,16 @@ media::FluxImage3Tuning flux_tuning(const json& options, ggml_backend* image_bac
   tuning.bfloat16_matmuls = options.value("bfloat16_matmuls", false);
   tuning.float16_sums = options.value("float16_sums", false);
   tuning.bfloat16_conditioning = options.value("bfloat16_conditioning", false);
-  tuning.direct_vae_encode = options.value("direct_vae_encode", false);
+#if defined(__APPLE__) && TARGET_OS_OSX
+  const bool direct_vae_encode = weight_storage(options) == media::FluxImage3WeightStorage::packed &&
+                                 std::string_view(ggml_backend_name(image_backend)).starts_with("MTL");
+#else
+  constexpr bool direct_vae_encode = false;
+#endif
+  tuning.direct_vae_encode = options.value("direct_vae_encode", direct_vae_encode);
   tuning.fused_attention = options.value("fused_attention", false);
   tuning.cpu_repack = options.value("cpu_repack", false);
+  tuning.streamed_layers = options.value("streamed_layers", 0);
   return tuning;
 }
 
