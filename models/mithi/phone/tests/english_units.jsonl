@@ -17,3 +17,11 @@
 {"id": "clock-control", "lang": "en", "text": "The library opens at 9:30 a.m.", "publisher_norm": "The library opens at nine thirty a m", "check": "unchanged"}
 {"id": "hi-unit-neighbor", "lang": "hi", "text": "इस डिब्बे का भार 12 kg है।", "publisher_norm": "इस डिब्बे का भार बारह के जी है।", "check": "unchanged"}
 {"id": "hi-plain-control", "lang": "hi", "text": "नमस्ते, आज मौसम बहुत अच्छा है।", "publisher_norm": "नमस्ते, आज मौसम बहुत अच्छा है।", "check": "unchanged"}
+{"id": "slash-suffix", "lang": "en", "text": "The load is 12kg/m.", "publisher_norm": null, "check": "unchanged"}
+{"id": "colon-suffix", "lang": "en", "text": "The label is 12kg:batch.", "publisher_norm": null, "check": "unchanged"}
+{"id": "dot-word-suffix", "lang": "en", "text": "The label is 12kg.part.", "publisher_norm": null, "check": "unchanged"}
+{"id": "en-dash-suffix", "lang": "en", "text": "The label is 12kg–item.", "publisher_norm": null, "check": "unchanged"}
+{"id": "em-dash-suffix", "lang": "en", "text": "The label is 12kg—item.", "publisher_norm": null, "check": "unchanged"}
+{"id": "unit-range-en-dash", "lang": "en", "text": "The load is 2kg–5kg.", "publisher_norm": null, "check": "unchanged"}
+{"id": "unit-range-em-dash", "lang": "en", "text": "The load is 2kg—5kg.", "publisher_norm": null, "check": "unchanged"}
+{"id": "unit-range-spaced", "lang": "en", "text": "The load is 2 kg - 5 kg.", "publisher_norm": null, "check": "unchanged"}

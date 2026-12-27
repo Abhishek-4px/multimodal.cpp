@@ -247,9 +247,11 @@ struct MayaImpl {
 
   void m_english_units(const LangT& L, const U32& text, int prio, std::vector<Span>* out) {
     // Keep amounts within the exported cardinal table; don't take part of a larger number, identifier or range.
-    const auto& units = R(R"((?<![\w.,+:/–—-])([1-9],[0-9]{3}|[1-9][0-9]{0,3}|0)(?:\.([0-9]{1,4}))?[ \t]*(kg|km)(?![\w-]))",
+    const auto& units = R(R"((?<![\w.,+:/–—-])([1-9],[0-9]{3}|[1-9][0-9]{0,3}|0)(?:\.([0-9]{1,4}))?[ \t]*(kg|km)(?![\w/:\-–—]|\.\w))",
                           PCRE2_CASELESS);
     for (const auto& m : units.finditer(text)) {
+      Regex32::Match range;
+      if (R(R"(^[ \t]*[-–—][ \t]*[0-9])").search(text.substr(m.e), 0, &range, true)) continue;
       size_t before = m.s;
       while (before && isspace(text[before - 1])) --before;
       if (before && (text[before - 1] == U'-' || text[before - 1] == U'+' ||
@@ -468,7 +470,11 @@ struct MayaImpl {
     // _gather priorities (normalize.py:734): only the ported matchers fire; their priority numbers are kept
     if (L.code == "en") {
       m_english_clock(L, text, 7, &ms);
-      m_english_units(L, text, 15, &ms);
+      // Preclean can erase an attached Unicode dash, losing the original boundary.
+      // Leave unit handling unchanged for that input rather than guess its meaning.
+      Regex32::Match dash;
+      if (!R(R"((kg|km)[ \t]*[–—−])", PCRE2_CASELESS).search(text0, 0, &dash, true))
+        m_english_units(L, text, 15, &ms);
       m_english_ordinal(L, text, 20, &ms);
     }
     m_num_range(L, text, 25, &ms);
