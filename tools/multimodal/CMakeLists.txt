@@ -55,7 +55,7 @@ if(OpenSSL_FOUND)
 endif()
 if(WIN32)
   target_compile_definitions(multimodal PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
-  target_link_libraries(multimodal PRIVATE ws2_32 winmm)
+  target_link_libraries(multimodal PRIVATE ws2_32 winmm advapi32)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
