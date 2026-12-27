@@ -3,13 +3,13 @@
 // Ported (line by line from mithi_tts/text_norm, rules=True): the normalise_text wrapper (inline [tags], ALL-CAPS name
 // fold, whitespace), Normalizer.normalize: _ascii_digits, _preclean (quotes, ellipses, parentheses, // junk, "No.",
 // written unit abbreviations, emoji, dashes), the matchers _m_int (with the street-number year rule), _m_year,
-// _m_decimal, _m_num_range, span priority resolution, the postposition merge loop (Tamil attach_postposition),
+// _m_decimal, _m_num_range, English _m_ordinal, span priority resolution, the postposition merge loop (Tamil attach_postposition),
 // _final_sweep, _digit_fallback, the Latin/Indic glue rule, tidy, the Hindi nukta fold.
 // Language number words come from the reference code itself (tools/export_maya_tables.py: cardinal(n) for n < 10,000
 // and year(y) for 1000..2199 per language, so every module's sandhi / combining forms are exact); above 10,000 the
 // LangBase Indian-system composition is used (exact for the Indo-Aryan modules; Dravidian modules override it).
 // NOT ported yet (measured by tools/mithi_fe_cli golden: `norm` identity per corpus): validate_text errors, URL/e-mail
-// identifiers, time/date/currency/percent/ordinal/fraction/ratio/unit-initialism/code/id matchers, rules.pre/post,
+// identifiers, time/date/currency/percent/non-English ordinal/fraction/ratio/unit-initialism/code/id matchers, rules.pre/post,
 // attach_postposition of bn/gu/kn/ml/mr/or/te.
 #include "maya_norm.h"
 
@@ -243,6 +243,32 @@ struct MayaImpl {
 
   struct Span { int prio; size_t s, e; U32 rep; };
 
+  U32 english_ordinal(const LangT& L, long long n) {
+    static const std::map<long long, U32> irregular = {
+        {1, U"first"}, {2, U"second"}, {3, U"third"}, {5, U"fifth"},
+        {8, U"eighth"}, {9, U"ninth"}, {12, U"twelfth"}};
+    if (n >= 100) {
+      const long long scale = n >= 1000 ? 1000 : 100;
+      const U32& scale_word = scale == 1000 ? L.thousand : L.hundred;
+      U32 head = L.cardinal(n / scale) + U" " + scale_word;
+      const long long rest = n % scale;
+      return rest ? head + U" " + english_ordinal(L, rest) : head + U"th";
+    }
+    if (const auto it = irregular.find(n); it != irregular.end()) return it->second;
+    if (const auto tail = irregular.find(n % 10); n >= 20 && tail != irregular.end())
+      return L.cardinal(n - n % 10) + U" " + tail->second;
+    U32 word = L.cardinal(n);
+    if (!word.empty() && word.back() == U'y') return word.substr(0, word.size() - 1) + U"ieth";
+    return word + U"th";
+  }
+
+  void m_english_ordinal(const LangT& L, const U32& text, int prio, std::vector<Span>* out) {
+    // Read standalone ordinals within the existing cardinal table, leaving grouped and decimal numbers intact.
+    const auto& pattern = R("(?<!\\d[.,])\\b(\\d{1,4})-?(?:st|nd|rd|th)(?![A-Za-z0-9])", PCRE2_CASELESS);
+    for (const auto& m : pattern.finditer(text))
+      out->push_back({prio, m.s, m.e, english_ordinal(L, to_ll(m.group(text, 1)))});
+  }
+
   void m_int(const LangT& L, const U32& text, int prio, std::vector<Span>* out) {
     for (auto& m : R("\\b\\d{1,3}(?:,\\d{2,3})+\\b|\\b\\d+\\b").finditer(text)) {
       U32 g = text.substr(m.s, m.e - m.s), digits;
@@ -393,6 +419,7 @@ struct MayaImpl {
     U32 text = preclean(L, ascii_digits(text0));
     std::vector<Span> ms;
     // _gather priorities (normalize.py:734): only the ported matchers fire; their priority numbers are kept
+    if (L.code == "en") m_english_ordinal(L, text, 20, &ms);
     m_num_range(L, text, 25, &ms);
     m_roman(L, text, 27, &ms);
     m_year(L, text, 36, &ms);

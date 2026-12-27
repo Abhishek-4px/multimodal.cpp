@@ -514,6 +514,7 @@
       "ggml-tts": {
         "models": ["omnivoice", "breeze", "drama", "kitten-tts-2-gguf"],
         "env": {"MM_GGML_TTS_ARM_ARCH": "armv8.2-a+dotprod+fp16"},
+        "needs_armv8_2": true,
         "configure": ["cmake", "--preset", "cpu", "-B", "${build}", "-DMM_MODELS=stub;ggml_tts", "-DMM_GGML_TTS_SDK=${sdk}", "-DMM_CPU_ISA=NEON"],
         "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"],
         "sdk": [
@@ -601,6 +602,30 @@
         ],
         "sdk_dirs": ["${sdk}/lite"]
       },
+      "gguf-asr": {
+        "models": ["qwen3-asr", "parakeet"],
+        "needs_armv8_2": true,
+        "configure": ["cmake", "--preset", "cpu", "-B", "${build}", "-DMM_MODELS=stub;sherpa", "-DMM_SPEECH_CPP_ROOT=${sdk}/speech", "-DMM_CPU_ISA=NEON"],
+        "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"],
+        "sdk": [
+          ["git", "init", "-q", "${downloads}/speech-source"],
+          ["git", "-C", "${downloads}/speech-source", "fetch", "--depth", "1", "https://github.com/nyosegawa/speech.cpp.git", "d4b53e6091d28e0f127e718aec06eaa433f407dd"],
+          ["git", "-C", "${downloads}/speech-source", "-c", "core.autocrlf=false", "checkout", "--detach", "FETCH_HEAD"],
+          ["git", "-C", "${downloads}/speech-source", "submodule", "update", "--init", "--recursive", "--depth", "1"],
+          ["git", "-C", "${downloads}/speech-source", "apply", "${root}/tools/speech_asr_bf16_sdk.patch"],
+          ["cmake", "-S", "${downloads}/speech-source/ggml", "-B", "${downloads}/ggml-build", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DGGML_NATIVE=OFF", "-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16", "-DGGML_OPENMP=ON", "-DGGML_LLAMAFILE=ON", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON", "-DBUILD_SHARED_LIBS=OFF", "-DGGML_BUILD_TESTS=OFF", "-DGGML_BUILD_EXAMPLES=OFF", "-DCMAKE_INSTALL_PREFIX=${downloads}/ggml"],
+          ["cmake", "--build", "${downloads}/ggml-build", "--parallel", "${jobs}"],
+          ["cmake", "--install", "${downloads}/ggml-build"],
+          ["cmake", "-S", "${downloads}/speech-source", "-B", "${build}-dep", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DSPEECH_INSTALLED_GGML=ON", "-DCMAKE_PREFIX_PATH=${downloads}/ggml"],
+          ["cmake", "--build", "${build}-dep", "--parallel", "${jobs}", "--target", "libspeech.so"],
+          ["cmake", "-E", "make_directory", "${sdk}/speech/include", "${sdk}/speech/lib"],
+          ["cmake", "-E", "copy", "${downloads}/speech-source/include/speech.h", "${sdk}/speech/include/"],
+          ["bash", "-euo", "pipefail", "-c", "cp -P \"${build}-dep/\"libspeech.so* \"${sdk}/speech/lib/\""],
+          ["cmake", "-E", "make_directory", "${sdk}/speech/share/licenses/speech.cpp"],
+          ["cmake", "-E", "copy", "${root}/packaging/licenses/speech.cpp-v0.11.3.txt", "${sdk}/speech/share/licenses/speech.cpp/LICENSE"]
+        ],
+        "sdk_dirs": ["${sdk}/speech"]
+      },
       "kyutai": {
         "models": ["kyutai"],
         "configure": ["cmake", "--preset", "cpu", "-B", "${build}", "-DMM_MODELS=stub;kyutai", "-DMM_CPU_ISA=NEON"],
@@ -631,6 +656,7 @@
       "turbo": {
         "models": ["chatterbox-turbo", "chatterbox-turbo-clone"],
         "env": {"MM_GGML_TTS_ARM_ARCH": "armv8.2-a+dotprod+fp16"},
+        "needs_armv8_2": true,
         "configure": ["cmake", "--preset", "cpu", "-B", "${build}", "-DMM_MODELS=stub;ggml_tts", "-DMM_GGML_TTS_SDK=${sdk}", "-DMM_CPU_ISA=NEON"],
         "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"],
         "sdk": [
@@ -1186,6 +1212,7 @@
           ["git", "init", "-q", "${downloads}/cohere-ggml"],
           ["git", "-C", "${downloads}/cohere-ggml", "fetch", "--depth", "1", "https://github.com/ggml-org/ggml.git", "4b326040f9303c302abf1ab9703261be2286b167"],
           ["git", "-C", "${downloads}/cohere-ggml", "-c", "core.autocrlf=false", "checkout", "--detach", "FETCH_HEAD"],
+          ["git", "-C", "${downloads}/cohere-ggml", "apply", "${root}/tools/ggml_amx_buffer_free.patch"],
           ["git", "-C", "${downloads}/cohere-ggml", "apply", "${root}/tools/ggml_windows_stack_align.patch"],
           ["cmake", "-S", "${downloads}/cohere-ggml", "-B", "${build}-dep", "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++", "-DGGML_OPENMP_FETCH=ON", "-DBUILD_SHARED_LIBS=ON", "-DGGML_BUILD_TESTS=OFF", "-DGGML_BUILD_EXAMPLES=OFF", "-DGGML_LLAMAFILE=ON", "-DCMAKE_INSTALL_PREFIX=${sdk}", "-DGGML_NATIVE=OFF", "-DGGML_BACKEND_DL=ON", "-DGGML_CPU_ALL_VARIANTS=ON"],
           ["cmake", "--build", "${build}-dep", "--parallel", "${jobs}"],

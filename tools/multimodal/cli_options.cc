@@ -792,7 +792,8 @@ Device chosen_device(const std::string& requested) {
 bool runs_on(const Precision& precision, const Device& device) {
   std::error_code error;
   return contains(precision.backends, device.backend) && architecture_fits(precision, device) != false &&
-         fs::is_regular_file(runner_binary(precision.runner, device.backend), error);
+         fs::is_regular_file(runner_binary(precision.runner, device.backend), error) &&
+         cpu_can_run(precision.runner, device.backend);
 }
 
 const Precision& select_precision(const Model& model, std::string_view tag, const Device& device,
@@ -875,6 +876,11 @@ void check_phone_precision(const Model& model, const Precision& precision, const
 void check_architecture(const Model& model, const Precision& precision, const Device& device,
                         std::string_view display_id) {
   check_phone_precision(model, precision, device, display_id);
+  if (device.phone.empty() && !cpu_can_run(precision.runner, device.backend)) {
+    throw CliError(2, std::string(display_id) + ":" + precision.tag + " needs an ARMv8.2 CPU with dot-product and FP16 "
+                          "instructions, which this one lacks",
+                   "use a Raspberry Pi 5 or newer, or see what runs here with: multimodal list --all");
+  }
   if (!runner_installed(precision.runner, device.backend, device.phone)) {
     throw CliError(2, std::string(display_id) + ":" + precision.tag + " cannot run here: this installation has no " +
                           precision.runner + " runner",
@@ -1217,7 +1223,8 @@ std::string resolve_task(const Model& model, const CliOptions& options, const js
   std::string preferred = model.kind == "speech" ? "tts" : "transcribe";
   if (model.kind == "image") preferred = inputs.contains("image") ? "i2i" : "t2i";
   if (model.kind == "video") {
-    if (inputs.contains("audio_reference") || inputs.contains("audio")) preferred = "a2v";
+    if (inputs.contains("video")) preferred = "retake";
+    else if (inputs.contains("audio_reference") || inputs.contains("audio")) preferred = "a2v";
     else if (inputs.contains("end_image")) preferred = inputs.contains("image") ? "flf2v" : "e2v";
     else preferred = inputs.contains("image") ? "i2v" : "t2v";
   }
