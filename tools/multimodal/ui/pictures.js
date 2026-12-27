@@ -8,6 +8,8 @@ const SHAPES = [["Square", 1], ["Landscape", 4 / 3], ["Portrait", 3 / 4], ["Wide
 const STEP = 32, SECONDS = [1, 2, 3, 5, 10]; // the page's sides are multiples of 32, or of a model's larger step; lengths are one frame plus a multiple of 8
 const PIXELS = 160e6; // the most a video may have in all its frames
 const queue = [];
+// Keep only request settings and references to the already prepared Blobs in this tab.
+const failed = new WeakMap(), retrying = new WeakMap();
 let now = null; // the one the model is working on
 // The queue lives in this page only, so the browser asks before a reload or a closed tab loses it.
 addEventListener("beforeunload", event => { if (now || queue.length) event.preventDefault(); });
@@ -187,22 +189,36 @@ async function work() {
   const take = queue.shift(), job = now = {take, stop: new AbortController(), began: performance.now(), step: 0}, watch = setInterval(tell, 500);
   isCold(job);
   redraw(take);
+  const replay = retrying.get(take);
+  retrying.delete(take);
+  let snapshot = replay, response, terminal, last, transportFailed = false;
   try {
-    const m = await manifest(take.model), inputs = {};
-    for (const [role, list] of Object.entries(take.refs)) {
-      const all = await Promise.all(list.map(async ({blob}) => base64(new Uint8Array(await blob.arrayBuffer()))));
-      inputs[role] = m.inputs[role].max_items > 1 ? all : all[0];
+    const m = replay ? null : await manifest(take.model);
+    const fields = replay ? null
+      : {model: take.key, ...take.device && {device: take.device}, prompt: take.text, params: {...take.set, stream: true}};
+    const roles = replay?.roles ?? Object.entries(take.refs).map(([role, list]) =>
+      ({role, multiple: m.inputs[role].max_items > 1, blobs: list.map(ref => ref.blob)}));
+    if (!replay && take.kind === "image") snapshot = {settings: JSON.stringify(fields), roles};
+    const inputs = {};
+    for (const {role, multiple, blobs} of roles) {
+      const all = await Promise.all(blobs.map(async blob => base64(new Uint8Array(await blob.arrayBuffer()))));
+      inputs[role] = multiple ? all : all[0];
     }
-    const response = await api("/v1/generate", {body: {model: take.key, ...take.device && {device: take.device}, prompt: take.text, params: {...take.set, stream: true}, inputs}, signal: job.stop.signal});
-    let last;
+    const observeTransport = take.kind === "image" ? () => { transportFailed = true; } : undefined;
+    const body = {...(snapshot ? JSON.parse(snapshot.settings) : fields), inputs};
+    response = await api("/v1/generate", {body, signal: job.stop.signal}, observeTransport);
     for await (const event of eventsOf(response)) {
-      if (event.error) throw event.error;
+      if (event.error) {
+        if (event.type === "error") terminal = event.error;
+        throw event.error;
+      }
       if (!event.steps) { last = event; continue; }
       job.at = performance.now();
       if (!job.step || event.step <= job.step) { job.first = event.step; job.since = job.at; }
       Object.assign(job, {step: event.step, steps: event.steps});
       tell();
     }
+    if (take.kind === "image") job.stop.signal.throwIfAborted();
     if (!last?.b64_json) throw {message: "The model stopped before the end.", hint: "Try again, or choose a smaller size."};
     const file = new Blob([Uint8Array.from(atob(last.b64_json), c => c.charCodeAt(0))], {type: take.kind === "video" ? "video/mp4" : "image/png"});
     take.took = performance.now() - job.began;
@@ -216,14 +232,19 @@ async function work() {
       return amend(take, seen);
     });
   } catch (error) {
-    drop(take);
+    const cancelled = error.name === "AbortError" || (take.kind === "image" && job.stop.signal.aborted);
+    const offer = snapshot && !cancelled && !replay && !last?.b64_json && terminal?.code === "media_generation_failed";
+    if (offer) failed.set(take, {snapshot, message: terminal.message || "Picture generation failed."});
+    else drop(take);
     giveBack(take.kind, take.text);
-    if (error.name !== "AbortError") S[take.kind].problem = error.message ? error : {message: String(error), hint: ""};
+    if (!cancelled) S[take.kind].problem = take.kind === "image" && (response || transportFailed) && !terminal && !last?.b64_json
+      ? {message: "The picture outcome is unknown.", hint: "The connection ended without a result or a confirmed generation error."}
+      : error.message ? error : {message: String(error), hint: ""};
   }
   clearInterval(watch);
   now = null;
   drawQueue();
-  if (take.done) redraw(take, true);
+  if (take.done || failed.has(take)) redraw(take, take.done);
   if (S.kind === take.kind) drawBox();
   work();
 }
@@ -266,11 +287,12 @@ function tell() {
   for (const other of queue) for (const el of document.querySelectorAll(`[data-of="${other.id}"]:not(progress)`)) el.textContent = state(other);
 }
 const waiting = take => `<progress data-of="${take.id}" value="${now?.take === take ? now.step / (now.steps ?? 1) : 0}" aria-label="Progress"></progress>`;
-const inside = take => take.thumb ? `<img src="${URL.createObjectURL(take.thumb)}" alt="" loading="lazy">` : take.done ? icon(take.kind) : waiting(take);
+const inside = take => take.thumb ? `<img src="${URL.createObjectURL(take.thumb)}" alt="" loading="lazy">` : take.done ? icon(take.kind) : failed.has(take) ? "Failed" : waiting(take);
 function tile(take) {
   const el = document.createElement("li");
   el.id = "t-" + take.id;
-  el.innerHTML = `<button type="button" data-tool="select" aria-label="${esc(take.text)}" title="${esc(take.text)}">${inside(take)}${star(take)}${take.seconds ? `<small>${take.seconds.toFixed(1)} s</small>` : ""}</button>`;
+  const label = failed.has(take) ? `${take.text}, failed` : take.text;
+  el.innerHTML = `<button type="button" data-tool="select" aria-label="${esc(label)}" title="${esc(take.text)}">${inside(take)}${star(take)}${take.seconds ? `<small>${take.seconds.toFixed(1)} s</small>` : ""}</button>`;
   $("img", el)?.addEventListener("load", event => URL.revokeObjectURL(event.target.src));
   if (take.id === S.on) el.setAttribute("aria-current", "true");
   return el;
@@ -300,6 +322,7 @@ let shown = "";
 export async function drawStage(fresh) {
   const take = current(), el = $("#stage"), url = shown, focus = el.contains(document.activeElement);
   if (!take) el.replaceChildren();
+  else if (failed.has(take)) el.innerHTML = `<p id="picture-failure" role="status" tabindex="-1">${esc(failed.get(take).message)}</p><p>${esc(take.text)}</p><div class="chips"><button type="button" class="chip" data-tool="retry" aria-describedby="picture-failure">Retry</button><button type="button" class="chip" data-tool="dismiss-failure">Dismiss</button></div>`;
   else if (!take.done) el.innerHTML = `<div class="wait"><canvas width="${take.width}" height="${take.height}"></canvas><div><b data-of="${take.id}" role="status">${state(take)}</b>${waiting(take)}<button type="button" class="chip" data-tool="cancel">Cancel</button></div></div><p>${esc(take.text)}</p>`;
   else {
     const file = await soundOf(take).catch(() => null);
@@ -327,7 +350,31 @@ const start = (kind, blob, name) => { // from a result
   return addRefs([new File([blob], name, {type: "image/png"})], "image").then(() => $("#text").focus());
 };
 export function usePicture(take, name) {
-  if (name === "cancel") {
+  if (name === "select" && failed.has(take)) {
+    select(take);
+    // Let Tab reach Retry from the error. Repeating Enter on the tile cannot start a request.
+    $("#picture-failure")?.focus();
+  } else if (name === "retry" || name === "dismiss-failure") {
+    const failure = failed.get(take);
+    if (!failure || !S.takes.includes(take)) return true;
+    failed.delete(take);
+    const focus = $("#stage").contains(document.activeElement);
+    if (name === "dismiss-failure") {
+      if (focus) $("#text").focus();
+      drop(take);
+    } else {
+      retrying.set(take, failure.snapshot);
+      S[take.kind].problem = null;
+      queue.push(take);
+      if (focus) $(`#t-${take.id} button`)?.focus();
+      redraw(take);
+      drawQueue();
+      drawBox();
+      work();
+    }
+  } else if (name === "cancel") {
+    if (failed.has(take)) return true;
+    retrying.delete(take);
     if (now?.take === take) now.stop.abort(); else { queue.splice(queue.indexOf(take), 1); drop(take); giveBack(take.kind, take.text); drawQueue(); }
   } else if (name === "again") {
     if (!S.models.has(take.model) || !has(take.model, take.key.split(":")[1])) note("Download that model again first."); else add({...take, thumb: null, took: 0, set: {...take.set, seed: chance()}});

@@ -36,12 +36,13 @@ for (const kind in FIRST_MODEL) S[kind] = {model: store.get(kind + "-model"), st
 for (const name of ["model", "job", "on", "problem"]) Object.defineProperty(S, name, {get: () => S[S.kind][name], set: value => { S[S.kind][name] = value; }});
 const KEEP = 500; // results kept in this browser, and every favourite
 
-async function api(path, options = {}) {
+async function api(path, options = {}, onTransportFailure) {
   let response;
   try {
     response = await fetch(path, options.body instanceof FormData ? {...options, method: "POST"} : options.body ? {...options, method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(options.body)} : options);
   } catch (error) {
     if (error.name === "AbortError") throw error;
+    onTransportFailure?.();
     throw {message: "The server is not answering.", hint: "Start it again with multimodal serve."};
   }
   if (response.ok) return response;
