@@ -175,7 +175,7 @@ struct MayaImpl {
   }
 
   // ---------------------------------------------------------------- Normalizer._preclean
-  U32 preclean(const LangT& L, U32 t) {
+  U32 preclean(const LangT& L, U32 t, std::vector<size_t>* unit_dashes = nullptr) {
     t = ascii_digits(t);
     t = replace(t, U"\u2212", U"-");
     {
@@ -200,8 +200,25 @@ struct MayaImpl {
     t = emoji->sub(t, U" ");
     t = R("(?<=[\\d])\\s*[\u2013\u2014]\\s*(?=[\\d])").sub(t, U"\u2013");
     t = R("\\s+[\u2013\u2014]\\s+(?=\\d)").sub(t, U" \u2013 ");
+    std::vector<size_t> dash_positions;
+    if (unit_dashes) {
+      for (const auto& m : R(R"([0-9][ \t]*(?:kg|km)[ \t]*[–—])", PCRE2_CASELESS).finditer(t))
+        dash_positions.push_back(m.e - 1);
+    }
     t = R("[\u2014]").sub(t, U" ");
     t = R("(?<![\\d\\s])[\u2013](?![\\d\\s])").sub(t, U" ");
+    if (unit_dashes) {
+      size_t removed = 0;
+      for (size_t i = 0; i < t.size();) {
+        if (t[i] != U' ' && t[i] != U'\t') { ++i; continue; }
+        size_t end = i + 1;
+        while (end < t.size() && (t[end] == U' ' || t[end] == U'\t')) ++end;
+        for (size_t dash : dash_positions)
+          if (dash >= i && dash < end && t[dash] == U' ') unit_dashes->push_back(i - removed);
+        removed += end - i - 1;
+        i = end;
+      }
+    }
     t = R("[ \\t]{2,}").sub(t, U" ");
     return t;
   }
@@ -245,11 +262,22 @@ struct MayaImpl {
 
   struct Span { int prio; size_t s, e; U32 rep; };
 
-  void m_english_units(const LangT& L, const U32& text, int prio, std::vector<Span>* out) {
+  void m_english_units(const LangT& L, const U32& text, const std::vector<size_t>& dashes, int prio, std::vector<Span>* out) {
     // Keep amounts within the exported cardinal table; don't take part of a larger number, identifier or range.
     const auto& units = R(R"((?<![\w.,+:/–—-])([1-9],[0-9]{3}|[1-9][0-9]{0,3}|0)(?:\.([0-9]{1,4}))?[ \t]*(kg|km)(?![\w/:\-–—]|\.\w))",
                           PCRE2_CASELESS);
     for (const auto& m : units.finditer(text)) {
+      bool adjacent_dash = false;
+      for (size_t dash : dashes) {
+        if (dash >= m.s && dash < m.e) continue;
+        size_t lo = dash < m.s ? dash : m.e;
+        size_t hi = dash < m.s ? m.s : dash + 1;
+        bool adjacent = true;
+        for (size_t i = lo; i < hi; ++i)
+          if (!isspace(text[i])) { adjacent = false; break; }
+        if (adjacent) { adjacent_dash = true; break; }
+      }
+      if (adjacent_dash) continue;
       Regex32::Match range;
       if (R(R"(^[ \t]*[-–—][ \t]*[0-9])").search(text.substr(m.e), 0, &range, true)) continue;
       size_t before = m.s;
@@ -465,16 +493,13 @@ struct MayaImpl {
 
   // ---------------------------------------------------------------- Normalizer.normalize
   U32 normalize(const LangT& L, const U32& text0) {
-    U32 text = preclean(L, ascii_digits(text0));
+    std::vector<size_t> unit_dashes;
+    U32 text = preclean(L, ascii_digits(text0), L.code == "en" ? &unit_dashes : nullptr);
     std::vector<Span> ms;
     // _gather priorities (normalize.py:734): only the ported matchers fire; their priority numbers are kept
     if (L.code == "en") {
       m_english_clock(L, text, 7, &ms);
-      // Preclean can erase an attached Unicode dash, losing the original boundary.
-      // Leave unit handling unchanged for that input rather than guess its meaning.
-      Regex32::Match dash;
-      if (!R(R"((kg|km)[ \t]*[–—−])", PCRE2_CASELESS).search(text0, 0, &dash, true))
-        m_english_units(L, text, 15, &ms);
+      m_english_units(L, text, unit_dashes, 15, &ms);
       m_english_ordinal(L, text, 20, &ms);
     }
     m_num_range(L, text, 25, &ms);

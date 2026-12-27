@@ -25,3 +25,4 @@
 {"id": "unit-range-en-dash", "lang": "en", "text": "The load is 2kg–5kg.", "publisher_norm": null, "check": "unchanged"}
 {"id": "unit-range-em-dash", "lang": "en", "text": "The load is 2kg—5kg.", "publisher_norm": null, "check": "unchanged"}
 {"id": "unit-range-spaced", "lang": "en", "text": "The load is 2 kg - 5 kg.", "publisher_norm": null, "check": "unchanged"}
+{"id": "mixed-unit-range", "lang": "en", "text": "The load is 2kg—5kg. Another weighs 12kg.", "baseline_text": "The load is 2kg—5kg. Another weighs twelve kilograms.", "publisher_norm": null, "check": "mixed"}

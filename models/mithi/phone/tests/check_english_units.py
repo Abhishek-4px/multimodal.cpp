@@ -50,17 +50,20 @@ with a.out.open('x', encoding='utf-8') as f:
     for case in cases:
         baseline = call(a.baseline, case)
         candidate = call(a.candidate, case)  # Always time both variants, including after a failed or broken baseline.
+        control = call(a.baseline, {**case, 'text': case['baseline_text']}) if case['check'] == 'mixed' else None
         baseline['quality'] = ('UNASSESSED: no publisher reference' if case['publisher_norm'] is None else ('PASS' if baseline.get('norm') == case['publisher_norm'] else 'BROKEN QUALITY')) if baseline['status'] == 'COMPLETED' else ('FAIL: invalid response' if baseline['status'] == 'INVALID RESPONSE' else 'NOT RUN')
         if candidate['status'] != 'COMPLETED':
             candidate['quality'] = 'FAIL: invalid response' if candidate['status'] == 'INVALID RESPONSE' else 'NOT RUN'
         elif case['check'] == 'publisher':
             candidate['quality'] = 'PASS' if candidate['norm'] == case['publisher_norm'] else 'BROKEN QUALITY'
+        elif case['check'] == 'mixed':
+            candidate['quality'] = ('PASS' if candidate['norm'] == control['norm'] else 'BROKEN QUALITY: mixed boundary') if control['status'] == 'COMPLETED' else 'NOT RUN: mixed control unavailable'
         elif baseline['status'] != 'COMPLETED':
             candidate['quality'] = 'NOT RUN: baseline normalization unavailable for guard'
         else:
             candidate['quality'] = 'PASS' if candidate['norm'] == baseline['norm'] else 'BROKEN QUALITY: changed guard'
         record = {'id': case['id'], 'text': case['text'], 'lang': case['lang'], 'check': case['check'],
-                  'publisher_norm': case['publisher_norm'], 'baseline': baseline, 'candidate': candidate}
+                  'publisher_norm': case['publisher_norm'], 'baseline': baseline, 'candidate': candidate, 'baseline_control': control}
         f.write(json.dumps(record, ensure_ascii=False) + '\n'); f.flush()
         failed |= candidate['quality'] != 'PASS'
 raise SystemExit(1 if failed else 0)
