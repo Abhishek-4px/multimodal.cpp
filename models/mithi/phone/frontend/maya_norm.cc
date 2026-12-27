@@ -3,14 +3,14 @@
 // Ported (line by line from mithi_tts/text_norm, rules=True): the normalise_text wrapper (inline [tags], ALL-CAPS name
 // fold, whitespace), Normalizer.normalize: _ascii_digits, _preclean (quotes, ellipses, parentheses, // junk, "No.",
 // written unit abbreviations, emoji, dashes), the matchers _m_int (with the street-number year rule), _m_year,
-// _m_decimal, _m_num_range, English _m_ordinal, bounded English kg/km amounts, explicit English 12-hour colon clocks, span priority resolution,
+// _m_decimal, _m_num_range, English _m_ordinal, bounded English kg/km amounts, explicit English 12-hour colon clocks, standalone English dollar-and-cent amounts, span priority resolution,
 // the postposition merge loop (Tamil attach_postposition),
 // _final_sweep, _digit_fallback, the Latin/Indic glue rule, tidy, the Hindi nukta fold.
 // Language number words come from the reference code itself (tools/export_maya_tables.py: cardinal(n) for n < 10,000
 // and year(y) for 1000..2199 per language, so every module's sandhi / combining forms are exact); above 10,000 the
 // LangBase Indian-system composition is used (exact for the Indo-Aryan modules; Dravidian modules override it).
 // NOT ported yet (measured by tools/mithi_fe_cli golden: `norm` identity per corpus): validate_text errors, URL/e-mail
-// identifiers, other time forms, other date forms, currency/percent/non-English ordinal/fraction/ratio/unit-initialism/code/id
+// identifiers, other time forms, other date forms, other currency forms/percent/non-English ordinal/fraction/ratio/unit-initialism/code/id
 // matchers, rules.pre/post,
 // attach_postposition of bn/gu/kn/ml/mr/or/te.
 #include "maya_norm.h"
@@ -181,7 +181,7 @@ struct MayaImpl {
 
   // ---------------------------------------------------------------- Normalizer._preclean
   U32 preclean(const LangT& L, U32 t, std::vector<size_t>* unit_dashes = nullptr,
-               std::vector<size_t>* date_dashes = nullptr) {
+               std::vector<size_t>* date_dashes = nullptr, std::vector<size_t>* dollar_dashes = nullptr) {
     t = ascii_digits(t);
     t = replace(t, U"\u2212", U"-");
     {
@@ -206,7 +206,11 @@ struct MayaImpl {
     t = emoji->sub(t, U" ");
     t = R("(?<=[\\d])\\s*[\u2013\u2014]\\s*(?=[\\d])").sub(t, U"\u2013");
     t = R("\\s+[\u2013\u2014]\\s+(?=\\d)").sub(t, U" \u2013 ");
-    std::vector<size_t> date_dash_positions, unit_dash_positions;
+    std::vector<size_t> date_dash_positions, unit_dash_positions, dollar_dash_positions;
+    if (dollar_dashes && t.find(U'$') != U32::npos) {
+      for (size_t i = 0; i < t.size(); ++i)
+        if (t[i] == U'—' || t[i] == U'–') dollar_dash_positions.push_back(i);
+    }
     if (date_dashes) {
       const auto dates = english_written_date_regex().finditer(t);
       for (size_t i = 1; i < dates.size(); ++i) {
@@ -240,6 +244,7 @@ struct MayaImpl {
     };
     map_dashes(unit_dash_positions, unit_dashes);
     map_dashes(date_dash_positions, date_dashes);
+    map_dashes(dollar_dash_positions, dollar_dashes);
     t = R("[ \\t]{2,}").sub(t, U" ");
     return t;
   }
@@ -313,6 +318,49 @@ struct MayaImpl {
       U32 rep = number_words(L, amount);
       rep += lower(m.group(text, 3)) == U"kg" ? U" kilograms" : U" kilometers";
       out->push_back({prio, m.s, m.e, std::move(rep)});
+    }
+  }
+
+  void m_english_dollars(const LangT& L, const U32& text, const std::vector<size_t>& erased_dashes,
+                         int prio, std::vector<Span>* out) {
+    if (text.find(U'$') == U32::npos) return;
+    // This slice accepts ungrouped positive dollars and exactly two digits with 01–99 cents.
+    const auto& amount = R(R"((?<!\S)\$([1-9][0-9]{0,3})\.(0[1-9]|[1-9][0-9])(?=$|[\s;!?)]|,(?![0-9])|\.(?![\w.])))");
+    static const std::string endpoint = R"([+-]?[$£€₹¥]?[0-9]+(?:[.,][0-9]+)*)";
+    static const std::string other_currency =
+        R"((?:(?-i:[A-Z]{3})|CAD|AUD|NZD|HKD|SGD|TWD|BND|JMD|BSD|BBD|BMD|XCD|TTD|FJD|GYD|LRD|NAD|SBD|SRD|ZWL|MXN|ARS|CLP|COP|UYU|GBP|EUR|INR|JPY|CNY|CHF))";
+    static const std::string money = R"(\$[0-9]+\.[0-9]{2})";
+    const auto& range = R(R"((?=((?<![\w.]))" + endpoint +
+                          R"((?:\s*[-–—]\s*|\s+(?:to|through|until)\s+))" + endpoint + "))",
+                          PCRE2_CASELESS);
+    const auto& qualified = R(R"((?=((?<!\w)(?:)" + other_currency + R"(\s+)" + money + "|" +
+                              money + R"(\s+)" + other_currency + "|" +
+                              money + R"(\s+[a-z]+\s+dollars?)(?!\w))))", PCRE2_CASELESS);
+    const auto ranges = range.finditer(text);
+    const auto qualifiers = qualified.finditer(text);
+    size_t range_index = 0, qualifier_index = 0;
+    const auto touches = [](const auto& spans, size_t& index, const Regex32::Match& match) {
+      while (index < spans.size() && spans[index].g[1].second <= static_cast<long>(match.s)) ++index;
+      return index < spans.size() && spans[index].s < match.e;
+    };
+    for (const auto& m : amount.finditer(text)) {
+      if (touches(ranges, range_index, m) || touches(qualifiers, qualifier_index, m) ||
+          keyword_before(text, m.s, L.id_keywords, 3)) continue;
+      size_t left = m.s, right = m.e;
+      while (left && (text[left - 1] == U' ' || text[left - 1] == U'\t')) --left;
+      while (right < text.size() && (text[right] == U' ' || text[right] == U'\t')) ++right;
+      const auto is_marker = [](char32_t c) {
+        return c == U'+' || c == U'-' || c == U'–' || c == U'—' || c == U'$' ||
+               c == U'£' || c == U'€' || c == U'₹' || c == U'¥';
+      };
+      if ((left && is_marker(text[left - 1])) || (right < text.size() && is_marker(text[right]))) continue;
+      const auto dash = std::lower_bound(erased_dashes.begin(), erased_dashes.end(), left);
+      if (dash != erased_dashes.end() && *dash < right) continue;
+      const long long dollars = to_ll(m.group(text, 1));
+      const long long cents = to_ll(m.group(text, 2));
+      U32 spoken = L.cardinal(dollars) + (dollars == 1 ? U" dollar " : U" dollars ");
+      spoken += L.cardinal(cents) + (cents == 1 ? U" cent" : U" cents");
+      out->push_back({prio, m.s, m.e, std::move(spoken)});
     }
   }
 
@@ -555,14 +603,15 @@ struct MayaImpl {
 
   // ---------------------------------------------------------------- Normalizer.normalize
   U32 normalize(const LangT& L, const U32& text0) {
-    std::vector<size_t> unit_dashes, date_dashes;
+    std::vector<size_t> unit_dashes, date_dashes, dollar_dashes;
     U32 text = preclean(L, ascii_digits(text0), L.code == "en" ? &unit_dashes : nullptr,
-                        L.code == "en" ? &date_dashes : nullptr);
+                        L.code == "en" ? &date_dashes : nullptr, L.code == "en" ? &dollar_dashes : nullptr);
     std::vector<Span> ms;
     // _gather priorities (normalize.py:734): only the ported matchers fire; their priority numbers are kept
     if (L.code == "en") {
       m_english_clock(L, text, 7, &ms);
       m_english_units(L, text, unit_dashes, 15, &ms);
+      m_english_dollars(L, text, dollar_dashes, 18, &ms);
       m_english_written_date(L, text, date_dashes, 19, &ms);
       m_english_ordinal(L, text, 20, &ms);
     }
