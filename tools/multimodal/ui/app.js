@@ -63,11 +63,11 @@ async function* eventsOf(response) {
 
 // Models and precisions
 const list = kind => [...S.models.values()].filter(m => m.kind === kind);
-const has = (id, tag) => S.models.get(id).pulled_precisions.includes(tag);
+const has = (id, tag) => S.models.get(id).pulled_precisions?.includes(tag) ?? false;
 const usable = m => m.precisions.filter(p => p.available && !p.needs_conversion);
 function tagOf(id) {
   const m = S.models.get(id), first = m.default_precision, picked = m.precisions.find(p => p.id === S.picked[id] && p.available)?.id;
-  return picked ?? (first && has(id, first) ? first : m.pulled_precisions.find(tag => m.precisions.some(p => p.id === tag && p.available && !p.device)) ?? first) ?? (m.precisions.find(p => p.available) ?? m.precisions[0]).id;
+  return picked ?? (first && has(id, first) ? first : m.pulled_precisions?.find(tag => m.precisions.some(p => p.id === tag && p.available && !p.device)) ?? first) ?? (m.precisions.find(p => p.available) ?? m.precisions[0]).id;
 }
 // The hardware: what the server chose by itself, unless the user chose for this model.
 const deviceField = id => S.runOn[id] ? {device: S.runOn[id]} : {};
@@ -91,6 +91,27 @@ function short(m, p) {
   const at = placeOf(m, p), card = (c.devices?.find(d => d.id === at) ?? (at === c.device.id ? c.device : null))?.memory_gb, have = card || c.ram_gb, need = p.minimum_memory_gb ?? p.memory_gb ?? (p.download_bytes ?? 0) / 1e9;
   if (have && need > have * 1.05 && !(card && c.offload)) return `Needs about ${gb(need)} of memory, and this ${card ? "graphics card" : "computer"} has ${gb(have)}.`;
   return bytes > c.disk_free_gb * 1e9 ? `The download needs ${gb(bytes / 1e9)} of disk space, and ${gb(c.disk_free_gb)} are free.` : "";
+}
+// Offer a known-fit alternative only before the person has chosen a model in this category.
+function modelSuggestion(kind) {
+  if (!["speech", "transcription", "image"].includes(kind) || !S.computer?.device || !Number.isFinite(S.computer.disk_free_gb) || S[kind].chosen || S[kind].suggestionDismissed) return;
+  const saved = store.get(kind + "-model");
+  if (S.models.get(saved)?.kind === kind) return;
+  const model = S.models.get(S[kind].model);
+  if (!model) return;
+  const memory = p => p.minimum_memory_gb ?? p.memory_gb;
+  const known = p => Number.isFinite(memory(p)) && memory(p) > 0;
+  const hasMemory = (m, p) => {
+    const c = S.computer, at = placeOf(m, p), card = (c.devices?.find(d => d.id === at) ?? (at === c.device.id ? c.device : null))?.memory_gb;
+    return Number.isFinite(card || c.ram_gb) && (card || c.ram_gb) > 0;
+  };
+  const selected = precisionOf(model.id);
+  if (!selected || !known(selected) || !hasMemory(model, selected) || !short(model, selected).startsWith("Needs about ")) return;
+  const candidates = list(kind).filter(m => m.id !== model.id && !WORDLESS.includes(m.id) && m.precisions?.length)
+    .map(m => ({model: m, precision: precisionOf(m.id)}))
+    .filter(({model: m, precision: p}) => p && p.available && !p.needs_conversion && known(p) && hasMemory(m, p) && !short(m, p))
+    .sort((a, b) => Number(has(b.model.id, b.precision.id)) - Number(has(a.model.id, a.precision.id)) || memory(a.precision) - memory(b.precision));
+  return candidates[0]?.model;
 }
 function advice(m) {
   const p = precisionOf(m.id), why = short(m, p), other = why && usable(m).filter(x => placeOf(m, x) === placeOf(m, p) && !short(m, x)).sort((a, b) => (b.download_bytes ?? 0) - (a.download_bytes ?? 0))[0];
@@ -134,6 +155,7 @@ async function choose(id) {
   at.problem = null;
   try { await findVoices(await manifest(id)); } catch (error) { at.problem = error; return; }
   at.model = id;
+  at.chosen = true;
   store.set(kind + "-model", id);
   if (kind === "speech" && !refRole(S.manifests[id])) stopMic();
 }
@@ -709,7 +731,9 @@ function drawDock() {
       : p.available && !p.needs_conversion ? `<button type="button" class="get end" id="go" data-act="pull-go">${icon("save")}${load(p)}</button>` : ""));
   if (inside && document.activeElement === document.body) $("#go")?.focus({preventScroll: true});
   const failed = S.problem ?? (job?.state === "failed" ? job.error : !p.available || p.needs_conversion ? {message: "This model cannot be downloaded here.", hint: `See: multimodal show ${m.id}`} : null), warn = !failed && !ready(m.id) && !active(job) && advice(S.models.get(m.id));
-  $("#alert").innerHTML = failed ? problem(failed) : warn ? `<p class="warn">${esc(warn)}</p>` : "";
+  const suggestion = !failed && !active(job) && modelSuggestion(S.kind);
+  const alert = $("#alert"), html = failed ? problem(failed) : suggestion ? `<div class="suggestion"><p class="warn">${esc(short(S.models.get(m.id), p))}</p><button type="button" class="chip" id="suggest-try" data-suggest="${esc(suggestion.id)}">Try ${esc(suggestion.name)}</button><button type="button" class="chip" id="suggest-dismiss" data-act="suggest-dismiss" aria-label="Dismiss suggestion">Dismiss</button></div>` : warn ? `<p class="warn">${esc(warn)}</p>` : "";
+  if (alert.innerHTML !== html) swap(alert, html);
 }
 function drawVoices() {
   if (S.kind === "transcription") { drawDrop(); swap($("#voices"), history()); return showTools(); }
@@ -992,6 +1016,8 @@ document.addEventListener("click", async event => {
   else if (d.menu) { if (S.menu === d.menu) closeMenu(d.menu); else if (d.menu !== "memory" || S.loaded) openMenu(d.menu); }
   else if (d.voice) { (S.values[S.model] ??= {}).voice = d.voice; only("[data-voice]", button); }
   else if (d.pick) { await pickModel(d.pick); closeMenu(); drawBox(); $("#c-model").focus(); }
+  else if (d.suggest) { if (modelSuggestion(S.kind)?.id === d.suggest) await pickModel(d.suggest); drawBox(); $("#c-model")?.focus(); }
+  else if (d.act === "suggest-dismiss") { S[S.kind].suggestionDismissed = true; drawDock(); $("#c-model")?.focus(); }
   else if (d.open) use(d.open);
   else if (d.filter) { S.filter = d.filter; only("[data-filter]", button); drawRows(); }
   else if (d.pull) pull(d.pull);

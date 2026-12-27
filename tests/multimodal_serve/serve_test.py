@@ -377,8 +377,22 @@ def routing(router):
         assert json.loads(response.read())["error"]["code"] == "request_too_large"
     assert not router.starts(VOICE), "invalid generate request started a runner"
 
+    for fields, code, message in (
+        ({}, "invalid_request_error", "input is required and must be a string"),
+        ({"input": 123}, "invalid_request_error", "input is required and must be a string"),
+        ({"input": None}, "invalid_request_error", "input is required and must be a string"),
+        ({"input": ""}, "invalid_input", "input must not be blank"),
+        ({"input": " \t\r\n"}, "invalid_input", "input must not be blank"),
+    ):
+        result = router.request(SPEECH, {"model": VOICE, **fields})
+        assert result == (400, {"error": {
+            "message": message, "hint": "Check the value of 'input'.", "param": "input", "code": code,
+        }}), result
+        assert not router.starts(VOICE), "invalid speech input started a runner"
+
     first = speech(router)
     assert first["request"]["model"] == RUNNERS[VOICE], first
+    assert first["request"]["input"] == "say hello" and router.starts(VOICE) == [first["port"]], first
     generated = expect_ok(router.request("/v1/generate", {
         "model": "test-voice", "task": "clone", "prompt": "say hello",
         "inputs": {"ref_audio": "UklGRg=="}, "params": {"voice": "lee"},
@@ -870,6 +884,19 @@ def run_uses_server(router):
     assert "using    multimodal serve" in log and "loaded " in log and "loaded " not in again_log, (log, again_log)
     named, _ = run_command(router, "--device", "cpu")
     assert named == first and loads() == 1, "the server's own device is the same copy of the model"
+    # A model too large for this computer is warned about once, however many recordings the server takes.
+    path = Path(router.start["env"]["MULTIMODAL_CATALOG_DIR"]) / "whisper.json"
+    manifest = path.read_text(encoding="utf-8")
+    large = json.loads(manifest)
+    large["precisions"]["q8_0"]["memory_gb"] = 100000
+    path.write_text(json.dumps(large), encoding="utf-8")
+    command = [str(router.cli), "run", "whisper", "-o", str(router.state / ".json")]
+    for name in ("one.wav", "two.wav"):
+        (router.state / name).write_bytes(b"RIFF")
+        command.append(str(router.state / name))
+    result = subprocess.run(command, capture_output=True, text=True, timeout=15, env=router.start["env"])
+    path.write_text(manifest, encoding="utf-8")
+    assert result.returncode == 0 and result.stderr.count("warning:") == 1 and loads() == 1, result
     # Settings the server does not have, a graphics card list it does not have, and the model's own log: all run alone.
     for args, env, why in ((["--threads", "1"], None, "started with other settings"),
                            ([], {"CUDA_VISIBLE_DEVICES": "7"}, "started with other settings"),

@@ -1,9 +1,9 @@
 # Z-Image Turbo
 
 Text to image, image to image and inpainting with [Tongyi-MAI/Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0). Text to image is verified
-on NVIDIA GPUs with 24 GB, AMD GPUs with 16 and 24 GB and on x86-64 and ARM64 CPUs. Image to image and
-inpainting are verified on NVIDIA GPUs and x86-64 and ARM64 CPUs. The release packages include it
-for x86-64 and ARM64 Linux, and for Windows on the CPU and NVIDIA GPUs.
+on NVIDIA GPUs with 24 GB, AMD GPUs with 16 and 24 GB, x86-64 and ARM64 CPUs and an Apple M6 Mac with 16 GB. Image to image and
+inpainting were checked on NVIDIA GPUs and x86-64 and ARM64 CPUs, and on the Mac with `q8_0`. The release packages include it for
+x86-64 and ARM64 Linux and macOS, Windows (CPU or NVIDIA), and `q4_k` for Android.
 
 ## Run it
 
@@ -109,8 +109,25 @@ RX 7900 XTX 7.9 s instead of 7.4 s (512x512: 2.6 s instead of 1.9 s). The weight
 a slow link costs more: at 3.5 GB/s that card takes 10.1 s (512x512: 8.2 s). It also takes system memory: up to 9.6 GiB on AMD
 instead of 1 GiB.
 
+On a Mac with 16 GB, Metal runs `q8_0`, the default there, and `q4_k`: a 1024x1024 picture takes about 1.5 minutes on an
+Apple M6, with the text encoder streamed from the model file (`--offload` is on by itself there). On the CPU
+(`--device cpu`) `q8_0` is also the default, about 3.5 minutes for a 512x512 picture. `bf16` runs out of
+memory on Metal there, and a 512x512 `bf16` picture on its CPU did not finish in an hour; `f16` and `f32` are not offered
+on the Mac.
+
 A size decides whether to offload. For F32 on those Radeon cards, it also guides how many layers take turns. The server logs
 when what stays on the card exceeds the requested size. On a CPU the option does nothing.
+
+### On an Android phone
+
+A phone with 16 GB of memory runs `q4_k`, the default there. `q8_0`, `bf16`, `f16` and `f32` ran such a phone out of memory.
+On a Pixel 10 Pro XL, a 512x512 picture takes about 9 minutes and 11 GiB. A picture at the default 1024x1024 takes about 41 minutes and
+11.4 GiB, so pass `--size 512x512` on a phone.
+
+```sh
+multimodal pull z-image
+multimodal run z-image 'A red fox in fresh snow at sunrise' --size 512x512 -o fox.png
+```
 
 ## Limits
 
@@ -126,4 +143,3 @@ when what stays on the card exceeds the requested size. On a CPU the option does
   20 GiB with `q4_k` (the server's peak working set, measured on a 32 GB machine).
 - With the Linux x86-64 ROCm package on an RX 7900 XTX, run `z-image:f32` with `--offload auto`. Default F32 placement
   on that card needs more than 24 GB of GPU memory. On Windows, use `--device cpu` for `f32`. The CUDA package includes that CPU runner.
-- macOS packages do not include it yet.
