@@ -13,6 +13,14 @@
 
 namespace vc {
 
+std::optional<bool> edge_ltx_retake_capability() {
+#ifdef MM_EDGE_WAN
+  return edge_ltx_retake_compiled();
+#else
+  return std::nullopt;
+#endif
+}
+
 int64_t now_ns() {
   using namespace std::chrono;
   return duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();

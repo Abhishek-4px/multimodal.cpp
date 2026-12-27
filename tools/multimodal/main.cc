@@ -578,6 +578,24 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
           ? inputs_hint(*model) : params_hint(*model);
       throw CliError(1, error, hint);
     }
+    // Only a definite answer from the exact fresh local runner can refuse an edit. An attached or already running
+    // runner, a phone, and old/custom runners with no recognized answer keep their existing request path.
+    if (model->id == "ltx-2.5-distilled" && task == "retake" && !server && !started_before && device.phone.empty()) {
+      bool unsupported = false;
+      try {
+        const auto binary = runner_binary(precision.runner, device.backend);
+        if (fs::is_regular_file(binary)) {
+          const auto answer = run_tool({utf8(binary), "--edge-ltx-retake-capability"}, std::chrono::seconds(2), {},
+                                       [] { return !interrupted(); });
+          if (answer.code == 0) {
+            const auto capability = json::parse(answer.output, nullptr, false);
+            unsupported = capability.is_object() && capability.value("schema", "") == "multimodal.edge-ltx-retake.v1" &&
+                          capability.contains("supported") && capability["supported"].is_boolean() && !capability["supported"].get<bool>();
+          }
+        }
+      } catch (const std::exception&) { /* An unavailable or unrecognized probe is not a negative answer. */ }
+      if (unsupported) throw CliError(1, "this build of the video engine cannot edit videos", "use a runner that supports LTX video editing");
+    }
     if (model->kind == "transcription" && inputs.empty()) {
       throw CliError(1, model->id + " needs an audio input", "pass an audio file after the model name");
     }
