@@ -78,7 +78,9 @@ function Find-Program($Name, $Directories) { }
 function Get-ProgramVersion($Program) { [version]'0.0' }
 function Get-Command($Name, $CommandType, $ErrorAction) {
     switch ($Name) {
-        'git' { [pscustomobject]@{ Source = 'Invoke-GitStandIn' } }
+        'git' {
+            if ($env:MM_TEST_MISSING -ne 'git') { [pscustomobject]@{ Source = 'Invoke-GitStandIn' } }
+        }
         'pwsh' { }
         'rustup' { [pscustomobject]@{ Source = 'never-run' } }
         default { throw "Unexpected command lookup: $Name" }
@@ -95,7 +97,8 @@ function Invoke-GpuStandIn {
 }
 function python {
     if ($args[0] -eq '-c') {
-        & $env:MM_TEST_PYTHON @args
+        if ($env:MM_TEST_MISSING -eq 'python') { $global:LASTEXITCODE = 1 }
+        else { & $env:MM_TEST_PYTHON @args }
     } else {
         $script:events.Add("plan:$($args[2])")
         $lines = @($input | & $env:MM_TEST_PYTHON @args)
@@ -108,6 +111,7 @@ function python {
 function Stop-Build($Message, $Hint) {
     $script:decision = @{
         stop = $Message
+        hint = $Hint
         backend = (Get-Variable -Name Backend -Scope 1).Value
         toolkit = (Get-Variable -Name cuda -Scope 1).Value
         architectures = @((Get-Variable -Name architectures -Scope 1).Value)
@@ -184,16 +188,24 @@ class InstallPs1Test(unittest.TestCase):
             harness = root / "source-only.ps1"
             harness.write_text(ONLY_HARNESS, encoding="ascii")
             toolkit = root / "stand-in-toolkit"
-            (toolkit / "bin").mkdir(parents=True)
-            (toolkit / "bin" / "nvcc.exe").write_text("stand-in, must never run", encoding="ascii")
+            nvcc = toolkit / r"bin\nvcc.exe"
+            nvcc.parent.mkdir(parents=True)
+            nvcc.write_text("stand-in, must never run", encoding="ascii")
             env = dict(os.environ, MM_INSTALLER=str(INSTALLER), MM_TEST_ROOT=str(root),
                        MM_TEST_SOURCE=str(ROOT), MM_TEST_PYTHON=sys.executable, MM_TEST_CUDA=str(toolkit))
+            cases = (
+                ("indicconformer", "cpu", ""),
+                ("image,sano", "cuda", ""),
+                ("indicconformer", "cuda", "git"),
+                ("indicconformer", "cuda", "python"),
+            )
             for shell in SHELLS:
-                for only, backend in (("indicconformer", "cpu"), ("image,sano", "cuda")):
-                    with self.subTest(shell=Path(shell).name, only=only):
+                for only, backend, missing in cases:
+                    with self.subTest(shell=Path(shell).name, only=only, missing=missing):
                         result = subprocess.run(
                             [shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(harness)],
-                            env=dict(env, MULTIMODAL_ONLY=only), capture_output=True, text=True, timeout=30,
+                            env=dict(env, MULTIMODAL_ONLY=only, MM_TEST_MISSING=missing),
+                            capture_output=True, text=True, timeout=30,
                         )
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                         report = json.loads(result.stdout)
@@ -201,6 +213,11 @@ class InstallPs1Test(unittest.TestCase):
                         self.assertEqual(decision["stop"], "build tools are missing")
                         self.assertEqual(decision["backend"], backend)
                         events = report["events"]
+                        if missing:
+                            self.assertEqual(events, ["driver", "compute"])
+                            winget_id = "Git.Git" if missing == "git" else "Python.Python.3.12"
+                            self.assertIn(winget_id, decision["hint"])
+                            continue
                         self.assertEqual(events[0], "plan:cuda")
                         if backend == "cpu":
                             self.assertEqual(events, ["plan:cuda", "runner:indic cpu clang"])
