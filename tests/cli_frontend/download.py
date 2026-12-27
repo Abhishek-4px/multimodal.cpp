@@ -167,6 +167,11 @@ def main(executable):
         small["files"] = [max(release["sizes"], key=release["sizes"].get)] * 1000
         manifest["precisions"] = {"q8_0": small}
         (catalog / "fixture-huge.json").write_text(json.dumps(manifest), encoding="utf-8")
+        # A precision whose other text encoder is the only one that the mirror has.
+        manifest["id"] = "fixture-encoder"
+        manifest["precisions"] = {"q8_0": dict(small, files=["layout-map.json"], aliases=[])}
+        encoders = {"full": {"file": "layout-map.json", "memory_gb": 1}, "small": {"file": asset, "memory_gb": 1}}
+        (catalog / "fixture-encoder.json").write_text(json.dumps(dict(manifest, text_encoders=encoders)), encoding="utf-8")
         gated_model = json.loads(
             (root / "tests/cli_frontend/catalog/whisper.json").read_text(encoding="utf-8")
         )
@@ -273,6 +278,14 @@ def main(executable):
                 assert "warning: fixture-need:q8_0 needs about 110000 GB" in cli("pull", "fixture-need", "--device", "cpu").stderr
                 for name in ("fixture-big", "fixture-mapped", "fixture-need", "fixture-rss"):
                     cli("rm", name)  # they name the same file as fixture-one
+                # A pull with another text encoder records itself, `list` shows it, and `rm` drops the record.
+                refs = dest.parent.joinpath(".refs")
+                cli("pull", "fixture-encoder", "--text-encoder", "small")
+                assert len(list(refs.glob("fixture-encoder*.json"))) == 1
+                listed = {m["id"]: m["pulled"] for m in json.loads(cli("list", "--json").stdout)["models"]}
+                assert listed["fixture-encoder"] == ["q8_0"], listed
+                cli("rm", "fixture-encoder")
+                assert not list(refs.glob("fixture-encoder*.json")) and dest.exists()
                 calls = len(seen)
                 for name in ("fixture-one", "fixture-two"):
                     result = json.loads(cli("pull", name, "--json").stdout)

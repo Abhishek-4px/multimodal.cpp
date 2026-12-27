@@ -3104,7 +3104,9 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
   });
   const auto pulled_precisions = [&](const Model& model) {
     json pulled = json::array();
-    for (const auto& [tag, precision] : model.precisions) {
+    for (const auto& [tag, listed] : model.precisions) {
+      const auto* own = with_text_encoder(listed, args.text_encoder);  // the server's --text-encoder, where it has it
+      const auto& precision = own ? *own : listed;
       if (needs_conversion(model, precision) ? converted_any(precision, converted_dir(home, model, precision))
                                              : cached(precision, files_dir)) pulled.push_back(tag);
     }

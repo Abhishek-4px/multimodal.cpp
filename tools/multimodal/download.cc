@@ -1128,8 +1128,11 @@ bool files_cached(const fs::path& files_dir, const std::vector<std::string>& fil
 }
 
 bool pulled(const fs::path& home, const fs::path& files_dir, const Model& model, const Precision& precision) {
-  return needs_conversion(model, precision) ? converted_any(precision, converted_dir(home, model, precision))
-                                            : files_cached(files_dir, precision.files);
+  if (needs_conversion(model, precision)) return converted_any(precision, converted_dir(home, model, precision));
+  // With any of its text encoders.
+  return files_cached(files_dir, precision.files) || std::ranges::any_of(precision.other_encoders, [&](const auto& other) {
+           return files_cached(files_dir, other.second->files);
+         });
 }
 
 // True when an earlier pull finished this model and its files have not changed since.
@@ -1163,7 +1166,7 @@ DownloadOptions download_options(const Model& model, const Precision& precision)
   // Its own record, or pulling one text encoder would drop the files of another.
   if (!precision.text_encoder.empty()) {
     options.label += " --text-encoder " + precision.text_encoder;
-    options.cache_key += "+" + precision.text_encoder;
+    options.cache_key += ".te-" + precision.text_encoder;
   }
   options.sha256_sidecars = precision.sha256_sidecars;
   options.gated = model.gated;

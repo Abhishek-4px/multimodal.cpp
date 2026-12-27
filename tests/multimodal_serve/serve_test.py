@@ -574,6 +574,13 @@ def generic_text_encoder(router):
     assert "'text_encoder' is not a field" in err["message"], err
 
 
+def server_text_encoder(router):
+    (router.files / "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-bf16.gguf").unlink()
+    flux = next(m for m in expect_ok(router.request("/v1/models"))["data"] if m["id"] == "flux")
+    assert flux["pulled_precisions"] == ["q8_0"], flux
+    expect_ok(router.request("/v1/generate", {"model": "flux:q8_0", "prompt": "a kite"}))
+
+
 def idle(router):
     first = speech(router)
     assert router.starts(VOICE) == [first["port"]], router.starts(VOICE)
@@ -2748,6 +2755,7 @@ def main():
         "share_device": (share_device, [], {}),
         "share_device_budget": (share_device_budget, ["--max-memory", "5GB"], {}),
         "generic_text_encoder": (generic_text_encoder, [], {"text_encoder": True}),
+        "server_text_encoder": (server_text_encoder, ["--text-encoder", "q4_k"], {"text_encoder": True}),
         "load_option": (load_option, [], h3),
         "h3_budget": (lambda router: h3_budget(router, {"offload": "auto"}), [], h3),
         "h3_budget_given": (lambda router: h3_budget(router, {"offload": {"device_budget_mib": 14336}}), ["--max-memory", "14GiB"], h3),
