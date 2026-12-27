@@ -511,8 +511,8 @@ int main(int argc, char** argv) {
                 std::string("Wrong CPU default for ") + id + " on " + platform);
       }
     }
-    // Z-Image ships for x86-64 and Arm64 Linux and the Windows CPU, as its page says: no other package lists it. Offering
-    // it elsewhere let pull download about 20 GB, with no memory check on a phone's CPU. Arm64 Linux keeps the GPUs too,
+    // Z-Image ships for x86-64 and Arm64 Linux and for Windows (CPU and CUDA). Offering it elsewhere
+    // let pull download about 20 GB without a memory check on a phone's CPU. Arm64 Linux keeps the GPUs,
     // for a source build on an Arm machine with a large GPU.
     for (const std::string platform : {"linux-x86_64", "linux-arm64", "darwin-arm64", "windows", "android-arm64", "ios-arm64"}) {
       mm::override_cpu_platform(platform);
@@ -523,7 +523,10 @@ int main(int argc, char** argv) {
         if (platform == "linux-x86_64") expected = {"cpu", "cuda", "rocm"};
         if (platform == "linux-arm64") expected = {"cpu", "cuda", "rocm"};
         if (tag == "f32" && !expected.empty()) expected.pop_back();
-        if (platform == "windows") expected = {"cpu"};
+        if (platform == "windows") {
+          expected = {"cpu"};
+          if (tag != "f32") expected.push_back("cuda");  // f32 does not load on a 24 GB card
+        }
         require(find(there, "z-image-turbo").precisions.at(tag).backends == expected,
                 "Z-Image " + tag + " offers the wrong backends on " + platform);
       }
