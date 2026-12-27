@@ -148,7 +148,7 @@ class Runner(BaseHTTPRequestHandler):
     def media(self, body):
         assert body["prompt"] == "a kite" and body["response_format"] == "b64_json", body
         if self.path == "/v1/clips":
-            if body["model"] == "fake-ltx-2.5-distilled":
+            if body["model"] in ("fake-ltx-2.5-distilled", "fake-ltx-2.5-dev"):
                 if body.get("task") == "retake":
                     assert base64.b64decode(body["video_reference"]) == MP4, body
                 self.json_reply({"video_b64": base64.b64encode(MP4).decode()})
@@ -233,9 +233,10 @@ def fixtures(root):
     manifest(catalog, "video", "video", "/v1/clips", ["t2v", "i2v"],
              {"prompt": text, "image": dict(image, tasks=["i2v"])},
              {"frames": dict(type="int", server="num_frames")}, ["mp4"])
-    manifest(catalog, "ltx-2.5-distilled", "video", "/v1/clips", ["t2v", "retake"],
-             {"prompt": text, "video": dict(types=["mp4"], tasks=["retake"], required_on=["retake"],
-                                             server="video_reference")}, {}, ["mp4"])
+    for ltx in ("ltx-2.5-distilled", "ltx-2.5-dev"):
+        manifest(catalog, ltx, "video", "/v1/clips", ["t2v", "retake"],
+                 {"prompt": text, "video": dict(types=["mp4"], tasks=["retake"], required_on=["retake"],
+                                                 server="video_reference")}, {}, ["mp4"])
     (root / "ref.mp4").write_bytes(MP4)
     (root / "input.txt").write_text("read this from café", encoding="utf-8")
     (root / "ref.txt").write_text("reference transcript", encoding="utf-8")
@@ -266,9 +267,11 @@ def test(executable, root):
     env["TEST_RETAKE_PROBE"] = str(probe)
     env["TEST_RETAKE_STARTED"] = str(started)
     env["TEST_RETAKE_ANSWER"] = "negative"
-    denied = cli("ltx-2.5-distilled", "a kite", "--in", "video=ref.mp4", "-o", "denied.mp4", code=1)
-    assert b"cannot edit videos" in denied.stderr and probe.exists() and not started.exists(), denied.stderr
-    assert not (root / "denied.mp4").exists()
+    for ltx in ("ltx-2.5-distilled", "ltx-2.5-dev"):
+        probe.unlink(missing_ok=True)
+        denied = cli(ltx, "a kite", "--in", "video=ref.mp4", "-o", "denied.mp4", code=1)
+        assert b"cannot edit videos" in denied.stderr and probe.exists() and not started.exists(), denied.stderr
+        assert not (root / "denied.mp4").exists()
     # Old, malformed and affirmative probes fall through to the unchanged runner path.
     for answer in ("old", "malformed", "positive"):
         probe.unlink(missing_ok=True)
@@ -741,6 +744,7 @@ if __name__ == "__main__":
         marker = os.environ.get("TEST_RETAKE_PROBE")
         if marker:
             Path(marker).touch()
+        assert os.environ.get("ED_BACKEND") == "cpu", "probe must use the runner's backend environment"
         answer = os.environ.get("TEST_RETAKE_ANSWER", "old")
         if answer == "old":
             raise SystemExit(2)
