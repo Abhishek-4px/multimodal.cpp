@@ -106,7 +106,7 @@ class App:
         self.lines = []
         self.started = time.time()
         self.process = subprocess.Popen([path], env={**os.environ, **(env or {})}, stdout=subprocess.PIPE,
-                                        stderr=subprocess.STDOUT, text=True, errors="replace")
+                                        stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
         threading.Thread(target=self.read, args=(OUT / f"{name}.log",), daemon=True).start()
 
     def read(self, log):
@@ -251,6 +251,10 @@ def hooked(path):
     time.sleep(5)
     screenshot("after-requests")
     sent = check_events(events)
+    heard = json.loads(probe.removeprefix("TITLE E2E probe "))
+    assert heard["secure"] and heard["media"] and heard["worklet"], f"the page cannot record: {heard}"
+    if not WINDOWS and not MAC:  # the only build machine with a microphone, a pretend one
+        assert heard.get("samples", 0) > 0, f"no sound reached the page: {heard}"
     saved = [file.name for file in downloads.glob("multimodal-e2e*")]
     app.quit()
     wait("the server gone after quitting", 30, lambda: not server_up() and not engine_processes())
@@ -276,7 +280,7 @@ def hooked(path):
     assert (DATA / "server.log").stat().st_mtime == before, "the app started a second server"
     server.terminate()
     server.wait(timeout=30)
-    return {"probe": json.loads(probe.removeprefix("TITLE E2E probe ")), "saved": saved, "events": sent}
+    return {"probe": heard, "saved": saved, "events": sent}
 
 
 if __name__ == "__main__":
