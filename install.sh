@@ -304,7 +304,8 @@ if [ -z "$only" ]; then
     page=1
     candidates=
     while :; do
-        releases=$(github_get --silent -H 'Accept: application/vnd.github+json' "$api?per_page=100&page=$page") || {
+        releases=$(github_get --silent --speed-limit 1 --speed-time 30 -H 'Accept: application/vnd.github+json' \
+            "$api?per_page=100&page=$page") || {
             printf 'Could not list GitHub releases for %s; check the connection and set GH_TOKEN for private access.\n' "$repo" >&2
             exit 3
         }
@@ -345,16 +346,25 @@ trap 'rm -rf "$tmp"; if [ -n "$installed" ]; then rm -rf "$installed"; fi' 0
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# One connection to GitHub can crawl or stop while the next runs at full speed. A try that stays under 100 kB/s for
+# 30 s goes on over a new connection, from the bytes that are here. The last two give up only when nothing arrives,
+# so that a slow line still finishes.
 download_asset() {
     asset=$1 id=$2
-    if [ -t 2 ]; then set -- --progress-bar; else set -- --silent; fi
-    if [ -n "$token" ]; then
-        github_get --retry 2 "$@" -H 'Accept: application/octet-stream' -o "$tmp/$asset" "$api/assets/$id" ||
-            die "could not download $asset" 'check the release tag and GH_TOKEN access' 3
-    else
-        curl -q --fail --location --retry 2 "$@" -o "$tmp/$asset" "https://github.com/$repo/releases/download/$tag/$asset" ||
-            die "could not download $asset" 'check the release tag or set GH_TOKEN for private access' 3
-    fi
+    for slowest in 100000 100000 100000 1 1; do
+        if [ -t 2 ]; then set -- --progress-bar; else set -- --silent; fi
+        set -- "$@" --continue-at - --speed-limit "$slowest" --speed-time 30 -o "$tmp/$asset"
+        if [ -n "$token" ]; then
+            github_get "$@" -H 'Accept: application/octet-stream' "$api/assets/$id" && return 0
+        else
+            curl -q --fail --location "$@" "https://github.com/$repo/releases/download/$tag/$asset" && return 0
+        fi
+        [ "$?" -ne 33 ] || rm -f "$tmp/$asset"   # the server cannot go on from there: start again
+        say retrying "$asset"
+        sleep 2
+    done
+    if [ -n "$token" ]; then die "could not download $asset" 'check the release tag and GH_TOKEN access' 3; fi
+    die "could not download $asset" 'check the release tag or set GH_TOKEN for private access' 3
 }
 
 download_archive() (

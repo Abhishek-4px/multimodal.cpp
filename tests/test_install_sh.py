@@ -13,6 +13,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 INSTALLER = Path(__file__).resolve().parents[1] / "install.sh"
 STUBS = {
@@ -104,6 +105,22 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             target = os.readlink(root / "prefix/bin/multimodal")
             self.assertIn("/releases/v1-linux-arm64-cpu.", target)
+
+    def test_a_stalled_download_goes_on_from_the_bytes_that_are_here(self):
+        # Every file stops half-way (curl exit 28) on its first try.
+        curl = """
+for arg; do
+    if [ "${previous:-}" = -o ]; then out=$arg; fi
+    previous=$arg
+done
+case "$arg" in *'/releases?'*) cat "$RELEASES/releases.json"; exit ;; esac
+from=$RELEASES/${arg##*/}
+if [ ! -e "$out" ]; then head -c 20 "$from" >"$out"; exit 28; fi
+case " $* " in *' --continue-at - --speed-limit '*) tail -c +21 "$from" >>"$out" ;; *) exit 1 ;; esac"""
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(STUBS, {"curl": curl, "sleep": ":"}):
+            result = self.install(Path(temporary), "v1", "echo v1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("retrying", result.stderr)
 
     def build(self, root, *options, system=None, stubs={}, build=BUILD, script=INSTALLER):
         """Run install.sh --only with stand-ins for the sources, the build tools and the build."""
