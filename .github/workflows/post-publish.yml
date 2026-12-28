@@ -1,0 +1,49 @@
+name: Post-publish install check
+
+# Branch-only check, never merged: the documented install commands on fresh runners.
+# macOS is checked on a real Mac instead: hosted Macs have a virtual GPU.
+on:
+  push:
+    branches: [check/post-publish]
+
+permissions:
+  contents: read
+
+env:
+  EXPECT: multimodal v0.1.5
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Install as the README says
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/KittenML/multimodal.cpp/main/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Version, speech and transcription
+        run: |
+          multimodal --version
+          test "$(multimodal --version)" = "$EXPECT"
+          time multimodal run kokoro "Hello" -o hello.wav
+          time multimodal run whisper-turbo hello.wav | tee transcript.txt
+          grep -qi hello transcript.txt
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Install as the Windows guide says
+        shell: powershell
+        run: |
+          & ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/KittenML/multimodal.cpp/main/install.ps1')))
+      - name: Version, speech and transcription
+        shell: powershell
+        run: |
+          $env:Path = "$env:LOCALAPPDATA\Programs\Multimodal.cpp\bin;$env:Path"
+          $version = multimodal --version
+          $version
+          if ($version -ne $env:EXPECT) { throw "expected $env:EXPECT" }
+          (Measure-Command { multimodal run kokoro "Hello" -o hello.wav | Out-Host }).TotalSeconds
+          if ($LASTEXITCODE) { throw 'speech failed' }
+          (Measure-Command { multimodal run whisper-turbo hello.wav | Tee-Object -FilePath transcript.txt | Out-Host }).TotalSeconds
+          if ($LASTEXITCODE -or -not (Select-String -Path transcript.txt -Pattern 'hello' -Quiet)) { throw 'transcript wrong' }
