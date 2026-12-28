@@ -256,12 +256,17 @@ export function transcriptMatches(lines, query) {
   const text = query.trim();
   if (!text) return [];
   const pattern = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
-  const gap = /\s/.test(lines.join("")) ? " " : ""; // Chinese and Japanese have no spaces
+  // Lines are joined with a space, except where Chinese or Japanese runs from one into the next.
+  const unspaced = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\u3000-\u303f\uff00-\uff65]/u;
   const starts = [];
-  let length = 0, line = 0;
-  for (const each of lines) { starts.push(length); length += each.length + gap.length; }
+  let joined = "", line = 0;
+  for (const each of lines) {
+    if (each && joined && !(unspaced.test(joined.at(-1)) && unspaced.test(each[0]))) joined += " ";
+    starts.push(joined.length);
+    joined += each;
+  }
   const lineOf = index => { while (starts[line + 1] <= index) line++; return line; }; // asked in rising order
-  return Array.from(lines.join(gap).matchAll(pattern), match => {
+  return Array.from(joined.matchAll(pattern), match => {
     const end = match.index + match[0].length, first = lineOf(match.index), last = lineOf(end - 1);
     return {line: first, start: match.index - starts[first], end: end - starts[last], ...last > first && {endLine: last}};
   });
