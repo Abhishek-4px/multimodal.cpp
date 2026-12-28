@@ -17,7 +17,9 @@
 //   batches need),
 //   "max_batch_tokens": 2048 (token budget per batch, bounds the arena that long segments need), "warmup": 3,
 //   "engines": 3 (execution contexts on the device, one engine thread each, sharing one weight copy: stage A of one
-//   batch overlaps the generator of the other),
+//   batch overlaps the generator of the other. The first takes any queued work; the others only while an engine is
+//   busy and a second request is unfinished, or a cancelled request is still being computed, so requests sent one at a
+//   time grow one activation arena),
 //   "verify_sha256": true, "max_input_chars": 100000
 #include <cuda_runtime_api.h>
 
