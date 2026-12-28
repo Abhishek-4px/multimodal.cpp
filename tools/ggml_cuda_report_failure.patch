@@ -177,7 +177,7 @@ index 74f8f71..ad9acb4 100644
 +            cuda_ctx->capturing = true;
 +            cuda_ctx->capture_counted = true;
          }
-@@ -3904,2 +4033,63 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
+@@ -3904,2 +4033,65 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
  
 +// makes the context usable after a graph failed part way. true: that graph was being captured and nothing of it ran
 +static bool ggml_cuda_recover(ggml_backend_cuda_context * cuda_ctx) {
@@ -185,7 +185,9 @@ index 74f8f71..ad9acb4 100644
 +#ifdef USE_CUDA_GRAPH
 +    if (cuda_ctx->capturing) {
 +        cudaGraph_t partial = nullptr;
-+        if (cudaStreamEndCapture(cuda_ctx->stream(), &partial) == cudaSuccess && partial != nullptr) {
++        // not stream(): it throws when there is none to be had, and the lock below would never be released
++        const cudaStream_t first = cuda_ctx->streams[cuda_ctx->device][0];
++        if (first != nullptr && cudaStreamEndCapture(first, &partial) == cudaSuccess && partial != nullptr) {
 +            (void) cudaGraphDestroy(partial);
 +        }
 +        if (cuda_ctx->capture_counted) {
@@ -241,12 +243,12 @@ index 74f8f71..ad9acb4 100644
 +}
 +
  static const ggml_backend_i ggml_backend_cuda_interface = {
-@@ -3917,3 +4124,3 @@ static const ggml_backend_i ggml_backend_cuda_interface = {
+@@ -3917,3 +4126,3 @@ static const ggml_backend_i ggml_backend_cuda_interface = {
      /* .graph_plan_compute      = */ NULL,
 -    /* .graph_compute           = */ ggml_backend_cuda_graph_compute,
 +    /* .graph_compute           = */ ggml_backend_cuda_graph_compute_guarded,
      /* .event_record            = */ ggml_backend_cuda_event_record,
-@@ -4104,2 +4311,8 @@ static void ggml_backend_cuda_device_get_memory(ggml_backend_dev_t dev, size_t *
+@@ -4104,2 +4313,8 @@ static void ggml_backend_cuda_device_get_memory(ggml_backend_dev_t dev, size_t *
      ggml_backend_cuda_device_context * ctx = (ggml_backend_cuda_device_context *)dev->context;
 +    *free  = 0;
 +    *total = 0;
