@@ -323,8 +323,10 @@
         "configure": ["cmake", "--preset", "cuda", "-B", "${build}", "-DMM_MODELS=stub;sherpa", "-DMM_SPEECH_CPP_ROOT=${sdk}"],
         "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"],
         "sdk": [
-          ["bash", "tools/build_parakeet_cuda_sdk.sh", "${sdk}", "${arch}"]
-        ]
+          ["bash", "tools/build_parakeet_cuda_sdk.sh", "${sdk}", "${ggml}"]
+        ],
+        "shared_ggml": true,
+        "sdk_dirs": ["${sdk}", "${ggml}"]
       },
       "image": {
         "models": ["qwen-image-2.1", "qwen-image-2.1-turbo", "flux-3-image-klein", "flux-2-klein-4b", "z-image-turbo", "minimax-h3-image"],
