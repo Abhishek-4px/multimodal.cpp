@@ -106,6 +106,8 @@ elif [[ $host_os == Linux && ( $backend == cuda || $backend == rocm ) ]]; then
   if [[ $backend == cuda ]]; then
     flags+=(-DMM_QWEN_RVQ_BLAS=ON)
   fi
+  # A new reference's codebook search on several threads (same codes): it holds up every request being spoken.
+  git -C "$source" apply "$tool_dir/qwen_tts_rvq_threads.patch"
 fi
 if [[ $backend == cuda || $backend == rocm || $backend == metal ]]; then
   # Talker KV cache grows from 256 positions instead of reserving 4,096 (448 MiB); opt-in encoder release.
