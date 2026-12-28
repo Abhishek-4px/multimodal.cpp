@@ -46,6 +46,10 @@ jobs:
     permissions:
       contents: write # GitHub shows drafts only to a token that can write
     steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        if: inputs.apple_draft != ''
+        with:
+          persist-credentials: false
       - name: Download and check the files
         if: inputs.apple_draft != ''
         shell: bash
@@ -69,6 +73,10 @@ jobs:
           diff <(printf '%s\n' "$mac".tar.{gz,xz}) <(awk '{print $2}' SHA256SUMS | LC_ALL=C sort)
           sha256sum --check --strict SHA256SUMS
           test "$(jq -r .source MultimodalRunner.json)" = "${GITHUB_SHA:0:12}"
+          # The app must hold every runner this commit would put in it.
+          runners=$(PYTHONPATH=../tools python3 -c 'import json, package_release as p
+          for n, _, _ in p.ios_runners(json.load(open("../packaging/runners.json"))["platforms"]): print(n)')
+          diff <(echo "$runners" | LC_ALL=C sort) <(jq -r '.runners[]' MultimodalRunner.json | LC_ALL=C sort)
           # The macOS package must be built from this commit and pin the iPhone app that publish attaches.
           url=https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/multimodal-$GITHUB_REF_NAME-ios-arm64.ipa
           app=$(jq -S --arg url "$url" --arg sha256 "$(sha256sum MultimodalRunner.ipa | cut -d' ' -f1)" \
