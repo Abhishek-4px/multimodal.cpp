@@ -703,7 +703,18 @@ def remove_downloaded(home, before, model, precision, files, keep):
     for path in store_files(home) - had:
         name = "/" + path.relative_to(Path(home) / "models").as_posix()
         if name.endswith(records + ends) or any(f"/{f}.d/" in name for f in wanted):  # .d: an unpacked .tar
-            path.unlink(missing_ok=True)
+            unlink(path)
+
+
+def unlink(path, tries=20):
+    """Windows refuses to delete weights that a process which is still ending has mapped: waits, then keeps them."""
+    for left in reversed(range(tries)):
+        try:
+            return path.unlink(missing_ok=True)
+        except PermissionError as error:
+            if not left:
+                print(f"kept {path}: {error.strerror}", flush=True)
+            time.sleep(0.5 if left else 0)
 
 
 # --- the checks ------------------------------------------------------------------------------------------------
@@ -717,6 +728,7 @@ class Checker:
         self.results_path = self.work / "results.jsonl"
         self.done = {}
         self.label = "fixture"  # names the output files of the row that is running
+        self.load = []  # the processes that keep the processor busy during a busy-cpu request
         if self.results_path.exists():
             if not options.resume:
                 self.results_path.unlink()
@@ -746,6 +758,7 @@ class Checker:
             command += ["--offload", "auto"]  # what the documentation says to do on a smaller card
             code, out, err, measured = self.package.run(command, device, timeout or self.options.timeout)
             measured.update(settings="--offload auto", without_offload_s=first["wall_s"])
+        self.stop_load()  # only the request is timed under load: the judge would take it for minutes, or for ever
         measured["command"] = shlex.join(["multimodal", *command])
         if code != 0:
             if "out of memory" in err and self.larger_than_card(model, precision, device):
@@ -757,6 +770,12 @@ class Checker:
             measured["load_s"] = round(report["timings"].get("load") or 0, 2)
             check(output.exists() and output.stat().st_size, "no output file")
         return output, measured
+
+    def stop_load(self):
+        for process in self.load:
+            process.kill()
+            process.wait()
+        self.load = []
 
     def larger_than_card(self, model, precision, device):
         info = self.models[model]
@@ -920,7 +939,7 @@ class Checker:
         options = self.options.image_args if kind == "image" else self.options.video_args
         extra = shlex.split(options) if options is not None else \
             ([] if device != "cpu" else ["--size", "512x512"] if kind == "image" else
-             ["--size", "480x288", "--set", "frames=9"])  # at 384x224 with 9 frames Wan 2.2 draws nonsense
+             ["--size", "512x320", "--set", "frames=9"])  # LTX asks for multiples of 64; at 384x224 Wan draws nonsense
         features = self.models[model]["manifest"].get("features", {}) if kind == "video" else {}
         sound = features.get("audio_output") == "now" and "audio=false" not in extra
         prompt = IMAGE_PROMPT if kind == "image" else VIDEO_PROMPT + (SOUND_PROMPT if sound else "")
@@ -1058,7 +1077,7 @@ class Checker:
         if key in self.done:
             return self.done[key]
         self.label = "-".join(key).replace(":", "")
-        busy = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(os.cpu_count())] \
+        self.load = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(os.cpu_count())] \
             if case == "busy-cpu" else []
         started = time.monotonic()
         try:
@@ -1078,9 +1097,7 @@ class Checker:
             self.record(case, model, precision, device, "FAIL", f"{type(error).__name__}: {error}",
                         wall_s=round(time.monotonic() - started, 2))
         finally:
-            for process in busy:
-                process.kill()
-                process.wait()
+            self.stop_load()
         return self.done[key]
 
     def run_case(self, case, model, precision, device):
@@ -1196,7 +1213,7 @@ def parse(argv=None):
                         "long-text, clone, busy-cpu, two-models")
     parser.add_argument("--judge", default="whisper-turbo", help="the model that transcribes generated speech back")
     parser.add_argument("--image-args", help="options for image requests (default on a CPU: --size 512x512)")
-    parser.add_argument("--video-args", help="options for video requests (default on a CPU: a 9-frame 480x288 clip)")
+    parser.add_argument("--video-args", help="options for video requests (default on a CPU: a 9-frame 512x320 clip)")
     parser.add_argument("--timeout", type=float, default=3600, help="seconds for one request")
     parser.add_argument("--delete-weights", action="store_true",
                         help="after a precision's checks, remove the weights this run downloaded for it")
