@@ -186,8 +186,12 @@ RunOptions runner_launch_options(const fs::path& binary, const std::string& runn
         result.environment.emplace("GOMP_SPINCOUNT", "1000");
     }
 #elif defined(_WIN32)
+    // Only where it was measured to end stalls on a busy CPU without slowing an idle request by much. Others, such
+    // as KittenTTS 2 and Qwen, got 10 to 70% slower when idle, so they keep the default.
+    const bool short_wait = cpu_speech && (runner == "whisper" || runner == "kokoro" || runner == "kitten-tts" ||
+                                           runner == "indic" || runner == "mithi");
     // The runners use LLVM's OpenMP, which reads KMP_BLOCKTIME, and Microsoft's, which reads OMP_WAIT_POLICY.
-    if (cpu_speech && !std::getenv("KMP_BLOCKTIME") && !std::getenv("OMP_WAIT_POLICY")) {
+    if (short_wait && !std::getenv("KMP_BLOCKTIME") && !std::getenv("OMP_WAIT_POLICY")) {
         result.environment.emplace("KMP_BLOCKTIME", "0");
         result.environment.emplace("OMP_WAIT_POLICY", "PASSIVE");
     }
