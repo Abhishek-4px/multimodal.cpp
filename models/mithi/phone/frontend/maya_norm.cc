@@ -772,7 +772,8 @@ struct MayaImpl {
     std::vector<U32> out;
     for (const U32& run : words("[^\\W\\d_]+|\\d+|[^\\w\\s]|_", part)) {
       U32 w;
-      if (all_digits(run)) w = digits_spelled(L, run, false);
+      // str.isdigit, as the reference: a superscript is a "digit" it cannot spell, so the piece is kept as written
+      if (std::all_of(run.begin(), run.end(), [](char32_t c) { return isdigit(c); })) w = digits_spelled(L, run, false);
       else if (run == U".") w = L.sym("dot");
       else if (run == U"_") w = L.sym("underscore");
       else if (run == U"@") w = L.sym("at");

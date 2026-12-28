@@ -79,6 +79,8 @@ if(NOT TARGET mfe_utf8proc)
     set(BUILD_SHARED_LIBS OFF)
     add_subdirectory(${MFE_TP}/espeak-ng-1.52.0 ${CMAKE_BINARY_DIR}/mfe_espeak EXCLUDE_FROM_ALL)
     set(BUILD_SHARED_LIBS ${_mfe_bsl})
+    # eSpeak holds its data path in 160 bytes (230 on Windows); a model pack in a user's cache can be longer
+    target_compile_definitions(espeak-ng PRIVATE N_PATH_HOME=4096)
     # The reference espeak-ng (espeakng-loader 0.2.4) is an x86 build, where `char` is signed; on aarch64 it is
     # unsigned and espeak-ng's byte handling differs (s010: Odia U+0B71 spelled letter by letter on all 3 phones,
     # 49/50 adversarial calls). Build the helper's espeak-ng with signed char everywhere to match the reference.
