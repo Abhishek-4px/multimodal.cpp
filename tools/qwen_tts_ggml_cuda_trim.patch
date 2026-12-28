@@ -20,7 +20,23 @@
  static void ggml_backend_cuda_set_tensor_async(ggml_backend_t backend, ggml_tensor * tensor, const void * data, size_t offset, size_t size) {
      ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
      ggml_backend_buffer_t buf = tensor->view_src ? tensor->view_src->buffer : tensor->buffer;
-@@ -6873,6 +6886,9 @@
+@@ -5475,6 +5488,15 @@
+     }
+ #endif // USE_CUDA_GRAPH
+ 
++    if (use_cuda_graph && cuda_graph_update_required) {
++        // A recording that finds no memory ends the program, so a nearly full card runs the kernels directly.
++        size_t free = 0, total = 0;
++        CUDA_CHECK(cudaMemGetInfo(&free, &total));
++        if (free < 256u << 20) {
++            use_cuda_graph = cuda_graph_update_required = false;
++            graph->warmup_complete = false;  // an older recording of this key must not be replayed
++        }
++    }
+     if (use_cuda_graph && cuda_graph_update_required) {
+         // Start CUDA graph capture
+         {
+@@ -6873,6 +6895,9 @@
      if (strcmp(name, "ggml_backend_get_features") == 0) {
          return (void *)ggml_backend_cuda_get_features;
      }
