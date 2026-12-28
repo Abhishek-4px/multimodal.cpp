@@ -25,7 +25,7 @@ const isSound = input => input.types.includes("wav");
 // A very wide or tall picture is clamped to the longest side, which loses area. While its size stands, the area is the one before.
 const sizedBy = m => S.before[m.id]?.now === `${value(m, "width")}x${value(m, "height")}` ? S.before[m.id].was : null;
 const areaOf = (m, was = sizedBy(m)) => ["width", "height"].reduce((area, side) => area * (was ? was[side] ?? m.params[side].default : value(m, side)), 1);
-function sizeFor(m, ratio, area = areaOf(m)) {
+function sizeFor(m, ratio, area = areaOf(m) || 1024 * 1024) { // no area: a model with no size of its own
   const {width, height} = m.params, w = Math.sqrt(area * ratio), h = w / ratio, over = Math.max(1, w / width.max, h / height.max);
   const side = (v, p) => { const step = Math.max(STEP, p.step ?? STEP); return Math.min(p.max, Math.max(p.min, 2 * STEP, Math.round(v / over / step) * step)); };
   return [side(w, width), side(h, height)];
@@ -61,7 +61,7 @@ export function drawShapes(m) {
 export function pickSize(m, {shape, size, frames, count}) {
   if (frames) return set(m, {frames: Number(frames)});
   if (count) return set(m, {count: Number(count)});
-  const [width, height] = size ? size.split(" x ").map(Number) : sizeFor(m, Number(shape), areaOf(m) || 1024 * 1024); // a model with no size of its own
+  const [width, height] = size ? size.split(" x ").map(Number) : sizeFor(m, Number(shape));
   delete S.before[m.id]; // chosen by hand, so it stays when the picture goes
   set(m, {width, height});
   drawBox();

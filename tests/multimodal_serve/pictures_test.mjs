@@ -179,6 +179,11 @@ drawRefs(unsized);
 assert.equal(S.values[unsized.id]?.width, undefined);
 pickSize(unsized, {shape: 1});
 assert.deepEqual(S.values[unsized.id], {width: 1024, height: 1024});
+// Only a width was typed: a picture still does not shrink to the smallest side.
+Object.assign(S, {values: {[unsized.id]: {width: 512}}, before: {}, image: {model: unsized.id, refs: {}}});
+await addRefs([new File(["x"], "wide.png", {type: "image/png"})], "image");
+drawRefs(unsized);
+assert.ok(S.values[unsized.id].height > 64);
 
 // A second picture takes the place of the first: a mask is only what was put in the mask's place.
 const zimage = manifest("z-image-turbo");
