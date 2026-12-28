@@ -180,7 +180,7 @@ label.shot:hover{background:var(--press);color:var(--ink)}
 .box .ref{flex-direction:column;justify-content:center;min-height:120px;margin:10px 0 0;text-align:center;font-size:15px}
 .box .ref span{flex:none}
 .box .ref:has(:disabled){pointer-events:none}
-.box .ref #level{flex:none;align-self:stretch;width:100%}
+.box .ref :is(#level,#meter){flex:none;align-self:stretch;width:100%;overflow:hidden}
 #meter,#level{flex:1;min-width:0;height:56px;fill:none;stroke:var(--bad);stroke-width:2.6;stroke-linecap:round}
 
 /* the voice picker: a sheet over the page */
