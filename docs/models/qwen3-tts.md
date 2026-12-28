@@ -1,4 +1,4 @@
-# Qwen3-TTS Base and CustomVoice
+# Qwen3-TTS Base and CustomVoice text-to-speech
 
 ## Run it
 

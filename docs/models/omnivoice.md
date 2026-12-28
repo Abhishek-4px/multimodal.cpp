@@ -1,4 +1,4 @@
-# OmniVoice
+# OmniVoice text-to-speech
 
 ## Run it
 

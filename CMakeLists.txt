@@ -49,7 +49,7 @@ if(MM_WITH_TTS08)
   if(APPLE AND NOT IOS AND "kokoro" IN_LIST MM_MODELS AND NOT DEFINED KITTEN_ACCELERATE)
     set(KITTEN_ACCELERATE ON)  # Kokoro's CPU engine turns it on at run time on SME2 Macs
   endif()
-  add_subdirectory(subbackends/tts08 "${CMAKE_BINARY_DIR}/tts08" EXCLUDE_FROM_ALL)
+  add_subdirectory(models/kitten_tts/tts08 "${CMAKE_BINARY_DIR}/tts08" EXCLUDE_FROM_ALL)
 endif()
 
 if(MM_BUILD_TESTS)
