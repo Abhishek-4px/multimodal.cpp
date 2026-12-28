@@ -1133,7 +1133,7 @@ function step() {
 
 // The box
 const box = $("#text");
-function grow() { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 320) + "px"; drawCast(); }
+function grow() { box.style.flex = "none"; box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 320) + "px"; box.style.flex = ""; drawCast(); } // measured unstretched
 const chip = (menu, inner, text) => `<button type="button" class="chip" id="c-${menu}" data-menu="${menu}" aria-haspopup="dialog" aria-expanded="${S.menu === menu}" ${text ? `aria-label="${text}" title="${text}"` : ""}>${inner}</button>`;
 function drawSpeechQueue() {
   const panel = $("#speech-queue"), list = $("ol", panel), focus = document.activeElement;
