@@ -1294,7 +1294,10 @@ void warn_low_memory(const Model& model, const Precision& precision, const Devic
       else alternatives.push_back(id + ":" + tag);
     }
   }
-  if (card && (model.kind == "video" || alternatives.empty())) alternatives.push_back("--offload auto");
+  if (card && (model.kind == "video" ||
+               (alternatives.empty() && offload_auto_applies(runner_config(model, precision, device.backend, "."), device)))) {
+    alternatives.push_back("--offload auto");
+  }
   std::cerr << "warning: " << id << ':' << precision.tag << " needs about " << format_memory_gb(required)
             << (card ? " and this GPU has " : " of memory and this computer has ") << format_memory_gb(have)
             << (free_memory ? " free" : "");

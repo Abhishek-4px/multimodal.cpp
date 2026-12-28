@@ -313,7 +313,7 @@
         "shared_ggml": true
       },
       "turbo": {
-        "models": ["chatterbox-turbo"],
+        "models": ["chatterbox-turbo", "chatterbox-turbo-clone"],
         "configure": ["cmake", "--preset", "cuda", "-B", "${build}", "-DMM_MODELS=stub;turbo;ggml_tts", "-DMM_GGML_TTS_SDK=${sdk}"],
         "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"],
         "sdk_owner": "ggml-tts"
