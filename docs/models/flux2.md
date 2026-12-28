@@ -1,4 +1,4 @@
-# FLUX.2 Klein 4B
+# FLUX.2 Klein 4B image generation
 
 [FLUX.2 [klein] 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B) by Black Forest Labs (Apache-2.0): a distilled 4-step image model for text to image, editing with several reference images and inpainting.
 

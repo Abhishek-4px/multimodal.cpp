@@ -1,4 +1,4 @@
-# BreezeTTS 2
+# BreezeTTS 2 text-to-speech
 
 ## Run it
 

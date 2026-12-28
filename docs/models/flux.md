@@ -1,4 +1,4 @@
-# FLUX.3 Image Klein
+# FLUX.3 Image Klein image generation
 
 ## Run it
 

@@ -1,4 +1,4 @@
-# Z-Image Turbo
+# Z-Image Turbo image generation
 
 Text to image, image to image and inpainting with [Tongyi-MAI/Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0). Text to image is verified
 on NVIDIA GPUs with 24 GB, AMD GPUs with 16 and 24 GB, x86-64 and ARM64 CPUs and an Apple M6 Mac with 16 GB. Image to image and

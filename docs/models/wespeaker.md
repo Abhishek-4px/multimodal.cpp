@@ -1,4 +1,4 @@
-# WeSpeaker ResNet34-LM
+# WeSpeaker ResNet34-LM speaker embedding and diarization
 
 WeSpeaker turns a recording of one speaker into a speaker embedding: 256 numbers that are close for the same voice and far apart for different voices. It can also [say who speaks when](#diarization) in a recording of several people. The server refuses `stream` and live sessions for this model.
 

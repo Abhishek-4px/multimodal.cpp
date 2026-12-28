@@ -111,6 +111,7 @@ jobs:
   ios-app:
     # Build the iPhone runner app once for the release and read its metadata in each desktop package.
     # With apple_draft the app is already uploaded: this job does nothing and needs no Mac.
+    if: ${{ github.ref_type == 'tag' || inputs.only_ios || inputs.packages != 'windows-x64-cuda' }}
     name: iPhone runner app
     needs: apple-draft
     runs-on: ${{ inputs.apple_draft == '' && 'macos-15' || 'ubuntu-24.04' }}
@@ -338,6 +339,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Download the iPhone runner app
+        if: needs.ios-app.result == 'success'
         id: ios-app
         continue-on-error: ${{ github.ref_type != 'tag' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -729,6 +731,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Download the iPhone runner app
+        if: needs.ios-app.result == 'success'
         id: ios-app
         continue-on-error: ${{ github.ref_type != 'tag' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
