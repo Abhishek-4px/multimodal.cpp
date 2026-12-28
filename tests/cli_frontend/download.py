@@ -31,6 +31,7 @@ def main(executable):
     held, release_held = Event(), Event()
     # Each with the built-in HTTPS client and with curl, which a proxy setting selects.
     paced = {f"{kind}-{client}": [] for kind in ("first", "line", "whole", "refused") for client in ("built-in", "curl")}
+    ranged = []  # the Range headers that the two mirrors for pieces were sent
 
     class Mirror(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -57,11 +58,30 @@ def main(executable):
             except OSError:
                 pass  # the client went on over another connection
 
+        def pieces(self, byte_range, honoured):
+            """A mirror with Range requests, or one without. The first answer from byte 8 to 11 is cut short."""
+            ranged.append(byte_range)
+            asked = re.fullmatch(r"bytes=(\d+)-(\d*)", byte_range or "") if honoured else None
+            first = int(asked[1]) if asked else 0
+            end = int(asked[2]) + 1 if asked and asked[2] else len(payload)
+            self.send_response(206 if asked else 200)
+            self.send_header("Content-Length", str(end - first))
+            if asked:
+                self.send_header("Content-Range", f"bytes {first}-{end - 1}/{len(payload)}")
+            self.end_headers()
+            cut = 3 if byte_range == "bytes=8-11" and ranged.count(byte_range) == 1 else 0
+            try:
+                self.wfile.write(payload[first:end - cut])
+            except OSError:
+                pass  # the client stopped the other pieces
+
         def do_GET(self):
             authorization = self.headers.get("Authorization")
             byte_range = self.headers.get("Range")
             if (kind := self.path.split("/")[1]) in paced:
                 return self.pace(kind, byte_range)
+            if kind in ("pieces", "norange"):
+                return self.pieces(byte_range, kind == "pieces")
             seen.append((self.path, authorization, byte_range))
             content_range = None
             error_code = None
@@ -447,6 +467,34 @@ def main(executable):
                 assert not stopped.exists() and not partial.exists()
                 mode = "resume"
 
+                # A large file comes over several Range requests (here a few bytes are large), with each client. A piece
+                # that breaks is resumed, a stopped pull goes on from what each piece has, and a mirror without ranges
+                # still serves the file.
+                proxied = {"HTTPS_PROXY": "http://127.0.0.1:9", "NO_PROXY": "*"}
+                for client, proxy in (("built-in", {}), ("curl", proxied)):
+                    new = [f"bytes={first}-{first + 3}" for first in range(0, 48, 4)] + ["bytes=48-54", "bytes=9-11"]
+                    for case, mirror, have, asked in (
+                            ("new", "pieces", {}, sorted(new)),
+                            ("stopped", "pieces", {"": payload[:4], ".30": payload[30:40]},
+                             ["bytes=4-29", "bytes=40-54"]),
+                            ("joining", "pieces", {"": payload[:40], ".30": payload[30:]}, []),
+                            ("no ranges", "norange", {}, None)):
+                        cache = Path(tmp) / f"{case}-{client}"
+                        stored = cache / "models" / repo / revision
+                        stored.mkdir(parents=True)
+                        for suffix, data in have.items():
+                            (stored / f"{asset}.part{suffix}").write_bytes(data)
+                        ranged.clear()
+                        result = subprocess.run(
+                            [executable, "pull", "fixture-one"], capture_output=True, text=True, timeout=28,
+                            env={**env, **proxy, "HF_TOKEN": "", "MULTIMODAL_HOME": str(cache),
+                                 "MULTIMODAL_DOWNLOAD_PIECE_BYTES": "4",  # 13 pieces over 8 connections
+                                 "HF_ENDPOINT": f"http://127.0.0.1:{server.server_port}/{mirror}"})
+                        assert result.returncode == 0, (case, client, result.stderr, ranged)
+                        assert (stored / asset).read_bytes() == payload, (case, client)
+                        assert not list(stored.glob("*.part*")), (case, client)
+                        assert len(ranged) > 1 if asked is None else sorted(ranged) == asked, (case, client, ranged)
+
                 mode = "bad checksum"
                 failure = cli("pull", "fixture-one", token=token, code=3)
                 assert failure.stderr.startswith(f"error: SHA-256 verification failed for '{asset}'\n")
@@ -561,7 +609,9 @@ def main(executable):
             finally:
                 server.shutdown()
                 thread.join()
-    print("pull: private or missing repo, gated 403, Range resume, in-pull retry of broken or stalled transfers, replaced slow connections, verified cache hits, shared rm, checksum failure, and anonymous repair passed")
+    print("pull: private or missing repo, gated 403, Range resume, several ranges at once, in-pull retry of broken or "
+          "stalled transfers, replaced slow connections, verified cache hits, shared rm, checksum failure, "
+          "and anonymous repair passed")
 
 
 if __name__ == "__main__":
