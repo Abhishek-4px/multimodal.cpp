@@ -35,8 +35,11 @@
       },
       "mithi": {
         "models": ["mithi"],
-        "configure": ["cmake", "--preset", "cpu", "-B", "${build}", "-DMM_MODELS=stub;mithi"],
-        "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"]
+        "configure": ["cmake", "--preset", "cpu", "-B", "${build}", "-DMM_MODELS=stub;mithi", "-DMFE_TP=${sdk}/src"],
+        "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"],
+        "sdk": [
+          ["cmake", "-DTP=${sdk}/src", "-DLICENSES=${sdk}/share/licenses", "-P", "models/mithi/phone/third_party/fetch.cmake"]
+        ]
       },
       "vieneu": {
         "models": ["vieneu-v3-turbo"],
@@ -198,8 +201,11 @@
       },
       "mithi": {
         "models": ["mithi"],
-        "configure": ["cmake", "--preset", "cuda", "-B", "${build}", "-DMM_MODELS=stub;mithi"],
-        "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"]
+        "configure": ["cmake", "--preset", "cuda", "-B", "${build}", "-DMM_MODELS=stub;mithi", "-DMFE_TP=${sdk}/src"],
+        "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"],
+        "sdk": [
+          ["cmake", "-DTP=${sdk}/src", "-DLICENSES=${sdk}/share/licenses", "-P", "models/mithi/phone/third_party/fetch.cmake"]
+        ]
       },
       "vieneu": {
         "models": ["vieneu-v3-turbo"],
@@ -359,8 +365,11 @@
       },
       "mithi": {
         "models": ["mithi"],
-        "configure": ["cmake", "--preset", "rocm", "-B", "${build}", "-DMM_MODELS=stub;mithi", "-DCMAKE_HIP_ARCHITECTURES=${arch}"],
-        "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"]
+        "configure": ["cmake", "--preset", "rocm", "-B", "${build}", "-DMM_MODELS=stub;mithi", "-DCMAKE_HIP_ARCHITECTURES=${arch}", "-DMFE_TP=${sdk}/src"],
+        "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"],
+        "sdk": [
+          ["cmake", "-DTP=${sdk}/src", "-DLICENSES=${sdk}/share/licenses", "-P", "models/mithi/phone/third_party/fetch.cmake"]
+        ]
       },
       "vieneu": {
         "models": ["vieneu-v3-turbo"],
@@ -501,8 +510,11 @@
       },
       "mithi": {
         "models": ["mithi"],
-        "configure": ["cmake", "--preset", "cpu", "-B", "${build}", "-DMM_MODELS=stub;mithi", "-DMM_CPU_ISA=NEON"],
-        "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"]
+        "configure": ["cmake", "--preset", "cpu", "-B", "${build}", "-DMM_MODELS=stub;mithi", "-DMM_CPU_ISA=NEON", "-DMFE_TP=${sdk}/src"],
+        "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"],
+        "sdk": [
+          ["cmake", "-DTP=${sdk}/src", "-DLICENSES=${sdk}/share/licenses", "-P", "models/mithi/phone/third_party/fetch.cmake"]
+        ]
       },
       "qwen-tts": {
         "models": ["qwen3-tts-base", "qwen3-tts-custom"],
@@ -815,8 +827,11 @@
       },
       "mithi": {
         "models": ["mithi"],
-        "configure": ["cmake", "--preset", "cpu", "-B", "${build}", "-DMM_MODELS=stub;mithi", "-DMM_CPU_ISA=NEON", "-DCMAKE_OSX_ARCHITECTURES=arm64"],
-        "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"]
+        "configure": ["cmake", "--preset", "cpu", "-B", "${build}", "-DMM_MODELS=stub;mithi", "-DMM_CPU_ISA=NEON", "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DMFE_TP=${sdk}/src"],
+        "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"],
+        "sdk": [
+          ["cmake", "-DTP=${sdk}/src", "-DLICENSES=${sdk}/share/licenses", "-P", "models/mithi/phone/third_party/fetch.cmake"]
+        ]
       },
       "qwen-tts": {
         "models": ["qwen3-tts-base", "qwen3-tts-custom"],
@@ -1006,8 +1021,11 @@
       },
       "mithi": {
         "models": ["mithi"],
-        "configure": ["cmake", "--preset", "windows-cpu", "-B", "${build}", "-DMM_MODELS=stub;mithi", "-DCMAKE_TOOLCHAIN_FILE=${root}/build/vcpkg/scripts/buildsystems/vcpkg.cmake", "-DMM_GPL=ON"],
-        "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server", "--config", "Release"]
+        "configure": ["cmake", "--preset", "windows-cpu", "-B", "${build}", "-DMM_MODELS=stub;mithi", "-DCMAKE_TOOLCHAIN_FILE=${root}/build/vcpkg/scripts/buildsystems/vcpkg.cmake", "-DMM_GPL=ON", "-DMFE_TP=${sdk}/src"],
+        "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server", "--config", "Release"],
+        "sdk": [
+          ["cmake", "-DTP=${sdk}/src", "-DLICENSES=${sdk}/share/licenses", "-P", "models/mithi/phone/third_party/fetch.cmake"]
+        ]
       },
       "vieneu": {
         "models": ["vieneu-v3-turbo"],
@@ -1436,8 +1454,7 @@
         "configure": ["cmake", "--preset", "android", "-B", "${build}", "-DCMAKE_TOOLCHAIN_FILE=${toolchain}", "-DANDROID_STL=c++_shared", "-DANDROID_PLATFORM=android-29", "-DMM_BUILD_SERVER=ON", "-DMM_MODELS=stub;mithi", "-DMM_MITHI_NO_CPU=ON", "-DMFE_TP=${sdk}/src", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"],
         "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"],
         "sdk": [
-          ["cmake", "-E", "env", "TP=${sdk}/src", "bash", "models/mithi/phone/third_party/fetch.sh"],
-          ["bash", "-euo", "pipefail", "-c", "L=\"$1/share/licenses\"; S=\"$1/src\"; mkdir -p \"$L/espeak-ng\" \"$L/utf8proc\" \"$L/pcre2\" \"$L/sentencepiece\"; cp \"$S/espeak-ng-1.52.0/\"COPYING* \"$L/espeak-ng/\"; cp \"$S/utf8proc-2.8.0/LICENSE.md\" \"$L/utf8proc/\"; cp \"$S/pcre2-10.42/LICENCE\" \"$L/pcre2/\"; cp \"$S/sentencepiece-0.2.0/LICENSE\" \"$L/sentencepiece/\"; for part in absl darts_clone esaxx protobuf-lite; do cp \"$S/sentencepiece-0.2.0/third_party/$part/LICENSE\" \"$L/sentencepiece/LICENSE.$part\"; done", "sdk", "${sdk}"]
+          ["cmake", "-DTP=${sdk}/src", "-DLICENSES=${sdk}/share/licenses", "-P", "models/mithi/phone/third_party/fetch.cmake"]
         ]
       },
       "qwen-tts": {

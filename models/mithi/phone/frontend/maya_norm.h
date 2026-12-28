@@ -1,6 +1,5 @@
 // maya_norm.h: port of mithi_tts.text_norm.normalise_text (Maya Research text normaliser @ fe5e6ec, rules=True).
-// Coverage is reported per corpus by tools/fe_compare.py (byte identity of `norm`); constructs that are not
-// ported yet go through the same digit fallback the reference uses as its last stage.
+// Checked against the reference's output by `mithi_fe_cli norm` (tests/norm_cases.jsonl).
 #pragma once
 
 #include <string>
