@@ -52,6 +52,7 @@ Multimodal.cpp runs speech synthesis, transcription, image generation and video 
 **Server and apps**
 - **OpenAI-compatible API** for speech, transcription, images and video.
 - **Works with [Open WebUI and llama-swap](docs/apps.md)**, and with Claude and Cursor through [`multimodal mcp`](docs/cli.md#use-from-an-assistant).
+- **Voice for [Home Assistant](docs/home-assistant.md)**, through the Wyoming protocol proxy wyoming_openai.
 - **[Built-in web page](docs/ui.md)** served by `multimodal serve`.
 - **Models load on demand** and unload when idle.
 
@@ -160,7 +161,7 @@ The table lists model backends. Prebuilt coverage varies by OS; each [hardware g
 | Transcription | [`whisper-large-v3-turbo`](docs/models/whisper.md) | f32, bf16, f16, q8_0, q4_k | CPU, CUDA, ROCm, Metal |
 | Sound classification | [`ast-audioset`](docs/models/ast.md) | f32, f16, bf16, q8_0 | CPU, CUDA (Linux, Windows), ROCm, Metal |
 | Diarization | [`nemotron-3-diarization`](docs/models/nemotron-diar.md) | f32, bf16, f16, q8_0 | CPU, CUDA (Linux x86-64, Windows), ROCm (Linux x86-64), Metal |
-| Diarization | [`wespeaker-resnet34-lm`](docs/models/wespeaker.md#diarization) | f32, f16, bf16 | CPU, CUDA (Linux) |
+| Diarization | [`wespeaker-resnet34-lm`](docs/models/wespeaker.md#diarization) | f32, f16, bf16 | CPU, CUDA (Linux, Windows) |
 | Speaker embedding | [`wespeaker-resnet34-lm`](docs/models/wespeaker.md) | f32, f16, bf16 | CPU, CUDA (Linux, Windows), ROCm (Linux), Metal |
 | Image | [`flux`](docs/models/flux.md) | f32, bf16, f16, q8_0, q4_k | CPU, CUDA, ROCm, Metal |
 | Image | [`flux2`](docs/models/flux2.md) | f32, bf16, f16, fp8, nvfp4, q8_0, q6_k, q5_k, q5_1, q5_0, q4_k, q4_1, q4_0, q3_k, q2_k | CPU, CUDA, ROCm, Metal |
@@ -250,3 +251,13 @@ See the [HTTP API reference](docs/server.md) for every route, field and streamin
 Multimodal.cpp builds on these projects. See [NOTICE](NOTICE) and [Licences](docs/licences.md) for their licences.
 
 [ggml](https://github.com/ggml-org/ggml) · [llama.cpp](https://github.com/ggml-org/llama.cpp) · [whisper.cpp](https://github.com/ggml-org/whisper.cpp) · [audio.cpp](https://github.com/0xShug0/audio.cpp) · [edge-dit.cpp](https://github.com/THU-MIG/edge-dit.cpp) · [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) · [speech.cpp](https://github.com/nyosegawa/speech.cpp) · [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) · [kitten-inference](https://github.com/KittenML/kitten-inference) · [ONNX Runtime](https://github.com/microsoft/onnxruntime) · [eSpeak NG](https://github.com/espeak-ng/espeak-ng) · [FFmpeg](https://ffmpeg.org) · [go-ios](https://github.com/danielpaulus/go-ios)
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=kittenml%2Fmultimodal.cpp&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=kittenml/multimodal.cpp&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=kittenml/multimodal.cpp&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=kittenml/multimodal.cpp&type=date&legend=top-left" />
+ </picture>
+</a>

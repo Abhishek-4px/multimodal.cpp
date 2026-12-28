@@ -50,7 +50,6 @@ GAPS = {
 
     ("macos-arm64-metal", "qwen-image-2.1-turbo", "f32"),
 
-    ("macos-arm64-metal", "vieneu-v3-turbo", "bf16"),
 
 
 
@@ -73,7 +72,6 @@ GAPS = {
     ("macos-arm64-cpu", "qwen-image-2.1-turbo", "bf16"),
     ("macos-arm64-cpu", "qwen-image-2.1-turbo", "f16"),
 
-    ("macos-arm64-cpu", "vieneu-v3-turbo", "bf16"),
 
 
     ("macos-arm64-cpu", "z-image-turbo", "f32"),
@@ -109,29 +107,9 @@ GAPS = {
     # here may not happen for a user. "CLI:" is the CLI's rule for `multimodal pull --device iphone`; NOT RUN means
     # the precision was never loaded on a phone.
 
-    ("ios-arm64", "moonshine-streaming-tiny", "f32"),  # CLI: runs on CPU only on linux-x86_64
-    ("ios-arm64", "moonshine-streaming-tiny", "bf16"),  # CLI: runs on CPU only on linux-x86_64
-    ("ios-arm64", "moonshine-streaming-tiny", "f16"),  # CLI: runs on CPU only on linux-x86_64
-    ("ios-arm64", "moonshine-streaming-tiny", "q8_0"),  # CLI: runs on CPU only on linux-x86_64
 
-    ("ios-arm64", "moonshine-streaming-small", "f32"),  # CLI: runs on CPU only on linux-x86_64
-    ("ios-arm64", "moonshine-streaming-small", "bf16"),  # CLI: runs on CPU only on linux-x86_64
-    ("ios-arm64", "moonshine-streaming-small", "f16"),  # CLI: runs on CPU only on linux-x86_64
-    ("ios-arm64", "moonshine-streaming-small", "q8_0"),  # CLI: runs on CPU only on linux-x86_64
 
-    ("ios-arm64", "moonshine-streaming-medium", "f32"),  # CLI: runs on CPU only on linux-x86_64
-    ("ios-arm64", "moonshine-streaming-medium", "bf16"),  # CLI: runs on CPU only on linux-x86_64
-    ("ios-arm64", "moonshine-streaming-medium", "f16"),  # CLI: runs on CPU only on linux-x86_64
-    ("ios-arm64", "moonshine-streaming-medium", "q8_0"),  # CLI: runs on CPU only on linux-x86_64
 
-    ("ios-arm64", "wespeaker-resnet34-lm", "f32"),  # CLI: runs on CPU only on linux-x86_64
-    ("ios-arm64", "wespeaker-resnet34-lm", "f16"),  # CLI: runs on CPU only on linux-x86_64
-    ("ios-arm64", "wespeaker-resnet34-lm", "bf16"),  # CLI: runs on CPU only on linux-x86_64
-
-    ("ios-arm64", "nemotron-3-diarization", "f32"),  # CLI: runs on CPU only on linux-x86_64
-    ("ios-arm64", "nemotron-3-diarization", "bf16"),  # CLI: runs on CPU only on linux-x86_64
-    ("ios-arm64", "nemotron-3-diarization", "f16"),  # CLI: runs on CPU only on linux-x86_64
-    ("ios-arm64", "nemotron-3-diarization", "q8_0"),  # CLI: runs on CPU only on linux-x86_64
 
     ("ios-arm64", "chatterbox-turbo-clone", "f32"),  # CLI: is not available on iPhone Metal
     ("ios-arm64", "chatterbox-turbo-clone", "bf16"),  # CLI: is not available on iPhone Metal

@@ -1084,7 +1084,7 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   if (!kept) stop_runner(runner);
   timings["total"] = elapsed(started);
   if (options.listed_offset > 0) {
-    const auto format = output_format(*model, precision, options.output, options.stream);
+    const auto format = output_format(*model, precision, options.output, options.stream, wants_turns(params));
     if (result.output_path.empty() || result.output_path == "-") {
       result.text = later(result.text, format, options.listed_offset);
     } else {

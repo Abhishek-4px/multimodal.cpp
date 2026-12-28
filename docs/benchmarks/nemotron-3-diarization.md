@@ -37,3 +37,7 @@
 | AMD Radeon RX 7900 XT | 60 s, low latency, 16-bit, F16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | **740 ms**<br>1.55 s<br>1.05 s | **459 MiB**<br>527 MiB<br>779 MiB | – |
 | AMD Radeon RX 7900 XT | 60 s, 8-bit | Multimodal.cpp<br>audio.cpp | **66.0 ms**<br>129 ms | **413 MiB**<br>461 MiB | – |
 | AMD Radeon RX 7900 XT | 60 s, low latency, 8-bit | Multimodal.cpp<br>audio.cpp | **743 ms**<br>1.40 s | **379 MiB**<br>440 MiB | – |
+| iPhone 17 Pro | 60 s, 32-bit | Multimodal.cpp<br>audio.cpp | **187 ms**<br>348 ms | – | – |
+| iPhone 17 Pro | 60 s, 16-bit, F16 | Multimodal.cpp<br>audio.cpp | **170 ms**<br>345 ms | – | – |
+| iPhone 17 Pro | 60 s, 16-bit, BF16 | Multimodal.cpp<br>audio.cpp | **191 ms**<br>364 ms | – | – |
+| iPhone 17 Pro | 60 s, 8-bit | Multimodal.cpp<br>audio.cpp | **176 ms**<br>347 ms | – | – |

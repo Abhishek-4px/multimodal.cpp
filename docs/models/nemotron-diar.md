@@ -54,7 +54,7 @@ Use the [WebSocket route](../server.md#websocket-speech-and-live-transcription) 
 {"type":"session.config","session":{"model":"nemotron-3-diarization"}}
 ```
 
-A turn that has ended arrives as `transcript.text.segment`. While someone is talking, `transcript.text.segment.partial` gives their turn so far. A stream that falls more than 30 minutes behind is stopped, and the server's request timeout, 10 minutes by default, also limits how long a stream lasts.
+A turn that has ended arrives as `transcript.text.segment`. While someone is talking, `transcript.text.segment.partial` gives their turn so far. A stream that falls more than 30 minutes behind is stopped, and a stream takes up to four hours of audio.
 
 ## Latency
 
@@ -129,7 +129,7 @@ vectors = numpy.frombuffer(base64.b64decode(found["data"]), "<f4").reshape(found
 
 ## Precisions and memory
 
-`nemotron-3-diarization` is `f32` and downloads about 0.4 GB. It runs on Linux x86-64, on a CPU, with CUDA or with ROCm, on Linux ARM64 CPUs, on the CPU of Android phones, and on Apple silicon Macs, on the CPU or with Metal, and on Windows on a CPU or with CUDA.
+`nemotron-3-diarization` is `f32` and downloads about 0.4 GB. It runs on Linux x86-64, on a CPU, with CUDA or with ROCm, on Linux ARM64 CPUs, on the CPU of Android phones, and on Apple silicon Macs, on the CPU or with Metal, and on Windows on a CPU or with CUDA. On an iPhone it runs with Metal: add `--device iphone`.
 
 | Precision | Download | CPU memory, low latency |
 |---|---|---|

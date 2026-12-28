@@ -239,6 +239,7 @@ jobs:
           git -C build/ggml-source apply "$PWD/tools/ggml_amx_buffer_free.patch"
           git -C build/ggml-source apply "$PWD/tools/ggml_amx_f16_dispatch.patch"
           git -C build/ggml-source apply "$PWD/tools/ggml_arm_bf16.patch"
+          git -C build/ggml-source apply "$PWD/tools/ggml_arm_sve_fa_tile.patch"
           if [[ '${{ matrix.name }}' == linux-x64 ]]; then
             git -C build/ggml-source apply "$PWD/tools/ggml_cpu_type_traits.patch"
           fi
