@@ -20,3 +20,6 @@
 | AMD Radeon RX 7900 XTX | 16-bit, F16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | **73.6 ms**<br>103 ms<br>230 ms | **450 MiB**<br>468 MiB<br>661 MiB | **573**<br>85<br>27 | **0.7 s**<br>0.9 s<br>7.5 s |
 | AMD Radeon RX 7900 XTX | 16-bit, BF16 | Multimodal.cpp<br>PyTorch | **75.9 ms**<br>231 ms | **470 MiB**<br>668 MiB | **568**<br>27 | **1.0 s**<br>7.6 s |
 | AMD Radeon RX 7900 XTX | 8-bit | Multimodal.cpp<br>audio.cpp | **90.5 ms**<br>113 ms | **422 MiB**<br>431 MiB | **548**<br>79 | 0.7 s<br>0.7 s |
+| iPhone 17 Pro | 32-bit | Multimodal.cpp<br>audio.cpp | **195 ms**<br>223 ms | **216 MiB**<br>340 MiB | – | 1.9 s<br>**1.8 s** |
+| iPhone 17 Pro | 16-bit, F16 | Multimodal.cpp<br>audio.cpp | **162 ms**<br>179 ms | **155 MiB**<br>359 MiB | – | 1.8 s<br>1.8 s |
+| iPhone 17 Pro | 8-bit | Multimodal.cpp<br>audio.cpp<br>Original ONNX app | **149 ms**<br>165 ms<br>502 ms | **127 MiB**<br>253 MiB<br>551 MiB | – | 1.8 s<br>1.8 s<br>– |
