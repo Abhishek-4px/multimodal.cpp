@@ -211,6 +211,7 @@ struct Engine {
   void gemm(const float* X, int ldx, const float* Wt, int K, int N, float* Y, int ldy, int rows, float beta = 0.f) {
     if (rows <= 0) return;
     if (gemm_mode == 1 || beta != 0.f) {
+      if (!blas) BC(kk_blas_create(&blas, st));  // on first use: the default modes never call BLAS
       BC(kk_sgemm_tn(blas, N, rows, K, Wt, K, X, ldx, beta, Y, ldy));
       return;
     }
@@ -538,7 +539,6 @@ struct Engine {
     HC(hipHostMalloc(&stage, stage_size));
     add_block(arena_mb << 20);
     HC(hipStreamCreate(&st));
-    BC(kk_blas_create(&blas, st));
     HC(hipEventCreate(&ev0));
     HC(hipEventCreate(&ev1));
     const char* e = getenv("KK_PROFILE");
