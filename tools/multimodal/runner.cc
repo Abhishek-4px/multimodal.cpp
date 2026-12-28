@@ -187,7 +187,7 @@ RunOptions runner_launch_options(const fs::path& binary, const std::string& runn
     }
 #elif defined(_WIN32)
     // Only where it was measured to end stalls on a busy CPU without slowing an idle request by much. Others, such
-    // as KittenTTS 2 and Qwen, got 10 to 70% slower when idle, so they keep the default.
+    // as cohere-asr, qwen-tts and kitten2 (KittenTTS 2 ternary), got slower when idle, so they keep the default.
     const bool short_wait = cpu_speech && (runner == "whisper" || runner == "kokoro" || runner == "kitten-tts" ||
                                            runner == "indic" || runner == "mithi");
     // The runners use LLVM's OpenMP, which reads KMP_BLOCKTIME, and Microsoft's, which reads OMP_WAIT_POLICY.
