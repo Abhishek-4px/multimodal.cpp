@@ -122,7 +122,7 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | Z-Image Turbo | AMD Radeon RX 7900 XTX | 512x512, 16-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp<br>PyTorch | 1.99 s<br>4.28 s<br>2.02 s |
 | Z-Image Turbo | AMD Radeon RX 7900 XTX | 1024x1024, 16-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp<br>PyTorch | **7.79 s**<br>14.5 s<br>26.8 s |
 | Z-Image Turbo | AMD Radeon RX 7900 XTX | 512x512, 8-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp<br>PyTorch | **2.11 s**<br>2.40 s<br>2.19 s |
-| Z-Image Turbo | AMD Radeon RX 7900 XTX | 1024x1024, 8-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp<br>PyTorch | 8.29 s<br>9.75 s<br>**8.10 s** |
+| Z-Image Turbo | AMD Radeon RX 7900 XTX | 1024x1024, 8-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp<br>PyTorch | **8.34 s**<br>10.3 s<br>8.69 s |
 | Z-Image Turbo | AMD Radeon RX 7900 XTX | 512x512, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp<br>PyTorch | **2.14 s**<br>2.48 s<br>2.30 s |
 | Z-Image Turbo | AMD Radeon RX 7900 XTX | 1024x1024, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp<br>PyTorch | **7.96 s**<br>10.1 s<br>8.21 s |
 | FLUX.2 Klein | AMD Radeon RX 7900 XTX | 512x512, 16-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp<br>PyTorch | **849 ms**<br>1.18 s<br>900 ms |
