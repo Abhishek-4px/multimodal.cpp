@@ -119,6 +119,8 @@ if [[ $backend == cuda || $backend == rocm || $backend == metal ]]; then
     git -C "$source" apply "$tool_dir/qwen_tts_kv_sets.patch"
     # A request alone keeps its decode graphs, so it is still spoken after another program has filled the card.
     git -C "$source" apply "$tool_dir/qwen_tts_codec_one_lane.patch"
+    # A new reference waits until the answers being streamed are ahead of playback, so encoding it stalls none of them.
+    git -C "$source" apply "$tool_dir/qwen_tts_ref_wait.patch"
     # The clean-up also frees recorded CUDA graphs and scratch memory; HIP records no graphs.
     git -C "$source/ggml" apply "$tool_dir/qwen_tts_ggml_cuda_trim.patch"
   fi
