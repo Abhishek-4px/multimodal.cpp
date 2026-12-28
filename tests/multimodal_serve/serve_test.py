@@ -160,7 +160,7 @@ class Mirror(ThreadingHTTPServer):
 class Router:
     def __init__(self, cli, runner, release, state, args, missing=(), crash="", pressure="", queue_limit=None, server_config=None,
                  configured="flux", mirror=False, gpus=False, old_card=False, driver=None, card_mib=None, video_gb=None,
-                 preview_fixture=False, text_encoder=False):
+                 preview_fixture=False, text_encoder=False, copy_only=False):
         self.cli = cli
         self.release = release
         self.state = state
@@ -169,6 +169,13 @@ class Router:
         self.files = self.home / "models" / release["repository"] / release["revision"]
         self.files.mkdir(parents=True)
         write_manifests(self.catalog)
+        if copy_only:  # the speech model speaks only as the voice it is given, so the page offers its recorder
+            path = self.catalog / f"{VOICE}.json"
+            manifest = json.loads(path.read_text())
+            manifest["tasks"] = ["clone"]
+            manifest["inputs"]["ref_audio"]["server"] = "reference_audio_b64"
+            del manifest["params"]["voice"]
+            path.write_text(json.dumps(manifest))
         if preview_fixture:
             # Exercise the production model gate while reusing the fake image runner and pinned fixture.
             preview_model = json.loads((self.catalog / "flux.json").read_text())
@@ -2707,22 +2714,67 @@ def in_browser(browser, url):
             with ws_connect(SimpleNamespace(port=port), urlsplit(pages[0]["webSocketDebuggerUrl"]).path) as (conn, stream):
                 ids = itertools.count(1)
 
+                def send(method, params):
+                    ws_send(conn, 1, json.dumps({"id": next(ids), "method": method, "params": params}).encode())
+                    return json.loads(ws_frame(stream)[1])
+
                 def until(expression):
                     end = time.monotonic() + 30
                     while True:
-                        ws_send(conn, 1, json.dumps({"id": next(ids), "method": "Runtime.evaluate",
-                                                     "params": {"expression": expression, "returnByValue": True}}).encode())
-                        result = json.loads(ws_frame(stream)[1])["result"]
+                        result = send("Runtime.evaluate", {"expression": expression, "returnByValue": True})["result"]
                         value = result["result"].get("value")
                         if value and "exceptionDetails" not in result:
                             return value
                         assert time.monotonic() < end, (expression, result, until("document.body.innerText"))
                         time.sleep(0.1)
 
+                until.send = send  # for what a script cannot do, such as a finger on the screen
                 yield until
         finally:
             tab.kill()
             tab.wait()
+
+
+def page_phone(router):
+    """On a phone: what goes wrong with a voice shows inside the voice sheet, the hint points at the voice button, and a
+    tap on the dimmed page beside the open sidebar presses nothing under it."""
+    browser = shutil.which("google-chrome") or shutil.which("chromium")
+    if not browser:
+        return print("no browser here: the page was not opened")
+    with in_browser(browser, f"http://127.0.0.1:{router.port}/") as until:
+        until.send("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": True})
+        until.send("Emulation.setTouchEmulationEnabled", {"enabled": True})
+
+        def tap(selector):
+            x, y = json.loads(until(f"""(el => el && (el.scrollIntoView({{block: "center"}}), JSON.stringify((r =>
+                [r.x + r.width / 2, r.y + r.height / 2])(el.getBoundingClientRect()))))(document.querySelector({json.dumps(selector)}))"""))
+            until.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+            until.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            time.sleep(0.5)
+            return x
+
+        until("document.querySelector('#go[data-act=speak]') && (document.querySelector('#go').click(), true)")
+        hint = until("document.querySelector('#alert .problem')?.textContent")
+        assert "Choose a voice" in hint and "under the text" not in hint, hint
+        tap("#c-voice")
+        until("""(input => input && (files => (files.items.add(new File(["not a sound"], "bad.wav")), input.files = files.files,
+                 input.dispatchEvent(new Event("change", {bubbles: true})), true))(new DataTransfer()))(document.querySelector("#ref"))""")
+        until("document.querySelector('#alert').textContent.includes('could not be read')")
+        assert until("""String(!!document.querySelector("#voice-sheet .problem")?.textContent.includes("could not be read"))""") == "true", \
+            "the error is behind the voice sheet"
+        until("(document.querySelector('#voice-sheet').hidePopover(), location.hash = 'models', true)")
+        until("!!document.querySelector('#rows [data-pull]')")
+        opened = "String(document.body.classList.contains('side'))"
+        pulls = lambda: router.log.read_text().count("POST /v1/models/pull")
+        tap("#side")
+        assert until(opened) == "true"
+        assert tap("#rows [data-pull]") > 270, "the sidebar covers the button"
+        assert until(opened) == "false" and pulls() == 0, ("the tap went through the dimmed page", pulls())
+        tap("#rows [data-pull]")  # with the sidebar shut, the same tap does press it
+        deadline = time.monotonic() + 10
+        while not pulls():
+            assert time.monotonic() < deadline, "the button did not take the tap"
+            time.sleep(0.1)
 
 
 def page_old_card(router):
@@ -2831,6 +2883,7 @@ def main():
         "page": (page, [], {"missing": {"ltx"}}),
         "page_old_card": (page_old_card, [], {"gpus": True, "old_card": True, "missing": {VOICE}}),
         "page_no_gpu": (page_no_gpu, [], {"driver": FAILING_SMI, "missing": {VOICE}}),
+        "page_phone": (page_phone, [], {"copy_only": True, "missing": {"ltx"}}),
         "devices_late": (devices_late, [], {"driver": LATE_SMI}),
         "devices": (devices, [], {"gpus": True}),
         "devices_seats": (devices_seats, [], {"gpus": True}),
