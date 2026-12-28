@@ -449,14 +449,14 @@ class Pool {
   explicit Pool(const std::vector<int>& cpus) : n_((int)cpus.size()) {
     if (n_ < 1) n_ = 1;
     cpus_ = cpus;
-    active_.store(n_);
+    state_.store(uint64_t(n_));  // job 0: every worker spins until job 1
     for (int t = 1; t < n_; ++t) th_.emplace_back([this, t] { worker(t); });
   }
   ~Pool() {
     {
       std::lock_guard<std::mutex> g(m_);
       stop_ = true;
-      gen_.fetch_add(1, std::memory_order_release);
+      state_.fetch_add(1 << 16, std::memory_order_release);
     }
     cv_.notify_all();
     cv_park_.notify_all();
@@ -473,9 +473,9 @@ class Pool {
     int prev;
     {
       std::lock_guard<std::mutex> g(m_);
-      prev = active_.load(std::memory_order_relaxed);
-      active_.store(na, std::memory_order_relaxed);
-      gen_.fetch_add(1, std::memory_order_release);
+      const uint64_t s = state_.load(std::memory_order_relaxed);
+      prev = threads_of(s);
+      state_.store(((s >> 16) + 1) << 16 | uint64_t(na), std::memory_order_release);
     }
     if (na > prev) cv_park_.notify_all();
     if (sleeping_.load(std::memory_order_acquire) > 0) cv_.notify_all();
@@ -485,29 +485,30 @@ class Pool {
   }
 
  private:
+  static int threads_of(uint64_t s) { return int(s & 0xffff); }
   void worker(int t) {
     pin_self(t);
-    uint32_t seen = 0;  // not gen_: a worker that starts after the first run() must still take that job
+    uint64_t seen = 0;  // number of the last job looked at; 0 so a worker that starts late still takes job 1
     for (;;) {
-      uint32_t g;
-      if (t >= active_.load(std::memory_order_acquire)) {
+      uint64_t s = state_.load(std::memory_order_acquire);
+      if (t >= threads_of(s)) {
         std::unique_lock<std::mutex> lk(m_);
         cv_park_.wait(lk, [&] {
-          return stop_ || (active_.load(std::memory_order_relaxed) > t && gen_.load(std::memory_order_relaxed) != seen);
+          s = state_.load(std::memory_order_acquire);
+          return stop_ || (threads_of(s) > t && s >> 16 != seen);
         });
-        g = gen_.load(std::memory_order_acquire);
       } else {
-        while ((g = gen_.load(std::memory_order_acquire)) == seen) {
-          if (wait_change_us(gen_, seen, spin_us())) continue;
+        while ((s = state_.load(std::memory_order_acquire)) >> 16 == seen) {
+          if (wait_change_us(state_, s, spin_us())) continue;
           std::unique_lock<std::mutex> lk(m_);
           sleeping_.fetch_add(1, std::memory_order_acq_rel);
-          cv_.wait(lk, [&] { return stop_ || gen_.load(std::memory_order_acquire) != seen; });
+          cv_.wait(lk, [&] { return stop_ || state_.load(std::memory_order_acquire) != s; });
           sleeping_.fetch_sub(1, std::memory_order_acq_rel);
         }
       }
-      seen = g;
+      seen = s >> 16;
       if (stop_) return;
-      const int na = active_.load(std::memory_order_acquire);
+      const int na = threads_of(s);  // from the same word as the job number, never a later job's
       if (t < na) {
         (*fn_)(t, na);
         done_.fetch_add(1, std::memory_order_acq_rel);
@@ -517,10 +518,9 @@ class Pool {
   int n_;
   std::vector<int> cpus_;
   std::vector<std::thread> th_;
-  std::atomic<uint32_t> gen_{0};
+  std::atomic<uint64_t> state_{0};  // job number << 16 | threads of that job
   std::atomic<int> done_{0};
   std::atomic<int> sleeping_{0};
-  std::atomic<int> active_{1};
   const std::function<void(int, int)>* fn_ = nullptr;
   std::mutex m_;
   std::condition_variable cv_, cv_park_;
