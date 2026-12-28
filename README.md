@@ -52,6 +52,7 @@ Multimodal.cpp runs speech synthesis, transcription, image generation and video 
 **Server and apps**
 - **OpenAI-compatible API** for speech, transcription, images and video.
 - **Works with [Open WebUI and llama-swap](docs/apps.md)**, and with Claude and Cursor through [`multimodal mcp`](docs/cli.md#use-from-an-assistant).
+- **Voice for [Home Assistant](docs/home-assistant.md)**, through the Wyoming protocol proxy wyoming_openai.
 - **[Built-in web page](docs/ui.md)** served by `multimodal serve`.
 - **Models load on demand** and unload when idle.
 
