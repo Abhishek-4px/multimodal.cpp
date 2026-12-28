@@ -19,7 +19,7 @@ multimodal serve
 
 ### Transcription
 
-Give Nemotron a recording. `multimodal run` and the HTTP API take files up to 25 MB, about 13 minutes of 16 kHz WAV. Send longer audio, up to four hours, over the [WebSocket route](#streaming). Send it faster than real time with less than 30 minutes waiting, because `multimodal serve` ends a session after one hour.
+Give Nemotron a recording. `multimodal run` and the HTTP API take recordings up to 4 hours long and 256 MiB large, or 25 MiB when the server listens on a network address. The [WebSocket route](#streaming) takes up to four hours of audio in a session. You can send it faster than real time, with less than 30 minutes waiting.
 
 ```sh
 multimodal run nemotron-3.5-asr-streaming speech.wav

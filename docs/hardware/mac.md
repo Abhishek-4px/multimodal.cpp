@@ -29,14 +29,14 @@ These models run on Metal.
 | Kind | Models |
 |---|---|
 | Speech | BreezeTTS 2, Chatterbox Turbo, Drama3 Small, KittenTTS 2 GGUF, Kokoro, OmniVoice, Qwen3-TTS Base and CustomVoice |
-| Transcription | Cohere Transcribe 2.0 and 2.0 Nano, IndicConformer 600M, IndicConformer NeMo Hindi, KittenASR Tiny, Small Enhanced and Medium Enhanced, Moonshine Streaming, Nemotron 3.5 ASR, Parakeet TDT 0.6B v3, Qwen3-ASR 0.6B, Whisper large-v3-turbo |
+| Transcription | Cohere Transcribe 2.0 and 2.0 Nano, IndicConformer 600M, KittenASR Tiny, Small Enhanced and Medium Enhanced, Moonshine Streaming, Nemotron 3.5 ASR, Parakeet TDT 0.6B v3, Qwen3-ASR 0.6B, Whisper large-v3-turbo |
 | Speaker diarization | Nemotron 3 Diarization |
 | Speaker embedding | WeSpeaker ResNet34-LM |
 | Image | FLUX.2 Klein, FLUX.3 Klein, Qwen Image 2.1, Qwen Image 2.1 Turbo, Z-Image Turbo |
 | Video | LTX-2.5, Wan2.2 TI2V-5B |
 | Sound classification | AST AudioSet |
 
-These models run on the CPU: KittenTTS 0.8 and KittenTTS 2 Mini, Nano and Pico, IndicConformer NeMo Hindi, Mithi V1 Flash †, Sano and MiniMax-H3-Image †.
+These models run on the CPU: KittenTTS 0.8 and KittenTTS 2 Mini, Nano and Pico, IndicConformer NeMo Hindi, Mithi V1 Flash †, Sano, VieNeu V3 Turbo and MiniMax-H3-Image †.
 
 Kyutai TTS 1.6B also runs on the CPU.
 

@@ -223,7 +223,7 @@ multimodal run ltx-2.5 "A red kite sways over a grassy field" --device cuda:0 --
 
 ```text
 error: --set frames=9999 is out of range (1-625) for ltx-2.5
-hint: valid --set keys: audio, audio_start_time, flow_shift, fps, frames, guidance, height, negative, seed, size, steps, strength, width
+hint: valid --set keys: audio, audio_start_time, flow_shift, fps, frames, guidance, height, negative, retake_audio, retake_end_time, retake_keep_source, retake_start_time, retake_video, seed, size, steps, strength, width
 ```
 
 When a model's CUDA or ROCm memory estimate exceeds free GPU memory, `run` warns and continues. On a CPU or a Mac, `run` warns when the estimate exceeds the computer's memory. `pull` warns too, against the computer's or the GPU's whole memory. These CPU, Mac and `pull` warnings are left out for a model that by default streams its weights, or reads them from the file, on that hardware, unless a measured CPU figure says what it needs.

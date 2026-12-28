@@ -54,7 +54,7 @@ Use the [WebSocket route](../server.md#websocket-speech-and-live-transcription) 
 {"type":"session.config","session":{"model":"nemotron-3-diarization"}}
 ```
 
-A turn that has ended arrives as `transcript.text.segment`. While someone is talking, `transcript.text.segment.partial` gives their turn so far. A stream that falls more than 30 minutes behind is stopped, and the server's request timeout, 10 minutes by default, also limits how long a stream lasts.
+A turn that has ended arrives as `transcript.text.segment`. While someone is talking, `transcript.text.segment.partial` gives their turn so far. A stream that falls more than 30 minutes behind is stopped, and a stream takes up to four hours of audio.
 
 ## Latency
 
