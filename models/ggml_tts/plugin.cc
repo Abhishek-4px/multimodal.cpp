@@ -34,6 +34,7 @@
 #include "../kokoro/spoken_text.h"
 #include "clone.h"
 #include "perth.h"
+#include "stream_limits.h"
 #include "vc/audio.h"
 #include "vc/model.h"
 #include "vc/platform.h"
@@ -794,6 +795,8 @@ class Instance final : public vc::ModelInstance {
           if (field.first == "reference_audio_b64" || field.first == "reference_text" ||
               field.first == "x_vector_only_mode" || field.first == "norm_loudness") continue;
           if (!request_options_.contains(field.first)) return unsupported(field.first.c_str());
+          if (const char* why = vc::ggml_tts::stream_control_error(field.first, field.second.is_number(), field.second.num))
+            return Status::Error(MM_ERR_INVALID_REQUEST, why, field.first);
           if (kokoro() && field.first == "phonemes") {
             if (!field.second.is_array() || field.second.arr.empty())
               return Status::Error(MM_ERR_INVALID_REQUEST, "phonemes must contain at least one chunk", "phonemes");
