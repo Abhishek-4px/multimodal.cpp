@@ -254,32 +254,6 @@ See the [HTTP API reference](docs/server.md) for every route, field and streamin
 - Faster, smaller builds of the current models
 - More model families
 
-## FAQ
-
-### How do I run text-to-speech locally without Python?
-
-Install with the [Quickstart](#quickstart) commands, then run `multimodal run kokoro "Hello" -o hello.wav`; the model downloads on the first run. Only Mithi's text frontend needs Python at run time.
-
-### How do I run Whisper on an AMD GPU?
-
-On Linux x86-64 with glibc 2.38 or newer (such as Ubuntu 24.04), the installer picks the ROCm download when it finds an AMD GPU and `/dev/kfd`; see the [AMD guide](docs/hardware/amd.md) for supported GPUs. Then run `multimodal run whisper-turbo speech.wav --device rocm:0` to transcribe your recording with Whisper large-v3-turbo.
-
-### Is there an OpenAI-compatible speech and transcription server?
-
-Yes: `multimodal serve` serves `/v1/audio/speech` and `/v1/audio/transcriptions` on `http://127.0.0.1:8000`. Pull each model before its first request, for example `multimodal pull kokoro`; see the [HTTP API](docs/server.md).
-
-### How is it different from llama.cpp and whisper.cpp?
-
-llama.cpp is mainly for large language models and whisper.cpp for speech-to-text. Multimodal.cpp builds on both and runs text-to-speech, speech-to-text, image and video models behind one command line and one server; it does not run chat models.
-
-### Which hardware does it run on?
-
-x86-64 (AVX2) and ARM64 CPUs, NVIDIA GPUs (CUDA), AMD GPUs (ROCm, on Linux), Apple silicon Macs, Android phones (on the CPU) and iPhones (from a computer over USB). Model support differs by device; see the [hardware guides](#run-on-your-hardware).
-
-### Is it free for commercial use?
-
-The CLI and server are Apache-2.0, which allows commercial use; downloads also include GPL and LGPL parts, such as the eSpeak NG helper that Kokoro uses. Each model has its own licence: some are non-commercial, such as OmniVoice, BreezeTTS 2 and Qwen Image 2.1. MiniMax-H3-Image's licence does not allow using it or its pictures in the European Union, the United Kingdom, South Korea or the United States, and KittenASR lists no weight licence, so read [Licences](docs/licences.md) before you ship.
-
 ## Acknowledgements
 
 Multimodal.cpp builds on these projects. See [NOTICE](NOTICE) and [Licences](docs/licences.md) for their licences.
