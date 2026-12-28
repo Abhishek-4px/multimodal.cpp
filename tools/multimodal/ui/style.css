@@ -423,6 +423,7 @@ header{padding:0 10px;gap:8px}
 #player{gap:0 10px}
 #player:not(.seen){grid-template-columns:auto minmax(0,1fr) auto auto}#speed{height:44px}#player .volume{display:none}#player:not(.seen) .tools{grid-column:1/-1;grid-row:auto;justify-content:space-around}#player p{display:none}#player.seen p{display:block;white-space:normal}.wave{height:36px}.tools button:not(.chip){width:44px;min-height:44px}
 #menu{left:12px!important;width:auto!important;right:12px}#note{bottom:180px}
-.find input{flex-basis:100%;margin:0}
+.find input{flex-basis:100%;margin:0}.find button{padding:0 9px;font-size:13px}
 .rows li{grid-template-columns:36px minmax(0,1fr) auto;padding-inline:14px}.rows .picks{grid-column:2/-1}.rows select{width:100%;height:44px}.acts{grid-column:2/-1;grid-row:auto;justify-content:start;min-width:0}.acts button{min-height:44px}.rows .problem{grid-column:1/-1}
 }
+@media(max-width:480px){#c-voice .glyph{display:none}#bar{gap:6px}#bar>.chip,#bar .get{padding-inline:10px}#bar .get kbd{display:none}}
