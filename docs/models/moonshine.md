@@ -84,7 +84,7 @@ curl -fsSN http://127.0.0.1:8000/v1/audio/transcriptions \
   -F stream=true
 ```
 
-For live audio, use the [WebSocket route](../server.md#websocket-speech-and-live-transcription) `/v1/audio/transcriptions/stream`. Send this message first, then 16 kHz mono float32 audio as it is recorded.
+For live audio, use the [WebSocket route](../server.md#websocket-speech-and-live-transcription) `/v1/audio/transcriptions/stream`. Send this message first, then 16 kHz mono float32 audio as it is recorded. A stream with more than 30 minutes of audio waiting is stopped.
 
 ```json
 {"type":"session.config","session":{"model":"moonshine-streaming-tiny"}}
