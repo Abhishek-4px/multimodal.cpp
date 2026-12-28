@@ -373,6 +373,11 @@ for platform, runners in platforms.items():
         assert not any(flag in steps for flag in gpu_ggml) or "ggml_cuda_report_failure" in steps, \
             f"{platform} {name} builds a GPU ggml without the out-of-memory patch"
 
+# The out-of-memory patch fails a graph on CUDA's own message, so a patch that raises any other one ends the runner again.
+for patch in (ROOT / "tools").glob("*.patch"):
+    assert not re.search(r"^\+.*\bggml_cuda_error\(", patch.read_text(encoding="utf-8", errors="replace"), re.M), \
+        f"{patch.name}: raise out of memory with CUDA_CHECK(cudaErrorMemoryAllocation), not a message of its own"
+
 # The build page lists every runner.
 page = (ROOT / "docs/build.md").read_text(encoding="utf-8")
 missing = sorted({name for runners in platforms.values() for name in runners if f"| `{name}` |" not in page})
