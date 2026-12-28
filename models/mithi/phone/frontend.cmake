@@ -77,7 +77,10 @@ if(NOT TARGET mfe_utf8proc)
     set(_mfe_bsl ${BUILD_SHARED_LIBS})
     set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)  # so espeak-ng's option() takes this value, and only here
     set(BUILD_SHARED_LIBS OFF)
+    set(_mfe_testing ${CMAKE_TESTING_ENABLED})
+    set(CMAKE_TESTING_ENABLED OFF)  # espeak-ng adds its tests whatever BUILD_TESTING says, and they are not built here
     add_subdirectory(${MFE_TP}/espeak-ng-1.52.0 ${CMAKE_BINARY_DIR}/mfe_espeak EXCLUDE_FROM_ALL)
+    set(CMAKE_TESTING_ENABLED ${_mfe_testing})
     set(BUILD_SHARED_LIBS ${_mfe_bsl})
     # eSpeak holds its data path in 160 bytes (230 on Windows); a model pack in a user's cache can be longer
     target_compile_definitions(espeak-ng PRIVATE N_PATH_HOME=4096)
