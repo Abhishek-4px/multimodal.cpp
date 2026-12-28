@@ -103,7 +103,6 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | FLUX.3 Klein | Apple M6 Mac CPU | 128x128, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | 120 s<br>**67.8 s** |
 | FLUX.3 Klein | Apple M6 Mac GPU | 128x128, 8-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **5.63 s**<br>7.03 s |
 | FLUX.3 Klein | Apple M6 Mac GPU | 128x128, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | 4.42 s<br>**2.69 s** |
-| Qwen Image 2.1 Turbo | Apple M6 Mac GPU | 512x512, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **35.8 s**<br>42.4 s |
 | Wan2.2 TI2V-5B | Apple M6 Mac CPU | 512x320, 9 frames, 8-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **139 s**<br>248 s |
 | Wan2.2 TI2V-5B | Apple M6 Mac CPU | 512x320, 9 frames, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **194 s**<br>285 s |
 | Wan2.2 TI2V-5B | Apple M6 Mac GPU | 512x320, 9 frames, 8-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **34.9 s**<br>125 s |
