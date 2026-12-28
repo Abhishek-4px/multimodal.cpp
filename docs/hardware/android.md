@@ -162,8 +162,11 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | Model | Device | Setup | Engine | Time to finish |
 |---|---|---|---|---|
 | Kokoro | Galaxy S25 | 32-bit | Multimodal.cpp<br>Original ONNX app | **717 ms**<br>820 ms |
+| Kokoro | Galaxy S25 | 5 s of speech, 32-bit | Multimodal.cpp<br>audio.cpp | **1.46 s**<br>3.58 s |
 | Chatterbox Turbo | Galaxy S25 | 32-bit | Multimodal.cpp<br>Original ONNX app | **3.05 s**<br>7.61 s |
+| Chatterbox Turbo | Galaxy S25 | 4 s of speech, 8-bit | Multimodal.cpp<br>audio.cpp | **12.4 s**<br>13.5 s |
 | Qwen3-TTS Base | Galaxy S25 | 8-bit | Multimodal.cpp<br>audio.cpp | **3.47 s**<br>7.66 s |
+| Qwen3-TTS CustomVoice | Galaxy S25 | 8-bit | Multimodal.cpp<br>audio.cpp | **9.84 s**<br>17.6 s |
 | BreezeTTS 2 | Galaxy S25 | 8-bit | Multimodal.cpp<br>audio.cpp | 19.7 s<br>20.3 s |
 | Whisper large-v3-turbo | Galaxy S25 | 16-bit | Multimodal.cpp<br>audio.cpp | **7.16 s**<br>9.98 s |
 | Qwen3-ASR 0.6B | Galaxy S25 | 32-bit | Multimodal.cpp<br>audio.cpp | **4.50 s**<br>5.22 s |
@@ -186,6 +189,7 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | WeSpeaker ResNet34-LM | Galaxy S25 | 32-bit | Multimodal.cpp<br>audio.cpp | **206 ms**<br>1.04 s |
 | Nemotron 3 Diarization | Galaxy S25 | 32-bit | Multimodal.cpp<br>audio.cpp | **2.29 s**<br>2.67 s |
 | FLUX.3 Klein | Galaxy S25 | 512x512, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **473 s**<br>693 s |
+| FLUX.2 Klein | Galaxy S25 | 512x512, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | 523 s<br>**467 s** |
 | Wan2.2 TI2V-5B | Galaxy S25 | tiny test clip, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **47.6 s**<br>152 s |
 
 ## Build into an Android app
