@@ -27,7 +27,7 @@
 | Apple M6 Mac CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | 178 ms<br>567 ms<br>**172 ms** | 491 MiB<br>**476 MiB**<br>772 MiB | – | **0.4 s**<br>0.8 s<br>2.2 s |
 | Apple M6 Mac CPU | 16-bit, F16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | **487 ms**<br>584 ms<br>– | **319 MiB**<br>344 MiB<br>– | – | **0.6 s**<br>0.8 s<br>– |
 | Apple M6 Mac CPU | 8-bit | Multimodal.cpp<br>audio.cpp | **339 ms**<br>538 ms | **247 MiB**<br>260 MiB | – | **0.5 s**<br>0.7 s |
-| Apple M6 Mac GPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **50.5 ms**<br>72.7 ms<br>144 ms | 421 MiB<br>**400 MiB**<br>1.83 GiB | – | **2.3 s**<br>5.6 s<br>3.2 s |
-| Apple M6 Mac GPU | 16-bit, F16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | **48.2 ms**<br>71.0 ms<br>96.0 ms | 267 MiB<br>263 MiB<br>1.83 GiB | – | **2.3 s**<br>5.6 s<br>3.2 s |
-| Apple M6 Mac GPU | 16-bit, BF16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | **48.5 ms**<br>72.5 ms<br>96.2 ms | 267 MiB<br>264 MiB<br>1.82 GiB | – | **2.4 s**<br>5.6 s<br>3.1 s |
-| Apple M6 Mac GPU | 8-bit | Multimodal.cpp<br>audio.cpp | **48.0 ms**<br>71.6 ms | 191 MiB<br>**180 MiB** | – | **2.2 s**<br>5.6 s |
+| Apple M6 Mac GPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **52.9 ms**<br>78.5 ms<br>76.0 ms | **395 MiB**<br>405 MiB<br>1.72 GiB | – | **2.3 s**<br>5.6 s<br>3.2 s |
+| Apple M6 Mac GPU | 16-bit, F16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | 50.6 ms<br>75.8 ms<br>**34.9 ms** | **230 MiB**<br>268 MiB<br>728 MiB | – | **2.3 s**<br>5.6 s<br>3.2 s |
+| Apple M6 Mac GPU | 16-bit, BF16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | 50.1 ms<br>80.2 ms<br>**34.5 ms** | **226 MiB**<br>268 MiB<br>726 MiB | – | **2.4 s**<br>5.6 s<br>3.1 s |
+| Apple M6 Mac GPU | 8-bit | Multimodal.cpp<br>audio.cpp | **50.0 ms**<br>77.4 ms | **150 MiB**<br>192 MiB | – | **2.2 s**<br>5.6 s |

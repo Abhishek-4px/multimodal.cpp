@@ -33,9 +33,9 @@ Open a model for its chart and exact numbers on every device.
 | [IndicConformer 600M](benchmarks/indicconformer-600m.md) | RTX 4090 | RX 7900 XTX | Ryzen 5 3600 | M6 Mac CPU, M6 Mac GPU | Galaxy S25, iPhone 17 Pro |
 | [Cohere Transcribe 2.0](benchmarks/cohere-transcribe-2-0.md) | RTX 4090 | RX 7900 XTX | Ryzen 9 7950X | M6 Mac GPU, M6 Mac CPU | Galaxy S25, iPhone 17 Pro |
 | [Cohere Transcribe 2.0 Nano](benchmarks/cohere-transcribe-2-0-nano.md) | RTX 4090 | RX 7900 XTX | Ryzen 9 7950X | M6 Mac GPU, M6 Mac CPU | Galaxy S25, iPhone 17 Pro |
-| [Moonshine Streaming Tiny](benchmarks/moonshine-streaming-tiny.md) | RTX 4090 | RX 7900 XTX | EPYC 9654 | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro |
-| [Moonshine Streaming Small](benchmarks/moonshine-streaming-small.md) | RTX 4090 | RX 7900 XTX | EPYC 9654 | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro |
-| [Moonshine Streaming Medium](benchmarks/moonshine-streaming-medium.md) | RTX 4090 | RX 7900 XTX | EPYC 9654 | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro |
+| [Moonshine Streaming Tiny](benchmarks/moonshine-streaming-tiny.md) | RTX 4090 | RX 7900 XTX | EPYC 9654 | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro, Galaxy S25 |
+| [Moonshine Streaming Small](benchmarks/moonshine-streaming-small.md) | RTX 4090 | RX 7900 XTX | EPYC 9654 | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro, Galaxy S25 |
+| [Moonshine Streaming Medium](benchmarks/moonshine-streaming-medium.md) | RTX 4090 | RX 7900 XTX | EPYC 9654 | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro, Galaxy S25 |
 
 ### Sound classification
 
