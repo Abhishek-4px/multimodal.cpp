@@ -31,6 +31,10 @@ assert.deepEqual(transcriptMatches(["One [a+b]. [A+B].", "[a+b]"], "[a+b]"), [
 assert.deepEqual(transcriptMatches(["🚀 ÉLAN again"], "élan AGAIN"), [{line: 0, start: 3, end: 13}]);
 assert.deepEqual(transcriptMatches(["text"], " "), []);
 assert.deepEqual(transcriptMatches(["text"], "missing"), []);
+// A phrase that a line break cuts in two, or in three, is still found. Chinese and Japanese join without a space.
+assert.deepEqual(transcriptMatches(["the quick brown", "fox", "jumps, brown fox"], "Brown fox jumps"), [{line: 0, start: 10, end: 5, endLine: 2}]);
+assert.deepEqual(transcriptMatches(["the quick brown", "fox brown"], "brown"), [{line: 0, start: 10, end: 15}, {line: 1, start: 4, end: 9}]);
+assert.deepEqual(transcriptMatches(["今日は良い", "天気です"], "良い天気"), [{line: 0, start: 3, end: 2, endLine: 1}]);
 const files = ["one.wav", "two.wav", "three.wav"].map(name => new File(["sound"], name));
 const reset = () => { S.takes = []; sent = []; };
 

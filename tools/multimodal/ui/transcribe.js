@@ -246,13 +246,20 @@ export const history = () => {
   const all = listed("transcription");
   return all.length ? `<div class="head"><h2>${all.length === 1 ? "1 transcript" : all.length + " transcripts"}</h2></div><div class="cards wide">${all.map(take => `<button type="button" id="t-${take.id}" data-tool="select" data-tone="${take.tone}" ${take.id === S.on ? 'aria-current="true"' : ""}><span><b>${star(take)}${esc(take.voice)}</b><small>${take.seconds ? clock(take.seconds) + ", " : ""}${new Date(take.id).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}</small></span></button>`).join("")}</div>` : "";
 };
-// Match the displayed text, including phrases split into timestamped words.
+// Match the displayed text, including phrases split into timestamped words or across lines.
 export function transcriptMatches(lines, query) {
   const text = query.trim();
   if (!text) return [];
   const pattern = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
-  return lines.flatMap((line, lineIndex) =>
-    Array.from(line.matchAll(pattern), match => ({line: lineIndex, start: match.index, end: match.index + match[0].length})));
+  const gap = /\s/.test(lines.join("")) ? " " : ""; // Chinese and Japanese have no spaces
+  const starts = [];
+  let length = 0, line = 0;
+  for (const each of lines) { starts.push(length); length += each.length + gap.length; }
+  const lineOf = index => { while (starts[line + 1] <= index) line++; return line; }; // asked in rising order
+  return Array.from(lines.join(gap).matchAll(pattern), match => {
+    const end = match.index + match[0].length, first = lineOf(match.index), last = lineOf(end - 1);
+    return {line: first, start: match.index - starts[first], end: end - starts[last], ...last > first && {endLine: last}};
+  });
 }
 
 let paperFind;
@@ -273,12 +280,16 @@ function findInPaper(paper, query, active) {
     if (status.textContent !== count) status.textContent = count;
     const match = matches[active];
     if (!match) return;
-    const walker = document.createTreeWalker(lines[match.line], NodeFilter.SHOW_TEXT), pieces = [];
-    let offset = 0;
-    for (let node = walker.nextNode(); node && offset < match.end; node = walker.nextNode()) {
-      const start = Math.max(0, match.start - offset), end = Math.min(node.length, match.end - offset);
-      if (start < end) pieces.push({node, start, end});
-      offset += node.length;
+    const pieces = [], last = match.endLine ?? match.line;
+    for (let i = match.line; i <= last; i++) {
+      const walker = document.createTreeWalker(lines[i], NodeFilter.SHOW_TEXT);
+      const from = i === match.line ? match.start : 0, to = i === last ? match.end : Infinity;
+      let offset = 0;
+      for (let node = walker.nextNode(); node && offset < to; node = walker.nextNode()) {
+        const start = Math.max(0, from - offset), end = Math.min(node.length, to - offset);
+        if (start < end) pieces.push({node, start, end});
+        offset += node.length;
+      }
     }
     marks = pieces.map(({node, start, end}) => {
       const range = document.createRange(), mark = document.createElement("mark");
