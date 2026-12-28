@@ -222,16 +222,29 @@ struct Pool {
 };
 
 #ifndef __HIP__
-// Q8_0 rows (34-byte groups: F16 scale + 32 int8) -> the GEMM's 128-row x 64-column tiles. One CTA per row.
+// Q8_0 rows (34-byte groups: F16 scale + 32 int8) -> the GEMM's 128-row x 64-column tiles. One CTA per row. A group is
+// read as 9 aligned words and its values are stored 16 bytes at a time: 2-byte loads and stores ran at a quarter of the
+// speed, and blocks that are read again are tiled in every step.
 __global__ void ltx_tile_rows(const uint16_t* __restrict__ q, WStage* __restrict__ out, int m0, int K) {
     const int m = m0 + blockIdx.x, l = m & 127, nk = K / 64;
+    const uint32_t* row = (const uint32_t*)(q + (size_t)blockIdx.x * (K / 32) * 17);  // 4-byte aligned: K / 32 is even
     for (int k = threadIdx.x; k < K / 32; k += blockDim.x) {
-        const uint16_t* s = q + ((size_t)blockIdx.x * (K / 32) + k) * 17;
+        const bool odd = k & 1;  // the group starts at byte 0 (even k) or 2 (odd k) of its first word
+        const uint32_t* s = row + (k * 34 >> 2);
+        uint32_t x[9];
+#pragma unroll
+        for (int i = 0; i < 9; ++i) x[i] = s[i];  // ends at the group's last byte (odd) or 2 bytes into the next group
         WStage& w = out[(size_t)(m >> 7) * nk + (k >> 1)];
-        *(uint16_t*)&w.s[l][k & 1] = s[0];
+        *(uint16_t*)&w.s[l][k & 1] = (uint16_t)(odd ? x[0] >> 16 : x[0]);
+#pragma unroll
         for (int h = 0; h < 2; ++h) {
-            uint16_t* d = (uint16_t*)&w.v[swz(l, (k & 1) * 2 + h)];
-            for (int i = 0; i < 8; ++i) d[i] = s[1 + h * 8 + i];
+            const uint32_t* v = x + 4 * h;
+            uint4 d;
+            d.x = odd ? v[1] : __funnelshift_r(v[0], v[1], 16);
+            d.y = odd ? v[2] : __funnelshift_r(v[1], v[2], 16);
+            d.z = odd ? v[3] : __funnelshift_r(v[2], v[3], 16);
+            d.w = odd ? v[4] : __funnelshift_r(v[3], v[4], 16);
+            *(uint4*)&w.v[swz(l, (k & 1) * 2 + h)] = d;
         }
     }
 }
