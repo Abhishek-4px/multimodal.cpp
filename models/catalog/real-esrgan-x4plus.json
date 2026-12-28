@@ -192,6 +192,7 @@
             }
           },
           "rocm": {
+            "max_inflight": 2,
             "options": {
               "device": "ROCm0"
             }
@@ -279,6 +280,7 @@
             }
           },
           "rocm": {
+            "max_inflight": 2,
             "options": {
               "device": "ROCm0"
             }

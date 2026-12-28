@@ -91,7 +91,7 @@ class RealEsrganBackend final : public Backend {
     if ((format == "jpg" || format == "jpeg") && image->channels == 4)
       return invalid("output_format", "a picture with transparency is not saved as jpg; use png");
     // On a card, the PNG of one picture is made on the CPU: the next queued picture is upscaled during that time. It takes a
-    // second seat (max_inflight 2), which the catalog gives CUDA.
+    // second seat (max_inflight 2), which the catalog gives CUDA and ROCm.
     auto ahead = std::make_shared<std::optional<media::SrImage>>();
     BufferedMediaQueue::Prepare prepare = [this, image, ahead, options = engine_options(settings)](const std::atomic<bool>& cancelled) {
       try {
