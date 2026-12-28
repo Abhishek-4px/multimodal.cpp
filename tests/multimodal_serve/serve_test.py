@@ -598,6 +598,9 @@ def server_text_encoder(router):
     expect_ok(router.request("/v1/generate", {"model": "flux:q8_0", "prompt": "a kite"}))
     expect_ok(router.request("/v1/models/unload", {"model": "flux:q8_0"}))
 
+    # A pull needs free disk space for each file that is not here, 8 GB for this one: a stand-in asks for none.
+    (router.files / "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-bf16.gguf").write_bytes(b"fake GGUF")
+
     # A download without a text encoder takes the server's, under the name that the page follows. Another one is named.
     pull, cancel, model = "/v1/models/pull", "/v1/models/pull/cancel", {"model": "flux:q8_0"}
     own = expect_accepted(router.send("POST", pull, model))
