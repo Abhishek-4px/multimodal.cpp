@@ -1,0 +1,27 @@
+diff --git a/src/ggml-alloc.c b/src/ggml-alloc.c
+index 90082d8..1614137 100644
+--- a/src/ggml-alloc.c
++++ b/src/ggml-alloc.c
+@@ -937,6 +937,9 @@ static bool ggml_gallocr_reserve_n_impl(
+                 galloc->buffers[i] = ggml_vbuffer_alloc(galloc->bufts[i], galloc->buf_tallocs[i], GGML_BACKEND_BUFFER_USAGE_COMPUTE);
+                 if (galloc->buffers[i] == NULL) {
+                     GGML_LOG_ERROR("%s: failed to allocate %s buffer of size %zu\n", __func__, ggml_backend_buft_name(galloc->bufts[i]), new_size);
++                    // the new sizes are already recorded but have no buffer: without this, the next graph of the same
++                    // shape would be placed in the NULL buffer
++                    galloc->n_nodes = 0;
+                     return false;
+                 }
+             }
+diff --git a/src/ggml-backend.cpp b/src/ggml-backend.cpp
+index 88def15..2fa54ae 100644
+--- a/src/ggml-backend.cpp
++++ b/src/ggml-backend.cpp
+@@ -2537,6 +2537,8 @@ bool ggml_backend_sched_alloc_graph(ggml_backend_sched_t sched, struct ggml_cgra
+     ggml_backend_sched_split_graph(sched, graph);
+ 
+     if (!ggml_backend_sched_alloc_splits(sched)) {
++        // forget this graph: the next one would reuse its input copies, which live in a context that is rebuilt
++        ggml_backend_sched_reset(sched);
+         return false;
+     }
+ 
