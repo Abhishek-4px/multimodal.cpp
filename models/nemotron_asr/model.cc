@@ -563,8 +563,8 @@ void Model::build_encoder(int streams, int chunk, int chunks) {
   };
   const auto flat = [&](ggml_tensor* t, int64_t n0) { return ggml_reshape_2d(c, t, n0, ggml_nelements(t) / n0); };
   // [n0, n1, chunks, rows] windows of t = [.., .., heads, streams], one every step bytes along a row. Neighbours overlap,
-  // and ggml_view refuses that (it sizes a view as if packed), so the last two sizes are set afterwards. cuBLAS takes each
-  // window as one matrix of its batch, at any stride.
+  // and ggml_view refuses that (it sizes a view as if packed), so the last two sizes are set afterwards. ggml's CUDA
+  // matmul kernels (cuBLAS batched GEMM, or the matrix-vector one) take each window with its own pointer and stride.
   const auto overlapping = [&](ggml_tensor* t, int64_t n0, int64_t n1, size_t step) {
     auto* view = ggml_view_4d(c, t, n0, n1, 1, 1, t->nb[1], step, t->nb[2], 0);
     view->ne[2] = chunks;
