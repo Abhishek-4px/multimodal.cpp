@@ -39,7 +39,7 @@ struct vck_model {
     std::vector<int> cpus;   // kokoro-phone: cores this model's calls run on (empty: the caller's own set)
 };
 
-bool kitten_cpu_backend_linked();  // subbackends/tts08 backend/cpu/cpu_backend.cpp
+bool kitten_cpu_backend_linked();  // models/kitten_tts/tts08 backend/cpu/cpu_backend.cpp
 
 static thread_local std::string t_err;
 static thread_local TorchCpuRng* t_rng = nullptr;
