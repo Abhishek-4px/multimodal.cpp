@@ -65,6 +65,7 @@ struct Job {
   // engine-thread state (guarded by the instance mutex for the counters, engine thread only for the audio)
   int nseg = 0, queued = 0, running = 0, published = 0;
   bool finished = false;
+  bool orphaned = false;  // cancelled while an engine was computing it
   int64_t sample_cursor = 0;
   int32_t chunk_cursor = 0;
   std::vector<uint8_t> complete;  // MM_OUTPUT_COMPLETE / STREAM_FILE buffer
@@ -262,6 +263,10 @@ class KokoroCuda final : public vc::ModelInstance {
           segq_.erase(std::remove_if(segq_.begin(), segq_.end(), [&](const Seg& s) { return s.job == job; }), segq_.end());
           job->queued = 0;
         }
+        if (job->running > 0 && !job->orphaned) {
+          job->orphaned = true;
+          ++orphaned_;
+        }
         finish_now = true;  // the client sees the cancel now; engine threads discard this job's output
       }
     }
@@ -294,6 +299,7 @@ class KokoroCuda final : public vc::ModelInstance {
     for (auto& j : live) cancel(j->id, MM_CANCEL_SHUTDOWN);
     g2p_cv_.notify_all();
     eng_cv_.notify_all();
+    helper_cv_.notify_all();
     if (g2p_) g2p_->stop();  // wakes workers waiting for a helper; a call in progress finishes (helpers are alive)
     for (auto& t : g2p_threads_)
       if (t.joinable()) t.join();
@@ -390,8 +396,12 @@ class KokoroCuda final : public vc::ModelInstance {
           segs.clear();
         }
       }
-      if (!segs.empty()) finish(job, MM_ERR_CANCELLED, "cancelled");
-      else eng_cv_.notify_all();  // not notify_one: it could pick an extra engine that may not take this yet
+      if (!segs.empty()) {
+        finish(job, MM_ERR_CANCELLED, "cancelled");
+      } else {
+        eng_cv_.notify_one();     // the primary, which takes any queued work
+        helper_cv_.notify_one();  // one extra engine, which takes it only if engine_loop's rule allows
+      }
     }
   }
 
@@ -435,9 +445,10 @@ class KokoroCuda final : public vc::ModelInstance {
       {
         std::unique_lock<std::mutex> lk(mu_);
         // One request at a time stays on the prewarmed primary engine, so only its arena grows. The extra engines
-        // join while an engine is busy and a second request is unfinished.
-        eng_cv_.wait(lk, [&] {
-          return stopping_ || (!segq_.empty() && (primary || (active_engines_ != 0 && jobs_.size() > 1)));
+        // join while an engine is busy and a second request is unfinished, or is still computing a cancelled one.
+        // They wait apart from the primary, so a wake-up one of them declines is never the only one.
+        (primary ? eng_cv_ : helper_cv_).wait(lk, [&] {
+          return stopping_ || (!segq_.empty() && (primary || orphaned_ != 0 || (active_engines_ != 0 && jobs_.size() > 1)));
         });
         if (stopping_) return;
         const int64_t now = now_ns();
@@ -466,7 +477,7 @@ class KokoroCuda final : public vc::ModelInstance {
         }
         if (!batch.empty()) {
           ++active_engines_;
-          if (!segq_.empty()) eng_cv_.notify_all();  // the extra engines may take the rest
+          if (primary && !segq_.empty()) helper_cv_.notify_all();  // more than one batch was waiting
         }
       }
       for (auto& e : expired)
@@ -527,7 +538,7 @@ class KokoroCuda final : public vc::ModelInstance {
       bool cancelled = false, idle = false;
       {
         std::lock_guard<std::mutex> lk(mu_);
-        job->running--;
+        if (--job->running == 0 && job->orphaned) --orphaned_;
         cancelled = job->cancelled.load();
         idle = job->running == 0 && job->queued == 0;
       }
@@ -611,8 +622,9 @@ class KokoroCuda final : public vc::ModelInstance {
   kk_engine* eng_ = nullptr;
 
   mutable std::mutex mu_;
-  std::condition_variable g2p_cv_, eng_cv_;
+  std::condition_variable g2p_cv_, eng_cv_, helper_cv_;  // eng_cv_: the primary engine; helper_cv_: the extra ones
   int active_engines_ = 0;  // engines running a batch; guarded by mu_
+  int orphaned_ = 0;        // cancelled requests an engine is still computing; guarded by mu_
   std::map<uint64_t, std::shared_ptr<Job>> jobs_;
   std::deque<std::shared_ptr<Job>> g2pq_;
   std::deque<Seg> segq_;
