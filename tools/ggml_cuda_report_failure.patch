@@ -19,6 +19,21 @@ index 08b0d07..17cdbfb 100644
 +    bool graph_ran = false;        // something of the graph being computed may have run: it cannot be computed again
 +    int64_t capture_after_us = 0;  // no CUDA graph is captured before this time: the card had no room for one
      cudaEvent_t copy_event = nullptr;
+@@ -1481,3 +1485,13 @@ struct ggml_backend_cuda_context {
+ 
+-    cudaStream_t stream(int device, int stream) {
++    // a failed creation can leave a handle behind, which ends the process when it is waited on
++    cudaStream_t stream(int device, int stream) {
++        try {
++            return stream_or_new(device, stream);
++        } catch (...) {
++            streams[device][stream] = nullptr;
++            throw;
++        }
++    }
++
++    cudaStream_t stream_or_new(int device, int stream) {
+         if (streams[device][stream] == nullptr) {
 diff --git a/src/ggml-cuda/ggml-cuda.cu b/src/ggml-cuda/ggml-cuda.cu
 index 74f8f71..ad9acb4 100644
 --- a/src/ggml-cuda/ggml-cuda.cu
@@ -86,18 +101,24 @@ index 74f8f71..ad9acb4 100644
 +        return nullptr;
 +    }
  
-@@ -3171,2 +3252,5 @@ static bool ggml_cuda_graph_update_required(ggml_backend_cuda_context * cuda_ctx
+@@ -2866,2 +2947,5 @@ static void ggml_backend_cuda_synchronize(ggml_backend_t backend) {
+ 
++    if (!cuda_ctx->streams[cuda_ctx->device][cuda_ctx->curr_stream_no]) {
++        return;  // no stream, so no work. Making one needs memory, and a failure here is not caught: it ends the process
++    }
+     CUDA_CHECK(cudaStreamSynchronize(cuda_ctx->stream()));
+@@ -3171,2 +3255,5 @@ static bool ggml_cuda_graph_update_required(ggml_backend_cuda_context * cuda_ctx
      bool res = false;
 +    if (cuda_ctx->capture_after_us != 0 && ggml_time_us() < cuda_ctx->capture_after_us) {
 +        return true;  // computed directly, as a graph seen for the first time
 +    }
  
-@@ -3282,3 +3366,3 @@ static void ggml_cuda_graph_update_executable(ggml_cuda_graph_instance & instanc
+@@ -3282,3 +3369,3 @@ static void ggml_cuda_graph_update_executable(ggml_cuda_graph_instance & instanc
      } else {
 -        GGML_ASSERT(stat == cudaSuccess);
 +        CUDA_CHECK(stat);
      }
-@@ -3316,2 +3400,42 @@ static void ggml_cuda_graph_launch_chunk(ggml_backend_cuda_context * cuda_ctx, g
+@@ -3316,2 +3403,42 @@ static void ggml_cuda_graph_launch_chunk(ggml_backend_cuda_context * cuda_ctx, g
  
 +// Refuses an operation before its first use when its kernels' code may not fit on the card (see ggml_cuda_error on why not after).
 +// Called where kernels are started, so not when a captured graph is launched again.
@@ -140,23 +161,23 @@ index 74f8f71..ad9acb4 100644
 +}
 +
  static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, const bool use_cuda_graph, const bool cuda_graph_update_required, const void * graph_key) {
-@@ -3419,5 +3541,6 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+@@ -3419,5 +3544,6 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                  stream_ctx.concurrent_events.clear();
              }
  
              for (int i = 0; i < cgraph->n_nodes; i++) {
 +                ggml_cuda_check_kernel_room(cuda_ctx->device, cgraph->nodes[i]);
                  ggml_tensor * node = cgraph->nodes[i];
-@@ -3525,2 +3648,3 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
+@@ -3525,2 +3651,3 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
              std::lock_guard<std::mutex> lock(ggml_cuda_lock);
 +            cuda_ctx->capture_counted = false;
              if (ggml_cuda_lock_counter.fetch_sub(1, std::memory_order_relaxed) == 1) {
-@@ -3617,2 +3741,4 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend,
+@@ -3617,2 +3744,4 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend,
              ggml_cuda_lock_counter.fetch_add(1, std::memory_order_relaxed);
 +            cuda_ctx->capturing = true;
 +            cuda_ctx->capture_counted = true;
          }
-@@ -3904,2 +4030,63 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
+@@ -3904,2 +4033,63 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
  
 +// makes the context usable after a graph failed part way. true: that graph was being captured and nothing of it ran
 +static bool ggml_cuda_recover(ggml_backend_cuda_context * cuda_ctx) {
@@ -220,12 +241,12 @@ index 74f8f71..ad9acb4 100644
 +}
 +
  static const ggml_backend_i ggml_backend_cuda_interface = {
-@@ -3917,3 +4121,3 @@ static const ggml_backend_i ggml_backend_cuda_interface = {
+@@ -3917,3 +4124,3 @@ static const ggml_backend_i ggml_backend_cuda_interface = {
      /* .graph_plan_compute      = */ NULL,
 -    /* .graph_compute           = */ ggml_backend_cuda_graph_compute,
 +    /* .graph_compute           = */ ggml_backend_cuda_graph_compute_guarded,
      /* .event_record            = */ ggml_backend_cuda_event_record,
-@@ -4104,2 +4308,8 @@ static void ggml_backend_cuda_device_get_memory(ggml_backend_dev_t dev, size_t *
+@@ -4104,2 +4311,8 @@ static void ggml_backend_cuda_device_get_memory(ggml_backend_dev_t dev, size_t *
      ggml_backend_cuda_device_context * ctx = (ggml_backend_cuda_device_context *)dev->context;
 +    *free  = 0;
 +    *total = 0;
