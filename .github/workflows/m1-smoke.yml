@@ -1,0 +1,80 @@
+name: M1 package smoke
+
+# Branch-only check, never merged: does the packaged macOS build run on an M1 (no i8mm, no BF16)?
+# To check another release run, change RELEASE_RUN_ID and push to this branch.
+on:
+  push:
+    branches: [check/m1-smoke]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  RELEASE_RUN_ID: "52237796108"
+
+jobs:
+  m1:
+    name: Packaged macOS build on M1
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+          sparse-checkout: tools
+      - name: Chip
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.memsize hw.ncpu
+          sysctl hw.optional.arm.FEAT_I8MM hw.optional.arm.FEAT_BF16
+          sw_vers
+          # On a chip with i8mm this job would prove nothing.
+          test "$(sysctl -n hw.optional.arm.FEAT_I8MM)" = 0
+      - name: Download and unpack the package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$RELEASE_RUN_ID" --repo "$GITHUB_REPOSITORY" --name multimodal-macos-arm64-metal --dir "$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP/dist"
+          ls -l
+          shasum -a 256 -c SHA256SUMS
+          mkdir ../pkg
+          tar -xzf multimodal-*-macos-arm64-metal.tar.gz -C ../pkg
+          ../pkg/bin/multimodal --version
+      - name: Real requests on CPU and Metal
+        run: |
+          python3 tools/check_release.py "$RUNNER_TEMP/pkg/bin/multimodal" --work "$RUNNER_TEMP/check" \
+            --device cpu --device metal --default-precision-only --cases request --timeout 1200 \
+            --models kokoro,omnivoice,parakeet,whisper-turbo,kitten-tts-nano-0.8,kitten-tts-2-nano
+      - name: KittenTTS on Metal (the catalog lists CPU and CUDA only; record what the package says)
+        if: always()
+        env:
+          MULTIMODAL_HOME: ${{ runner.temp }}/check/home
+        run: |
+          TIMEFORMAT='took %R s'
+          for model in kitten-tts-nano-0.8 kitten-tts-2-nano; do
+            echo "== $model on metal"
+            time "$RUNNER_TEMP/pkg/bin/multimodal" run "$model" "The weather is nice today." --device metal -o "$RUNNER_TEMP/$model.wav" || echo "exit $?"
+          done
+      - name: Count instructions an M1 lacks (information only, code may be picked at run time)
+        if: always()
+        run: |
+          pattern='[[:space:]](smmla|ummla|usmmla|usdot|sudot|bfdot|bfmmla|bfmlal[bt]|bfcvtn?2?)([[:space:].]|$)'
+          # A count of 0 means something only if the pattern finds a known smmla.
+          echo 'smmla v0.4s, v1.16b, v2.16b' | clang -x assembler -arch arm64 -march=armv8.6-a -c - -o "$RUNNER_TEMP/known.o"
+          otool -tvV "$RUNNER_TEMP/known.o" | tee /dev/stderr | grep -E "$pattern"
+          cd "$RUNNER_TEMP/pkg"
+          find . -type f | while read -r file; do
+            file -b "$file" | grep -q Mach-O || continue
+            echo "$(otool -tvV "$file" | grep -cE "$pattern" || true) $file"
+          done | sort -rn
+      - name: Report and crash evidence
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/check"
+          cat report.md results.jsonl
+          echo "== crash reports"
+          ls "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports 2>/dev/null || true
+          echo "== illegal-instruction traces"
+          grep -rniE "illegal instruction|sigill|EXC_BAD_INSTRUCTION" . "$HOME/Library/Logs/DiagnosticReports" \
+            --include='*.log' --include='*.ips' --include='*.jsonl' || echo "none found"
