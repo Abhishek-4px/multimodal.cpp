@@ -3640,6 +3640,21 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
       json_response(res, 200, {{"id", name}, {"object", "audio.voice"}, {"name", name}, {"created_at", std::time(nullptr)}});
     });
   });
+  // The words of one voice, which the list leaves out, so that a client can copy the whole voice.
+  server.Get(R"(/v1/audio/voices/([^/]+))", [&](const httplib::Request& req, httplib::Response& res) {
+    respond(res, [&] {
+      allow_management(req, "voices cannot be managed", "change the files in the server's voices folder");
+      const auto name = req.matches[1].str();
+      const auto voice = saved_voice(name);
+      if (!voice) throw ServeError{404, "no saved voice '" + name + "'", "see GET /v1/audio/voices", "voice_not_found"};
+      try {
+        (void)json(voice->words).dump();  // a copy with replaced characters would not be the same voice
+      } catch (const json::type_error&) {
+        throw ServeError{500, "the words of '" + name + "' are not UTF-8 text", "save its .txt file as UTF-8", "invalid_voice"};
+      }
+      json_response(res, 200, {{"id", name}, {"object", "audio.voice"}, {"name", name}, {"text", voice->words}});
+    });
+  });
   server.Get(R"(/v1/audio/voices/([^/]+)/audio)", [&](const httplib::Request& req, httplib::Response& res) {
     respond(res, [&] {
       allow_management(req, "voices cannot be managed", "change the files in the server's voices folder");
