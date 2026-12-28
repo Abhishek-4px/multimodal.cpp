@@ -72,10 +72,15 @@ if(WIN32)
   endif()
 endif()
 
-if(TARGET mm_model_nemotron_diar AND MM_GPU STREQUAL "CUDA")
+if(TARGET mm_model_nemotron_diar AND (MM_GPU STREQUAL "CUDA" OR APPLE))
   find_package(ggml 1.2 CONFIG REQUIRED)
-  mm_add_test(mm_nemotron_diar_attention_test SOURCES nemotron_diar_attention_test.cc LIBS ggml::ggml LABELS gpu)
-  # 77: this ggml has no fused F32 attention, or there is no GPU.
+  if(APPLE)  # the Accelerate attention runs on the CPU
+    mm_add_test(mm_nemotron_diar_attention_test SOURCES nemotron_diar_attention_test.cc LIBS ggml::ggml LABELS cpu)
+    target_link_libraries(mm_nemotron_diar_attention_test PRIVATE "-framework Accelerate")
+  else()
+    mm_add_test(mm_nemotron_diar_attention_test SOURCES nemotron_diar_attention_test.cc LIBS ggml::ggml LABELS gpu)
+  endif()
+  # 77: not a Mac, and no GPU with a fused F32 attention.
   set_tests_properties(mm_nemotron_diar_attention_test PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
