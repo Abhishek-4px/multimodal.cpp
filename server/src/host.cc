@@ -281,6 +281,22 @@ static bool has_seat(const Host::Model& m, const Host::Ticket& t) {
   return m.inflight < m.max_inflight && !m.alone && (!t.alone || m.inflight == 0);
 }
 
+// Gives the free seats to the first in line. The caller holds m.mu, and starts what it gets after releasing it.
+static std::vector<std::shared_ptr<Host::Ticket>> seat_waiting(Host::Model& m) {
+  std::vector<std::shared_ptr<Host::Ticket>> next;
+  const int64_t seat_now = now_ns();
+  while (!m.queue.empty() && has_seat(m, *m.queue.front())) {
+    auto n = m.queue.front();
+    m.queue.pop_front();
+    n->seat_ns = seat_now;
+    n->state = Host::Ticket::kStarting;
+    m.inflight += 1;
+    m.alone = n->alone;
+    next.push_back(n);
+  }
+  return next;
+}
+
 // Wraps the caller's sink: releases the admission slot before the caller sees on_done.
 struct TicketSink final : Sink {
   Host* h;
@@ -489,16 +505,7 @@ void Host::finish_ticket(Ticket* t) {
       }
     }
     t->state = Ticket::kDone;
-    const int64_t seat_now = now_ns();
-    while (!m->queue.empty() && has_seat(*m, *m->queue.front())) {
-      auto n = m->queue.front();
-      m->queue.pop_front();
-      n->seat_ns = seat_now;
-      n->state = Ticket::kStarting;
-      m->inflight += 1;
-      m->alone = n->alone;
-      next.push_back(n);
-    }
+    next = seat_waiting(*m);
   }
   {
     std::lock_guard<std::mutex> lk(tickets_mu_);
@@ -517,6 +524,7 @@ void Host::cancel(uint64_t id, int reason) {
   Model* m = t->m;
   bool was_queued = false, running = false;
   uint64_t handle = 0;
+  std::vector<std::shared_ptr<Ticket>> next;
   {
     std::lock_guard<std::mutex> lk(m->mu);
     switch (t->state) {
@@ -525,6 +533,7 @@ void Host::cancel(uint64_t id, int reason) {
         if (it != m->queue.end()) m->queue.erase(it);
         t->state = Ticket::kDone;
         was_queued = true;
+        next = seat_waiting(*m);  // a video that leaves the head of the line frees a seat for a picture
         break;
       }
       case Ticket::kStarting:
@@ -546,6 +555,7 @@ void Host::cancel(uint64_t id, int reason) {
     }
     m->c.cancelled.fetch_add(1);
     t->user->on_done(MM_ERR_CANCELLED, Error::make(MM_ERR_CANCELLED, 499, "request_cancelled", "cancelled").to_json());
+    for (auto& n : next) start_ticket(n);
     std::lock_guard<std::mutex> lk(idle_mu_);
     idle_cv_.notify_all();
   } else if (running) {
@@ -667,7 +677,7 @@ void Host::reaper_loop() {
     if (stop_) break;
     const int64_t now = now_ns();
     for (auto& [name, m] : models_) {
-      std::vector<std::shared_ptr<Ticket>> expired;
+      std::vector<std::shared_ptr<Ticket>> expired, next;
       {
         std::lock_guard<std::mutex> mlk(m->mu);
         for (auto it = m->queue.begin(); it != m->queue.end();) {
@@ -679,6 +689,7 @@ void Host::reaper_loop() {
             ++it;
           }
         }
+        next = seat_waiting(*m);
       }
       for (auto& t : expired) {
         {
@@ -690,6 +701,7 @@ void Host::reaper_loop() {
                               "the request waited longer than the queue timeout for a free slot; retry later");
         t->user->on_done(MM_ERR_OVERLOADED, e.to_json());
       }
+      for (auto& n : next) start_ticket(n);
     }
   }
 }

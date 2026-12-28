@@ -1,10 +1,11 @@
 // A video to upscale takes every seat of its model. A picture sent behind it waits in the host's queue, where it times
-// out or is cancelled at once, not in the backend behind the video.
+// out or is cancelled at once, not in the backend behind the video. A video that leaves the line frees the seat.
 #include "host.h"
 
 #include <chrono>
 #include <cstdio>
 #include <future>
+#include <thread>
 
 using namespace std::chrono_literals;
 
@@ -58,6 +59,22 @@ int main() {
   video = send(true, 20);
   behind = send(false, 1);
   if (running() != 1) return fail("a video waits for the running picture");
-  if (ends(picture, 10s) != MM_OK || ends(video, 10s) != MM_OK) return fail("the video runs after the picture");
+  if (ends(picture, 10s) != MM_OK || ends(video, 10s) != MM_OK || ends(behind, 10s) != MM_OK)
+    return fail("the video runs after the picture");
+
+  picture = send(false, 20);  // 1 s
+  video = send(true, 1);
+  const uint64_t waiting = id;
+  behind = send(false, 1);
+  host->cancel(waiting, 0);
+  if (ends(video, 0ms) != MM_ERR_CANCELLED || running() != 2) return fail("a cancelled video frees the seat behind it");
+  if (ends(picture, 10s) != MM_OK || ends(behind, 10s) != MM_OK) return fail("both pictures finish");
+
+  picture = send(false, 80);  // 4 s, past the queue timeout of 2 s
+  video = send(true, 1);
+  std::this_thread::sleep_for(1s);  // so the picture's own timeout is a second after the video's
+  behind = send(false, 1);
+  if (ends(video, 5s) != MM_ERR_OVERLOADED || running() != 2) return fail("a timed-out video frees the seat behind it");
+  if (ends(picture, 10s) != MM_OK || ends(behind, 10s) != MM_OK) return fail("the picture behind it runs");
   std::puts("video seats ok");
 }
