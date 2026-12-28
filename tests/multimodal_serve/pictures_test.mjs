@@ -8,7 +8,7 @@ const distilled = manifest("ltx-2.5-distilled");
 const wan = manifest("wan2.2-ti2v-5b");
 const S = {values: {}, before: {}, manifests: {[distilled.id]: distilled, [wan.id]: wan}, models: new Map([[distilled.id, distilled], [wan.id, wan]])};
 const choose = async id => { S.video.model = id; };
-Object.assign(globalThis, {S, choose, drawBox() {}, value: (m, name) => S.values[m.id]?.[name] ?? m.params[name].default});
+Object.assign(globalThis, {S, choose, drawBox() {}, value: (m, name) => S.values[m.id]?.[name] ?? m.params[name].default ?? ""});
 // Enough of a page to queue a result: the elements take anything, and a model that is asked for never arrives.
 const listeners = {}, element = {value: "a kite", textContent: "", prepend() {}, scrollIntoView() {}, focus() {}, contains: () => false};
 Object.assign(globalThis, {
@@ -169,6 +169,16 @@ assert.deepEqual(S.values[klein.id], {width: 512, height: 512});
 unref("image", "image", 0);
 drawRefs(klein);
 assert.deepEqual(S.values[klein.id], {width: 512, height: 512});
+
+// A model with no size of its own keeps taking it from a picture, and a shape picked for it has one megapixel.
+const unsized = manifest("flux-2-klein-4b");
+S.manifests[unsized.id] = unsized;
+Object.assign(S, {kind: "image", values: {}, before: {}, image: {model: unsized.id, refs: {}}});
+await addRefs([new File(["x"], "wide.png", {type: "image/png"})], "image");
+drawRefs(unsized);
+assert.equal(S.values[unsized.id]?.width, undefined);
+pickSize(unsized, {shape: 1});
+assert.deepEqual(S.values[unsized.id], {width: 1024, height: 1024});
 
 // A second picture takes the place of the first: a mask is only what was put in the mask's place.
 const zimage = manifest("z-image-turbo");
