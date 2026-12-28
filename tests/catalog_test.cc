@@ -320,6 +320,15 @@ int main(int argc, char** argv) {
     for (const auto* tag : {"bf16", "f16", "f32", "q8_0", "q4_k"})
       require(image_threads(tag, "cpu") == 20, "Qwen Image should use every CPU core on Linux");
     require(image_threads("bf16", "cuda") == 4, "Qwen Image should keep four host threads on CUDA");
+    const auto& h3 = find(catalog, "minimax-h3-image");
+    for (const auto* tag : {"bf16", "f16", "f32", "q8_0", "q4_k"}) {
+      auto entry = mm::runner_config(h3, h3.precisions.at(tag), "cpu", path).at("models").at(0);
+      require(entry.at("options").at("threads") == 20, "MiniMax-H3 should use every CPU core on Linux");
+      mm::set_threads(entry, 3);
+      require(entry.at("options").at("threads") == 3, "--threads should win over the catalog");
+      require(!mm::runner_config(h3, h3.precisions.at(tag), "cuda", path).at("models").at(0).at("options").contains("threads"),
+              "MiniMax-H3 on CUDA should keep the runner's own thread count");
+    }
     mm::set_target_platform("", 0);
 #endif
     {
