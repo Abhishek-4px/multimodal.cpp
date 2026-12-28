@@ -10,6 +10,8 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import mock
+import zipfile
+import zlib
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -18,8 +20,10 @@ import check_windows_dlls
 import package_release
 import package_runtime
 from package_runtime import prepare_runtimes
-from package_release import (KITTEN_RUNNERS, ROOT, archive_basename, bundle_duplicate_windows_dlls, ios_runners,
-                             needs_espeak, only_runners, package, package_models, prune_catalog)
+from package_windows_ffmpeg import bundle_video_ffmpeg_from_bin
+from package_release import (KITTEN_RUNNERS, ROOT, archive_basename, archive_release, bundle_duplicate_windows_dlls,
+                             check_installed, ios_runners, needs_espeak, only_runners, package, package_models,
+                             prune_catalog, prune_windows_runtime)
 
 
 platforms = json.loads((ROOT / "packaging/runners.json").read_text(encoding="utf-8"))["platforms"]
@@ -119,6 +123,29 @@ with TemporaryDirectory(prefix="mm-dlls-") as tmp:
             "video/engine.dll: needs libomp140.x86_64.dll, which neither the package nor Windows has",
             "video/engine.dll: needs vulkan-1.dll, which neither the package nor Windows has"], error
 
+    (runner / "engine.dll").write_bytes(
+        pe_file(["MSVCP140.dll"], ["VCRUNTIME140_1.dll"])
+        + b"concrt140.ForwardedSymbol\0"
+        + "VcOmP140\0".encode("utf-16-le")
+    )
+    assert check_windows_dlls.windows_dll_references(
+        runner / "engine.dll", {"concrt140.dll", "msvcp140_2.dll", "vcomp140.dll"}
+    ) == {"msvcp140.dll", "vcruntime140_1.dll", "concrt140.dll", "vcomp140.dll"}
+
+# The denser Windows ZIP still has the normal Deflate format, paths and contents.
+with TemporaryDirectory(prefix="mm-windows-zip-") as tmp:
+    root = Path(tmp)
+    package_root = root / "staged"
+    (package_root / "bin").mkdir(parents=True)
+    (package_root / "empty").mkdir()
+    (package_root / "bin" / "multimodal.exe").write_bytes(b"synthetic ordinary zip fixture" * 100)
+    outputs = archive_release(root, "fixture", package_root, True, "cpu", 1)
+    assert outputs == [root / "fixture.zip"]
+    with zipfile.ZipFile(outputs[0]) as archive:
+        assert sorted(archive.namelist()) == ["bin/", "bin/multimodal.exe", "empty/"]
+        assert archive.getinfo("bin/multimodal.exe").compress_type == zipfile.ZIP_DEFLATED
+        assert archive.read("bin/multimodal.exe") == (package_root / "bin" / "multimodal.exe").read_bytes()
+
 # Runners share the DLLs that they have in common, except those that VieNeu loads by name from its own folder.
 with TemporaryDirectory(prefix="mm-shared-dlls-") as tmp:
     runtime = Path(tmp) / "runtime"
@@ -129,6 +156,142 @@ with TemporaryDirectory(prefix="mm-shared-dlls-") as tmp:
     bundle_duplicate_windows_dlls(runtime, [("vieneu", {}, "cuda"), ("vieneu-cpu", {}, "cpu")])
     assert sorted(path.relative_to(tmp).as_posix() for path in Path(tmp).rglob("*.dll")) == [
         "runtime/dlls/1/libomp.dll", "vieneu-cpu/soxr.dll", "vieneu/soxr.dll"]
+
+# The Windows video runner can use byte-identical FFmpeg DLLs beside the direct bin/ffmpeg.exe.
+# SHA-256, not ZIP CRC32 or size alone, decides whether a runner copy can be removed.
+ffmpeg_names = ("avcodec-63.dll", "avformat-63.dll", "avutil-61.dll", "libmp3lame.DLL",
+                "openh264-7.dll", "opus.dll", "swresample-7.dll", "swscale-10.dll")
+msvc = ("concrt140.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll",
+        "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll", "vcomp140.dll",
+        "vcruntime140.dll", "vcruntime140_1.dll")
+
+with TemporaryDirectory(prefix="mm-bin-video-cpu-") as tmp:
+    stage = Path(tmp)
+    bin_dir = stage / "bin"
+    video = stage / "libexec/multimodal/video"
+    whisper = stage / "libexec/multimodal/whisper"
+    for directory in (bin_dir, video, whisper):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    for index, name in enumerate(ffmpeg_names):
+        payload = (f"exact ffmpeg DLL {index}\0".encode() * 64)
+        (bin_dir / name).write_bytes(payload)
+        (video / name).write_bytes(payload)
+    for name in msvc:
+        payload = f"msvc runtime {name}".encode()
+        (bin_dir / name).write_bytes(payload)
+        (video / name).write_bytes(payload)
+    # A non-identical DLL in a non-video runner is untouched.
+    (whisper / "avcodec-63.dll").write_bytes(b"whisper-specific avcodec")
+
+    (video / "libomp.dll").write_bytes(b"shared OpenMP runtime")
+    (whisper / "libomp.dll").write_bytes(b"shared OpenMP runtime")
+    selected = [("video", {}, "cpu"), ("whisper", {}, "cpu")]
+    runtime = stage / "libexec/multimodal/runtime"
+    package_release.bundle_windows_shared_dlls(stage, runtime, selected)
+    expected_bin_entries = {f"bin/{name}" for name in ffmpeg_names}
+    assert set((video / "shared-dlls.txt").read_text(encoding="ascii").splitlines()) == (
+        expected_bin_entries | {"1/libomp.dll"})
+    assert not any((video / name).exists() for name in ffmpeg_names)
+    assert all((bin_dir / name).is_file() for name in ffmpeg_names)
+    assert all((video / name).is_file() for name in msvc)
+    assert (whisper / "avcodec-63.dll").is_file()
+
+    # Existing runtime/dlls entries survive repeated bin-manifest staging.
+    original_manifest = (video / "shared-dlls.txt").read_bytes()
+    bundle_video_ffmpeg_from_bin(stage, selected)
+    assert (video / "shared-dlls.txt").read_bytes() == original_manifest
+
+with TemporaryDirectory(prefix="mm-bin-video-cuda-shared-") as tmp:
+    stage = Path(tmp)
+    bin_dir = stage / "bin"
+    runtime = stage / "libexec/multimodal/runtime"
+    videos = [runtime.parent / name for name in ("video", "video-cpu")]
+    for directory in [bin_dir, *videos]:
+        directory.mkdir(parents=True)
+        for name in ffmpeg_names:
+            (directory / name).write_bytes(name.encode())
+        (directory / "msvcp140.dll").write_bytes(b"application-local runtime")
+    for directory in videos:
+        (directory / "z.dll").write_bytes(b"shared only by the runners")
+
+    selected = [("video", {}, "cuda"), ("video-cpu", {}, "cpu")]
+    package_release.bundle_windows_shared_dlls(stage, runtime, selected)
+    assert [path.name for path in (runtime / "dlls").rglob("*.dll")] == ["z.dll"]
+    for directory in videos:
+        entries = (directory / "shared-dlls.txt").read_text(encoding="ascii").splitlines()
+        assert entries == sorted(["1/z.dll", *(f"bin/{name}" for name in ffmpeg_names)])
+        assert sorted(path.name for path in directory.glob("*.dll")) == ["msvcp140.dll"]
+    assert all((bin_dir / name).read_bytes() == name.encode() for name in ffmpeg_names)
+
+# Installed --help checks receive bin/, runtime/dlls, shared ggml and CUDA library paths separately.
+with TemporaryDirectory(prefix="mm-check-installed-paths-") as tmp:
+    stage = Path(tmp) / "stage"
+    build = Path(tmp) / "build"
+    runtime = stage / "libexec/multimodal/runtime"
+    runner = stage / "libexec/multimodal/video"
+    for directory in (stage / "bin", build, runtime / "dlls/1", runtime / "ggml/cuda", runner):
+        directory.mkdir(parents=True, exist_ok=True)
+    (stage / "bin/ffmpeg.exe").write_bytes(b"fake ffmpeg")
+    (runner / "multimodal-server.exe").write_bytes(b"fake runner")
+    (runner / "shared-dlls.txt").write_text("1/libomp.dll\nbin/avcodec-63.dll\n", encoding="ascii")
+    calls = []
+
+    def fake_run(command, env, log, runner_help=False, **_):
+        calls.append((command, env, runner_help))
+        log.parent.mkdir(parents=True, exist_ok=True)
+        if command[0].name == "ffmpeg.exe" and "-L" in command:
+            log.write_text("GNU Lesser General Public License\n", encoding="utf-8")
+        elif command[0].name == "ffmpeg.exe" and "-encoders" in command:
+            log.write_text(" V..... libopenh264\n", encoding="utf-8")
+
+    windows_os = SimpleNamespace(name="nt", pathsep=";")
+    with mock.patch.object(package_release, "os", windows_os), mock.patch.object(package_release, "run", fake_run):
+        check_installed(stage, [("video", {"shared_ggml": True}, "cuda")], {"PATH": "base"},
+                        build / "runtime.log", build, True, runtime)
+    runner_call = next((command, env) for command, env, help_call in calls if help_call)
+    command, env = runner_call
+    assert command[0] == runner / "multimodal-server.exe"
+    assert env["PATH"].split(";") == [str(runtime / "dlls/1"), str(runtime / "ggml/cuda"),
+                                       str(runtime), str(stage / "bin"), "base"]
+
+with TemporaryDirectory(prefix="mm-bin-video-cuda-") as tmp:
+    stage = Path(tmp)
+    bin_dir = stage / "bin"
+    video = stage / "libexec/multimodal/video"
+    video_cpu = stage / "libexec/multimodal/video-cpu"
+    for directory in (bin_dir, video, video_cpu):
+        directory.mkdir(parents=True, exist_ok=True)
+
+    for index, name in enumerate(ffmpeg_names):
+        payload = (f"bin ffmpeg DLL {index}\0".encode() * 64)
+        (bin_dir / name).write_bytes(payload)
+        (video_cpu / name).write_bytes(payload)
+        # CUDA video DLLs may have matching names and sizes while differing in content.
+        (video / name).write_bytes((f"cuda video DLL {index}\0".encode() * 64))
+
+    # A real eight-byte CRC32 collision: same size and CRC must still fail the SHA-256 identity gate.
+    collision_a = bytes.fromhex("0e8b3f02fe0211a8")
+    collision_b = bytes.fromhex("b5b8851ac84e0949")
+    assert len(collision_a) == len(collision_b) and zlib.crc32(collision_a) == zlib.crc32(collision_b)
+    (bin_dir / "avcodec-collision.dll").write_bytes(collision_a)
+    (video_cpu / "avcodec-collision.dll").write_bytes(collision_b)
+
+    # VCRuntime remains separate from the bin-shared FFmpeg path.
+    for name in msvc:
+        payload = f"msvc runtime {name}".encode()
+        (bin_dir / name).write_bytes(payload)
+        (video_cpu / name).write_bytes(payload)
+
+    selected = [("video", {}, "cuda"), ("video-cpu", {}, "cpu")]
+    bundle_video_ffmpeg_from_bin(stage, selected)
+    entries = set((video_cpu / "shared-dlls.txt").read_text(encoding="ascii").splitlines())
+    assert entries == {f"bin/{name}" for name in ffmpeg_names}
+    assert not any((video_cpu / name).exists() for name in ffmpeg_names)
+    assert all((video / name).is_file() for name in ffmpeg_names)
+    assert (video_cpu / "avcodec-collision.dll").read_bytes() == collision_b
+    assert (bin_dir / "avcodec-collision.dll").read_bytes() == collision_a
+    assert all((video_cpu / name).is_file() for name in msvc)
 
 manifest = json.loads((ROOT / "packaging/runners.json").read_text(encoding="utf-8"))
 
@@ -196,6 +359,8 @@ assert chosen("linux-arm64-cpu", "kitten-tts-2-gguf") == ["ggml-tts", "kitten2"]
 for only in ("gguf-asr", "parakeet:q8_0", "qwen3-asr:q8_0"):
     assert chosen("linux-arm64-cpu", only) == ["gguf-asr"], only
 assert chosen("windows-x64-cpu", "kokoro,qwen3-asr:q8_0") == ["kokoro", "gguf-asr"]
+assert chosen("windows-x64-cpu", "video") == ["video"]
+assert chosen("windows-x64-cuda", "video") == ["video", "video-cpu"]
 phone = [(name, recipe, "cpu") for name, recipe in platforms["android-arm64"].items()]
 assert chosen("android-arm64", "qwen3-tts-base", phone) == ["qwen-tts"]
 assert chosen("linux-arm64-cpu", "ast-audioset") == ["cohere-asr"]
@@ -374,3 +539,53 @@ with mock.patch("platform.system", return_value="Windows"):
         assert "release_windows_deps.ps1 -RuntimeFiles" in str(error), error
     else:
         raise AssertionError("missing runtime folders were accepted")
+
+# Two Windows runners share one copy of a library, but each keeps Microsoft's C++ runtime: System32 comes before PATH.
+with TemporaryDirectory() as directory:
+    runtime = Path(directory) / "runtime"
+    for name in ("video", "video-cpu"):
+        (runtime.parent / name).mkdir()
+        for library in ("avcodec-63.dll", "MSVCP140.dll", "vcruntime140_1.dll"):
+            (runtime.parent / name / library).write_bytes(library.encode())
+    bundle_duplicate_windows_dlls(runtime, [("video", {}, "cuda"), ("video-cpu", {}, "cpu")])
+    for name in ("video", "video-cpu"):
+        kept = sorted(path.name for path in (runtime.parent / name).glob("*.dll"))
+        assert kept == ["MSVCP140.dll", "vcruntime140_1.dll"], kept
+        assert (runtime.parent / name / "shared-dlls.txt").read_text() == "1/avcodec-63.dll\n"
+    assert (runtime / "dlls/1/avcodec-63.dll").is_file()
+
+# A CPU runner, a CUDA runner and a runner whose binaries cannot be inspected keep distinct app-local CRT sets.
+with TemporaryDirectory() as directory:
+    root = Path(directory)
+    runtime = root / "runtime"
+    runtime.mkdir()
+    vendor = runtime / "cublas64_13.dll"
+    vendor.touch()
+    names = ("concrt140.dll", "vcomp140.dll", "msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll")
+    for runner in ("cpu", "cuda", "unknown"):
+        local = root / runner
+        local.mkdir()
+        (local / "multimodal-server.exe").touch()
+        (local / "plugin.dll").touch()
+        for dll in names:
+            (local / dll).write_bytes(b"x")
+
+    def references(path, candidates):
+        assert candidates == {"concrt140.dll", "vcomp140.dll"}
+        if path.parent.name == "unknown":
+            raise ValueError("unreadable DLL table")
+        if path == vendor:
+            return {"concrt140.dll"}
+        if path.name == "multimodal-server.exe":
+            return {"msvcp140.dll"}
+        if path.name == "plugin.dll":
+            return {"vcomp140.dll"}
+        return set()
+
+    with mock.patch("package_release.windows_dll_references", side_effect=references):
+        runners = [("cpu", {}, "cpu"), ("cuda", {}, "cuda"), ("unknown", {}, "cpu")]
+        assert prune_windows_runtime(runtime, runners, [vendor]) == 1
+    assert not (root / "cpu/concrt140.dll").exists()
+    assert (root / "cpu/msvcp140_1.dll").is_file()
+    for runner in ("cuda", "unknown"):
+        assert all((root / runner / dll).is_file() for dll in names)
