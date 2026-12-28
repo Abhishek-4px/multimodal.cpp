@@ -227,7 +227,7 @@
       },
       "ggml-tts": {
         "models": ["omnivoice", "breeze", "drama", "kitten-tts-2-gguf"],
-        "configure": ["cmake", "--preset", "cuda", "-B", "${build}", "-DMM_MODELS=stub;ggml_tts", "-DMM_GGML_TTS_SDK=${sdk}"],
+        "configure": ["cmake", "--preset", "cuda", "-B", "${build}", "-DMM_MODELS=stub;ggml_tts", "-DMM_GGML_TTS_SDK=${sdk}", "-DMM_GGML_TTS_STREAMING=ON"],
         "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"],
         "sdk": [
           ["bash", "-euo", "pipefail", "-c", "source_dir=$(mktemp -d)\ntrap 'rm -rf -- \"$source_dir\"' EXIT\nGGML_TTS_SDK_SOURCE=\"$source_dir\" \"$@\"\nmkdir -p \"${sdk}/share/licenses/audio.cpp\" \"${sdk}/share/licenses/ggml\"\ncp \"$source_dir/LICENSE\" \"${sdk}/share/licenses/audio.cpp/\"\ncp \"$source_dir/external/ggml/LICENSE\" \"${sdk}/share/licenses/ggml/\"", "sdk", "bash", "tools/build_ggml_tts_sdk.sh", "${sdk}", "cuda", "${arch}", "patched", "omnivoice;breeze_tts;fish_drama3;kitten_tts2;chatterbox_turbo"]
