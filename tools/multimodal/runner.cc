@@ -196,10 +196,12 @@ RunOptions runner_launch_options(const fs::path& binary, const std::string& runn
         result.environment.emplace("OMP_WAIT_POLICY", "PASSIVE");
     }
 #elif defined(__ANDROID__)
-    // LLVM OpenMP busy-waits 200 ms by default. On a phone, waiting threads can then hold the cores that the threads
-    // they wait for are queued on, and a first request takes many times longer (seen on a Galaxy S25).
-    // cohere-asr keeps the default: with 1 ms, Moonshine's repeated requests were 14% slower.
-    if (cpu_speech && runner != "cohere-asr" && !std::getenv("KMP_BLOCKTIME") && !std::getenv("OMP_WAIT_POLICY")) {
+    // LLVM OpenMP busy-waits 200 ms by default, and on a Galaxy S25 a one-shot request could take several times longer.
+    // Inferred (traced only in a depth test program): waiting threads hold the cores that the threads they wait for
+    // are queued on. Only runners timed on the phone are listed; cohere-asr got slower with 1 ms (Moonshine, 14%).
+    const bool short_wait = cpu_speech && (runner == "gguf-asr" || runner == "whisper" || runner == "kitten-tts" ||
+                                           runner == "kokoro");
+    if (short_wait && !std::getenv("KMP_BLOCKTIME") && !std::getenv("OMP_WAIT_POLICY")) {
         result.environment.emplace("KMP_BLOCKTIME", "1");
     }
 #endif
