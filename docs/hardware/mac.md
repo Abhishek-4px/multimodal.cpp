@@ -75,9 +75,9 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | Nemotron 3.5 ASR | Apple M6 Mac GPU | 8-bit | Multimodal.cpp<br>audio.cpp<br>NeMo-⁠Speech.cpp | **134 ms**<br>152 ms<br>175 ms |
 | IndicConformer 600M | Apple M6 Mac CPU | 32-bit | Multimodal.cpp<br>IndicConformer.cpp<br>PyTorch | **291 ms**<br>2.48 s<br>618 ms |
 | IndicConformer 600M | Apple M6 Mac GPU | 32-bit | Multimodal.cpp<br>IndicConformer.cpp<br>PyTorch | **63.9 ms**<br>139 ms<br>182 ms |
-| Cohere Transcribe 2.0 | Apple M6 Mac CPU | 16-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **3.15 s**<br>31.1 s<br>– |
+| Cohere Transcribe 2.0 | Apple M6 Mac CPU | 16-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **3.20 s**<br>31.1 s<br>18.3 s |
 | Cohere Transcribe 2.0 | Apple M6 Mac GPU | 16-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **400 ms**<br>473 ms<br>580 ms |
-| Cohere Transcribe 2.0 Nano | Apple M6 Mac CPU | 16-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **726 ms**<br>5.94 s<br>– |
+| Cohere Transcribe 2.0 Nano | Apple M6 Mac CPU | 16-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **741 ms**<br>5.94 s<br>4.29 s |
 | Cohere Transcribe 2.0 Nano | Apple M6 Mac GPU | 16-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **178 ms**<br>225 ms<br>288 ms |
 | Moonshine Streaming Tiny | Apple M6 Mac CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | 109 ms<br>**105 ms**<br>135 ms |
 | Moonshine Streaming Tiny | Apple M6 Mac GPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **85.7 ms**<br>101 ms<br>102 ms |
@@ -93,7 +93,7 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | AST AudioSet | Apple M6 Mac GPU | 16-bit, BF16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | **48.5 ms**<br>72.5 ms<br>96.2 ms |
 | AST AudioSet | Apple M6 Mac GPU | 8-bit | Multimodal.cpp<br>audio.cpp | **48.0 ms**<br>71.6 ms |
 | WeSpeaker ResNet34-LM | Apple M6 Mac CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **73.0 ms**<br>505 ms<br>136 ms |
-| WeSpeaker ResNet34-LM | Apple M6 Mac GPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **29.1 ms**<br>156 ms<br>156 ms |
+| WeSpeaker ResNet34-LM | Apple M6 Mac GPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **24.6 ms**<br>156 ms<br>59.9 ms |
 | Nemotron 3 Diarization | Apple M6 Mac CPU | 60 s, 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | 838 ms<br>1.58 s<br>**319 ms** |
 | Nemotron 3 Diarization | Apple M6 Mac GPU | 60 s, 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **69.1 ms**<br>196 ms<br>116 ms |
 | Qwen Image 2.1 | Apple M6 Mac CPU | 128x128, 8-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **26.5 s**<br>94.0 s |
