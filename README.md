@@ -43,6 +43,7 @@ Multimodal.cpp runs speech synthesis, transcription, image generation and video 
 **Transcription**
 - **Live**, from your microphone (`multimodal listen`, Linux, macOS and Windows), over WebSocket or as an [OpenAI Realtime session](docs/server.md#openai-realtime-transcription).
 - **Audio and video files**, several at once, with SRT or WebVTT subtitles from models that give times.
+- **[Speaker diarization](docs/cli.md#who-said-what)** adds speaker labels when transcribing a recording with a model that provides word timestamps.
 - **Skip silence and noise** with `--set vad=true`.
 
 **Images and video**
