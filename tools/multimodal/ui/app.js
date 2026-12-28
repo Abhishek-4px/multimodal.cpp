@@ -1017,7 +1017,8 @@ function markLine(take) {
 // Results: a list, and one player for the chosen one
 const clock = s => `${s < 3600 ? "" : Math.floor(s / 3600) + ":"}${String(Math.floor(s / 60) % 60).padStart(s < 3600 ? 1 : 2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const path = bars => bars.map((v, i) => { const h = Math.max(.5, Math.min(1, v * 1.25) * 18); return `M${i * 4 + 2} ${20 - h}V${20 + h}`; }).join("");
-const facts = take => [take.first && `first sound ${(take.first / 1000).toFixed(1)} s`, take.took && `made in ${(take.took / 1000).toFixed(1)} s`].filter(Boolean).join(", ");
+const secs = ms => `${(ms / 1000).toFixed(ms < 10 ? 3 : ms < 1000 ? 2 : 1)} s`; // a fast model is not "0.0 s"
+const facts = take => [take.first && `first sound ${secs(take.first)}`, take.took && `made in ${secs(take.took)}`].filter(Boolean).join(", ");
 const who = take => [take.voice, take.name].filter(Boolean).join(", ");
 const row = take => document.getElementById("t-" + take.id);
 const current = () => S.takes.find(t => t.id === S.on);
@@ -1407,7 +1408,8 @@ function layout(kind) {
   // Beside the work for sound; with the rest of what you give for a picture, above its button.
   if (picture) $("#bar").before($("#settings")); else studio.append($("#settings"));
   $("#stage").dataset.empty = kind === "video" ? "Your clip appears here" : "Your picture appears here";
-  (picture ? $("#output") : document.body).append($("#player"));
+  if (picture) $("#output").append($("#player"));
+  else (kind === "speech" ? $("#bar") : $("#paper")).before($("#player"));
 }
 function show(kind) { // every kind shares one layout
   if (S.kind !== kind) hush();

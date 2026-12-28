@@ -82,7 +82,7 @@ main>section{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .switch a[aria-current]{background:var(--act);color:var(--on)}
 
 /* the card: what you give on one side, settings or what comes back on the other */
-.studio{display:grid;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:1fr auto;grid-template-areas:"left settings" "output settings"}
+.studio{display:grid;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:auto 1fr;grid-template-areas:"left settings" "output settings"}
 .studio.io{grid-template-columns:380px minmax(0,1fr);grid-template-rows:auto;grid-template-areas:"left output"}
 #left{grid-area:left;display:flex;flex-direction:column;gap:12px;padding:0 18px 16px}
 #output{grid-area:output;display:flex;flex-direction:column;gap:12px;padding:0 18px}
@@ -94,9 +94,8 @@ main>section{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .io #fields .fields{padding-bottom:12px}
 .play #output>div:has(section:not([hidden])){padding-top:14px;border-top:1px solid var(--line)}
 .play .box{display:flex;flex:1;flex-direction:column}.play #text{flex:1 0 auto}
-.studio[data-kind=transcription]{grid-template-rows:auto 1fr}
-/* A long list of settings scrolls in its own column, and never pushes the button down the page. */
-@media(min-width:861px){.studio.play{min-height:clamp(420px,100dvh - 340px,640px)}.play #settings{contain:size;overflow:auto}}
+/* A long list of settings makes the card taller: none is cut off, and the button stays under the text. */
+@media(min-width:861px){.studio[data-kind=speech] #left{min-height:clamp(420px,100dvh - 340px,640px)}}
 .studio[data-kind=transcription] .box{flex:none}
 .ph{display:flex;align-items:center;gap:10px;min-height:54px;margin:0 -18px;padding:8px 18px;border-bottom:1px solid var(--line)}
 .ph h2{margin-right:auto}
@@ -295,6 +294,10 @@ label.shot:hover{background:var(--press);color:var(--ink)}
 #player .volume span{font-size:12px}
 #player p{grid-column:2/-1;color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #player:not(.seen) p{grid-row:2;grid-column:2}
+/* A sound plays inside the card it was made in, so that no bar lies over the page. */
+.studio #player:not(.seen){grid-area:auto;width:auto;flex:none;margin:0 0 12px;background:var(--bg);box-shadow:none}
+.studio #output>#player:not(.seen){margin:12px 0 0}
+@media(max-width:1180px){.studio #player:not(.seen){grid-template-columns:auto minmax(0,1fr) auto auto}.studio #player:not(.seen) .tools{grid-column:1/-1;grid-row:auto}}
 #player.seen{grid-template-columns:minmax(0,1fr);width:100%;margin:0;padding:0;border:0;background:none;box-shadow:none}
 #player.seen b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #player.seen .tools{grid-row:1;flex-wrap:wrap;justify-content:flex-end;margin-bottom:6px}
