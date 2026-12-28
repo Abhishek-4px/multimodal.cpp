@@ -50,10 +50,15 @@ U32 strip_zeros(const U32& d) {
   while (i + 1 < d.size() && d[i] == U'0') ++i;
   return d.substr(i);
 }
-long long to_ll(const U32& d) {  // only called where the pattern bounds the digit count
+long long to_ll(const U32& d) {  // int(): any script's digits; only called where the pattern bounds their count
   long long v = 0;
-  for (char32_t c : d) if (c >= U'0' && c <= U'9') v = v * 10 + (c - U'0');
+  for (char32_t c : d) if (isdecimal(c)) v = v * 10 + decimal_value(c);
   return v;
+}
+U32 ascii_digits(const U32& t) {
+  U32 o;
+  for (char32_t c : t) o.push_back(isdecimal(c) ? static_cast<char32_t>(U'0' + decimal_value(c)) : c);
+  return o;
 }
 bool all_digits(const U32& s) {
   if (s.empty()) return false;
@@ -196,7 +201,7 @@ struct Lang {
 
   // cardinal() of a non-negative decimal string. Strings, so a 30-digit amount cannot overflow.
   U32 cardinal(const U32& digits) const {
-    const U32 d = strip_zeros(digits.empty() ? U32(U"0") : digits);
+    const U32 d = strip_zeros(digits.empty() ? U32(U"0") : ascii_digits(digits));
     if (d.size() <= 4) return card.at(static_cast<size_t>(to_ll(d)));
     const U32 p = U32(d.size() < 8 ? 8 - d.size() : 0, U'0') + d;  // Indian places: crore | lakh 2 | thousand 2 | 3
     const size_t n = p.size();
@@ -285,7 +290,9 @@ struct Lang {
       if (canon == "lakh") return single ? U"లక్ష" : U"లక్షలు";
       return single ? U"వెయ్యి" : U"వేలు";
     }
-    return s(canon == "crore" ? "CRORE" : canon == "lakh" ? "LAKH" : "THOUSAND");
+    if (canon == "crore" || canon == "lakh" || canon == "thousand")
+      return s(canon == "crore" ? "CRORE" : canon == "lakh" ? "LAKH" : "THOUSAND");
+    return U(canon.c_str());  // the reference has no word for "arab" and says that
   }
 
   U32 time_phrase(long long h, long long m, const std::string& period) const {
@@ -666,12 +673,6 @@ struct MayaImpl {
     t = sub("(?<![\\d\\s])[–](?![\\d\\s])", t, U" ");
     return sub("[ \\t]{2,}", t, U" ");
   }
-  static U32 ascii_digits(const U32& t) {
-    U32 o;
-    for (char32_t c : t) o.push_back(isdecimal(c) ? static_cast<char32_t>(U'0' + decimal_value(c)) : c);
-    return o;
-  }
-
   // -------------------------------------------------------------- validate_text
   static void calendar_check(long long day, long long month, long long year, bool span, size_t s, size_t e) {
     static const int days[] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
@@ -1941,12 +1942,6 @@ MayaNormalizer::~MayaNormalizer() { delete impl_; }
 bool MayaNormalizer::init(const std::string& dir, std::string* err) {
   impl_->dir = dir;
   return impl_->load_common(err);
-}
-
-U32 MayaNormalizer::tn(const U32& text, const std::string& lang) const {
-  std::lock_guard<std::mutex> lk(impl_->mu);
-  const Lang* L = impl_->lang(lang);
-  return L ? impl_->normalize(*L, text) : text;
 }
 
 U32 MayaNormalizer::normalise_text(const U32& text, const std::string& lang) const {
