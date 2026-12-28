@@ -323,6 +323,8 @@ def build_cli(args, recipes, build_dir, stage, env):
             for flag in recipes["kokoro"]["configure"]
             if flag.startswith(("-DCMAKE_TOOLCHAIN_FILE=", "-DCMAKE_OSX_ARCHITECTURES=", "-DMM_CPU_ISA="))
         ]
+    if args.backend == "cuda":  # the CLI gives a GPU older than the runners' code the CPU
+        flags.append(f"-DCMAKE_CUDA_ARCHITECTURES={env['CUDAARCHS']}")
     run(["cmake", "--preset", preset, "-B", build, "-DMM_MODELS=stub", "-DMM_BUILD_TESTS=OFF",
          "-DMM_BUILD_SERVER=OFF", "-DMM_BUILD_CLI=ON", f"-DMM_MULTIMODAL_DEFAULT_BACKEND={args.backend}",
          f"-DMM_PACKAGE_VERSION={args.version}", *flags], env, log)

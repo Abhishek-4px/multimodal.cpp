@@ -39,6 +39,14 @@ for platform in ("linux-arm64-cpu", "linux-x64-cpu", "linux-x64-cuda"):
     # q8_0 needs the runner that serves other models; only ternary is packaged
     assert list(kept["kitten-tts-2-gguf"]["precisions"]) == ["ternary"]
 
+# A CUDA package's CLI is told the architectures of its runners' code: a GPU older than them gets the CPU.
+commands = []
+with mock.patch.object(package_release, "run", lambda command, *_: commands.append(command)), TemporaryDirectory() as tmp:
+    package_release.build_cli(Namespace(backend="cuda", android=None, version="1", preview=False),
+                              platforms["windows-x64-cuda"], Path(tmp), Path(tmp),
+                              {"CUDAARCHS": "89", "CMAKE_BUILD_PARALLEL_LEVEL": "1"})
+assert "-DCMAKE_CUDA_ARCHITECTURES=89" in commands[0], commands[0]
+
 # The glibc floor check, on readelf's output for a runner and the libstdc++ beside it.
 NEEDS = """Version symbols section '.gnu.version' contains 2 entries:
   000:   0 (*local*)       2 (GLIBC_2.36)

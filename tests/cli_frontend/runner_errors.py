@@ -125,8 +125,12 @@ def test(executable, backend="cpu"):
         runner = root / "multimodal-server"
         runner.write_bytes(b"#!/usr/bin/env python3\n" + Path(__file__).read_bytes())
         runner.chmod(0o700)
+        # The test stands in for a CUDA package on any computer, so no GPU of this one answers.
+        nvidia_smi = root / "nvidia-smi"
+        nvidia_smi.write_bytes(b"#!/bin/sh\nexit 1\n")
+        nvidia_smi.chmod(0o700)
         env = dict(os.environ, MULTIMODAL_HOME=str(root / "cache"), MULTIMODAL_RUNNER_DIR=str(root),
-                   MULTIMODAL_CATALOG_DIR=str(catalog))
+                   MULTIMODAL_CATALOG_DIR=str(catalog), PATH=str(root) + os.pathsep + os.environ.get("PATH", ""))
 
         def cli(mode, *args, **extra):
             return subprocess.run([executable, "run", "-q", *args], cwd=root, text=True, capture_output=True,
