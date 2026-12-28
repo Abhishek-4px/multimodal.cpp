@@ -200,7 +200,7 @@ function add(what) {
   const open = take.kind === S.kind; // preparing pictures takes a moment, and the other screen may be open by now
   if (open) $("#tiles").prepend(tile(take));
   if (now?.take.kind !== take.kind || current()?.done) select(take);
-  if (open && matchMedia("(max-width:720px)").matches) $("#stage").scrollIntoView({block: "start"}); // there the results are under the form
+  if (open && matchMedia("(max-width:860px)").matches) $("#stage").scrollIntoView({block: "start"}); // there the results are under the form
   drawQueue();
   drawEmpty();
   drawBox();
