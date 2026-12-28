@@ -312,6 +312,24 @@ mod tests {
         assert_eq!(outside(OsStr::new("/tmp/.mount_app/usr/bin"), folder), None);
     }
 
+    /// Another user of this computer can listen on the port and serve a page with the same title.
+    #[test]
+    fn a_page_from_someone_else_is_not_used() {
+        let listener = (8000..8010).find_map(|port| TcpListener::bind(("127.0.0.1", port)).ok()).unwrap();
+        let theirs = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let _ = stream.read(&mut [0; 4096]);
+                let _ = std::io::Write::write_all(
+                    &mut stream,
+                    b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 29\r\n\r\n<title>Multimodal.cpp</title>",
+                );
+            }
+        });
+        assert!(serves_page(theirs), "the pretend server does not answer");
+        assert!(!matches!(port(), Port::Running(used) if used == theirs), "someone else's page was taken");
+    }
+
     #[test]
     fn quitting_ends_the_process_and_starts_no_other() {
         let owned = Owned::default();
