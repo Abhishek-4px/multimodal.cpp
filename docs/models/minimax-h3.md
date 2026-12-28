@@ -1,4 +1,4 @@
-# MiniMax-H3-Image image generation
+# MiniMax-H3-Image
 
 ## Run it
 
