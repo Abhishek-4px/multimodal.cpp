@@ -20,6 +20,11 @@ int main() {
   std::mt19937 rng(1234);
   std::normal_distribution<float> nd(0.f, 1.f);
   int bad = 0;
+  // ---- pool: a job given right after construction is not missed by a late worker (it used to hang here) ----
+  for (int i = 0; i < 2000; ++i) {
+    vn::Pool pool(std::vector<int>(4, -1));
+    pool.run([](int, int) {});
+  }
   // ---- bf16 panels ----
   for (int M : {1, 2, 3, 6, 7, 13}) {
     const int K = 768, N = 1280, P = N / 16;
