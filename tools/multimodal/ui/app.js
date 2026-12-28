@@ -300,7 +300,7 @@ const label = name => LABEL[name] ?? title(name).replaceAll("_", " ");
 const voiceName = voice => { const m = /^([a-z])([fm])_(.+)$/.exec(voice); return m && REGION[m[1]] ? [title(m[3]), REGION[m[1]]] : [voice.split("_").filter(Boolean).map(title).join(" "), ""]; };
 // Some models name no default voice: the first one is chosen, and its card shows it.
 // Transcripts have times, so that they can play in step with their sound: for every word where the model gives them freely.
-const value = (m, name) => S.values[m.id]?.[name] ?? (name === "seed" && S.models.get(m.id).kind in PICTURES ? "" : name === "timestamps" ? m.params[name].default ? "segment" : m.params[name].values[0] : m.params[name].default) ?? (name === "voice" ? voices(m)[0] : undefined) ?? "";
+const value = (m, name) => S.values[m.id]?.[name] ?? (name === "seed" && S.models.get(m.id).kind in PICTURES ? "" : name === "timestamps" ? m.params[name].default ? "segment" : m.params[name].values[0] : m.params[name]?.default) ?? (name === "voice" ? voices(m)[0] : undefined) ?? "";
 // Settings that have one possible value, that another setting covers, or that need a video: the page attaches none.
 const fixed = p => p.type === "array" || p.type === "size" || p.status === "planned" || p.min != null && p.min === p.max || Boolean(p.server?.startsWith("retake_"));
 const isRefText = param => param.server === "reference_text";
