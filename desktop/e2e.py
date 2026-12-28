@@ -7,6 +7,7 @@
   python3 e2e.py hooked APP     a build with the e2e feature, a test token and POSTHOG_HOST=http://127.0.0.1:8765:
                                 what is sent, the off switch, the microphone, saving a file, reusing a running server
 """
+import atexit
 import getpass
 import json
 import os
@@ -62,6 +63,18 @@ def wait(what, seconds, check):
     raise AssertionError(f"timed out: {what}")
 
 
+def clean_up():
+    """A failed check must not leave the app running: the workflow step would wait for it."""
+    for process in psutil.Process().children(recursive=True):
+        try:
+            process.kill()
+        except psutil.Error:
+            pass
+    log = DATA / "server.log"
+    if log.exists():
+        print("server.log, last lines:", *log.read_text(errors="replace").splitlines()[-20:], sep="\n")
+
+
 def fresh():
     """A computer where neither the app nor the engine has run."""
     shutil.rmtree(DATA, ignore_errors=True)
@@ -98,16 +111,22 @@ class App:
         with open(log, "w", encoding="utf-8") as file:
             for line in self.process.stdout:
                 self.lines.append(line.rstrip())
-                file.write(line)
+                file.write(f"{time.time() - self.started:7.1f} {line}")
                 file.flush()
+                print(f"  {log.stem} {time.time() - self.started:7.1f} {line.rstrip()}", flush=True)
+
+    def alive(self):
+        assert self.process.poll() is None, f"the app ended with {self.process.returncode}: {self.lines[-20:]}"
+        failed = next((line for line in self.lines if line.startswith("failed: ")), None)
+        assert not failed, f"the app shows an error: {self.lines[-20:]}"
 
     def said(self, start):
-        assert self.process.poll() is None, f"the app ended with {self.process.returncode}: {self.lines[-20:]}"
+        self.alive()
         return next((line for line in self.lines if line.startswith(start)), None)
 
     def page_loaded(self):
         """The server's log shows what the page in the window asked for."""
-        assert self.process.poll() is None, f"the app ended with {self.process.returncode}: {self.lines[-20:]}"
+        self.alive()
         log = DATA / "server.log"
         return log.exists() and log.stat().st_mtime >= self.started and "GET /v1/models " in log.read_text(errors="replace")
 
@@ -146,7 +165,7 @@ def memory(app):
 def installed(path):
     fresh()
     app = App(path, "first-run")
-    for seconds in (2, 6, 12):
+    for seconds in (3, 8, 20):
         time.sleep(max(0, app.started + seconds - time.time()))
         screenshot(f"starting-{seconds}s")
     wait("the page in the window", 900, app.page_loaded)
@@ -259,6 +278,7 @@ def hooked(path):
 
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
+    atexit.register(clean_up)
     mode, app_path = sys.argv[1:]
     result = {"installed": installed, "hooked": hooked}[mode](app_path)
     print(json.dumps(result, indent=1))

@@ -60,8 +60,11 @@ fn retry(shared: State<Arc<Shared>>) {
 }
 
 fn status(shared: &Shared, status: impl Into<String>, progress: Option<f64>) {
+    let status = status.into();
+    #[cfg(feature = "e2e")]
+    eprintln!("status: {status}");
     let mut view = shared.view.lock().unwrap();
-    (view.status, view.progress) = (status.into(), progress);
+    (view.status, view.progress) = (status, progress);
 }
 
 /// A server's port, and the version and seconds of the engine install if it took one.
@@ -104,6 +107,7 @@ fn run(window: WebviewWindow, shared: Arc<Shared>, folder: std::path::PathBuf, a
         match ready {
             Ok((_, installed)) => break (base.unwrap_or_default(), installed),
             Err(failure) => {
+                eprintln!("failed: {}", failure.message);
                 reinstall = failure.reinstall;
                 status(&shared, "Something went wrong", None);
                 shared.view.lock().unwrap().error = Some(failure.message);

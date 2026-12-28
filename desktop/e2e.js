@@ -7,6 +7,11 @@
   const sleep = ms => new Promise(done => setTimeout(done, ms));
 
   if (location.hostname !== "127.0.0.1") { // the app's own loading page
+    let shown = "";
+    setInterval(() => {
+      const text = document.getElementById("status").textContent;
+      if (text !== shown) say("shows " + (shown = text));
+    }, 1000);
     const look = setInterval(async () => {
       const notice = document.getElementById("notice");
       if (!notice || notice.hidden) return;

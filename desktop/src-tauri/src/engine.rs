@@ -129,6 +129,8 @@ pub fn install(owned: &Owned, folder: &Path, report: &dyn Fn(String, Option<f64>
     fs::write(&script, INSTALLER.1).map_err(|error| format!("could not write {}: {error}", script.display()))?;
     let mut run = if cfg!(windows) {
         let mut shell = command("powershell.exe");
+        // From a PowerShell 7 window it inherits that one's module path, and then has no Get-FileHash.
+        shell.env_remove("PSModulePath");
         shell.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]);
         shell
     } else {
