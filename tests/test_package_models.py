@@ -109,10 +109,6 @@ GAPS = {
     # here may not happen for a user. "CLI:" is the CLI's rule for `multimodal pull --device iphone`; NOT RUN means
     # the precision was never loaded on a phone.
 
-
-
-
-
     ("ios-arm64", "chatterbox-turbo-clone", "f32"),  # CLI: is not available on iPhone Metal
     ("ios-arm64", "chatterbox-turbo-clone", "bf16"),  # CLI: is not available on iPhone Metal
     ("ios-arm64", "chatterbox-turbo-clone", "f16"),  # CLI: is not available on iPhone Metal
