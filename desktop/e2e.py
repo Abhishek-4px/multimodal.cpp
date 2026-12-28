@@ -35,6 +35,7 @@ else:
     PREFIX = HOME / ".local" / "lib" / "multimodal"
     ENGINE = HOME / ".local" / "bin" / "multimodal"
 ENGINE_NAMES = {"multimodal", "multimodal.exe", "multimodal-server", "multimodal-server.exe"}
+BEGAN = time.time()  # processes older than this check are not the app's
 
 
 def get(url):
@@ -49,7 +50,8 @@ def server_up():
 
 
 def engine_processes():
-    return [p for p in psutil.process_iter(["name"]) if p.info["name"] in ENGINE_NAMES]
+    return [p for p in psutil.process_iter(["name", "create_time"])
+            if p.info["name"] in ENGINE_NAMES and (p.info["create_time"] or 0) >= BEGAN]
 
 
 def wait(what, seconds, check):
@@ -147,7 +149,8 @@ def memory(app):
     root = psutil.Process(app.process.pid)
     family = [root, *root.children(recursive=True)]
     if MAC:  # WebKit's processes are started by the system, not by the app
-        family += [p for p in psutil.process_iter(["name"]) if (p.info["name"] or "").startswith("com.apple.WebKit")]
+        family += [p for p in psutil.process_iter(["name", "create_time"])
+                   if (p.info["name"] or "").startswith("com.apple.WebKit") and p.info["create_time"] >= app.started - 1]
     totals, each = {"app": 0.0, "engine": 0.0}, []
     for process in family:
         try:
