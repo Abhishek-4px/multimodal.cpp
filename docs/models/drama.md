@@ -39,6 +39,24 @@ curl -fsS http://127.0.0.1:8000/v1/audio/speech \
   -o speech.wav
 ```
 
+### Long text
+
+Drama3 can fall silent or stop at the end of a sentence or at a tag, and skip what follows. It therefore generates long text about a sentence at a time, except with a cloned voice. Sentences shorter than 32 characters share a generation, so one can still be skipped, and long pauses can still happen.
+
+- `text_chunk_mode`: `sentence` (default) ends each generation at the first sentence end past 32 characters. `tag_aware` packs sentences up to 128 characters. It is the default with a cloned voice, where it takes less time; with the default voice it skips more sentences in long text.
+- `max_pause_frames`: after this many known silent frames in a row (default `10`, about half a second), the next frame cannot be another one. `0` removes the limit.
+
+```sh
+multimodal run drama 'A long story.' --set max_pause_frames=20 --set text_chunk_mode=tag_aware -o speech.wav
+```
+
+```sh
+curl -fsS http://127.0.0.1:8000/v1/audio/speech \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"drama","input":"A long story.","response_format":"wav","control":{"max_pause_frames":20}}' \
+  -o speech.wav
+```
+
 ### Voice cloning
 
 The Linux CPU pack accepts a reference recording per request. Save a mono PCM WAV up to 60 seconds long as `reference.wav` and save its exact words as `reference.txt`.

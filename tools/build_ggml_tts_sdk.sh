@@ -23,6 +23,10 @@ flags=(-DAUDIOCPP_BUILD_C_API=ON -DAUDIOCPP_MODEL_SET=custom "-DAUDIOCPP_MODELS=
 if [[ ";$models;" == *";omnivoice;"* ]]; then
   patches+=("$tool_dir/../models/ggml_tts/sdk-omnivoice-short-text.patch")
 fi
+# Drama 3: one sentence per generation, and no pause longer than max_pause_frames, or long text loses sentences.
+if [[ ";$models;" == *";fish_drama3;"* ]]; then
+  patches+=("$tool_dir/../models/ggml_tts/sdk-drama-long-text.patch")
+fi
 # Kokoro: "2.5" and "1,000,000" reach eSpeak whole, as in our own front end.
 if [[ ";$models;" == *";kokoro_tts;"* ]]; then
   patches+=("$tool_dir/../models/ggml_tts/sdk-kokoro-numbers.patch")
