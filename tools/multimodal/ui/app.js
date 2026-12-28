@@ -284,6 +284,12 @@ function tidy(m) {
 // Settings saved under a name, with their model. They are read anew each time, because another tab may have saved some.
 const presets = () => { try { return JSON.parse(store.get("presets")) ?? []; } catch { return []; } };
 const presetsHere = () => presets().filter(p => p.kind === S.kind);
+// The chosen voice of every model and the saved settings follow a voice to its new name.
+function renameVoice(from, to) {
+  const saved = presets();
+  for (const set of [...Object.values(S.values), ...saved.map(p => p.values)]) if (set.voice === from) set.voice = to;
+  store.set("presets", JSON.stringify(saved));
+}
 function keepPreset(remove) {
   const field = $("#preset"), name = field.value.trim(), kind = S.kind;
   if (!name) return field.focus();
@@ -1765,6 +1771,8 @@ document.addEventListener("keydown", event => {
   if (event.key === "Escape" && S.menu) closeMenu(S.menu);
   else if (event.key === "Escape" && narrow.matches && document.body.classList.contains("side")) { side(false); $("#side").focus(); }
   else if (event.target.id === "voice-name" && event.key === "Enter") { event.preventDefault(); $("#voice-save").click(); }
+  else if (event.target.id === "voice-new-name" && event.key === "Enter" && !event.isComposing) { event.preventDefault(); $("#voice-rename").click(); }
+  else if (event.target.id === "voice-new-name" && event.key === "Escape") { event.preventDefault(); $("[data-voices=keep]").click(); } // the sheet stays open
   else if (slider && by) { const take = current(); event.preventDefault(); if (take?.done) play(take, Math.max(0, Math.min(take.seconds - .05, position(take) + by))); }
   // Enter sends and Shift+Enter starts a line. A phone keyboard has no Shift+Enter, so there Enter starts a line.
   // Enter only sends: a download can be tens of GB, so it takes the button itself.
@@ -1811,4 +1819,4 @@ route();
 setInterval(drawRequests, 2000);
 if (S.page === "models") show(S.kind);
 follow();
-export {$, $$, S, TONES, WORDLESS, amend, api, base64, choose, clock, curlJson, current, decode, discard, download, drawBox, drawDock, drawEmpty, drawPlayer, drawTake, drawTakes, drawVoices, drop, esc, eventsOf, fields, fileName, giveBack, glyph, grow, has, hush, icon, isCold, isRefText, keep, keyOf, letters, list, manifest, measure, meterOf, note, params, path, play, problem, quote, said, ready, records, refRequired, refRole, select, soundOf, squeeze, tagOf, tick, tool, useDevice, value, wavHeader, who};
+export {$, $$, S, TONES, WORDLESS, amend, api, base64, choose, clock, curlJson, current, decode, discard, download, drawBox, drawDock, drawEmpty, drawPlayer, drawTake, drawTakes, drawVoices, drop, esc, eventsOf, fields, fileName, giveBack, glyph, grow, has, hush, icon, isCold, isRefText, keep, keyOf, letters, list, manifest, measure, meterOf, note, params, path, play, problem, quote, said, ready, records, refRequired, refRole, renameVoice, select, soundOf, squeeze, tagOf, tick, tool, useDevice, value, wavHeader, who};

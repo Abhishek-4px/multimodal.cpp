@@ -2118,7 +2118,8 @@ def long_paths(router):
     # in upload_headers. No model has so long a name, and no voice: 100 characters are allowed.
     for name in ("a" * 1000, "%C3%A9" * 500, "a" * 1100, "a" * 8000, "%C3%A9" * 1300):
         for method, path in (("GET", f"/v1/models/{name}"), ("DELETE", f"/v1/models/{name}"),
-                             ("GET", f"/v1/audio/voices/{name}/audio"), ("DELETE", f"/v1/audio/voices/{name}")):
+                             ("GET", f"/v1/audio/voices/{name}/audio"), ("DELETE", f"/v1/audio/voices/{name}"),
+                             ("GET", f"/v1/audio/voices/{name}")):
             expect_error(router.send(method, path), 404)
     assert expect_ok(router.request("/v1/models/test-voice"))["id"] == VOICE
     assert expect_ok(router.request("/v1/models?note=" + "a" * 8000))["data"], "only the path is limited"
@@ -2426,7 +2427,7 @@ def downloads_network(router):
     for method, path, body in (("POST", "/v1/models/pull", {"model": VOICE}), ("GET", "/v1/events", None),
                                ("GET", "/v1/system", None), ("GET", "/v1/requests", None),
                                ("POST", "/v1/models/pull/cancel", {"model": VOICE}), ("DELETE", f"/v1/models/{VOICE}", None),
-                               ("DELETE", "/v1/audio/voices/anna", None),
+                               ("DELETE", "/v1/audio/voices/anna", None), ("GET", "/v1/audio/voices/anna", None),
                                ("GET", "/v1/audio/voices/anna/audio", None)):
         assert expect_error(router.send(method, path, body), 403)["code"] == "management_disabled", path
     form = router.request("/v1/audio/voices", b'--v\r\nContent-Disposition: form-data; name="name"\r\n\r\nanna\r\n--v--\r\n',
@@ -2463,6 +2464,11 @@ def saved_voices(router):
     assert expect_ok(router.request("/v1/audio/voices?model=whisper")) == {"voices": []}
     status, headers, body = get(router, "/v1/audio/voices/Anna%20Mar%C3%ADa/audio")
     assert (status, headers["Content-Type"], body) == (200, "audio/wav", sound)
+    one = expect_ok(router.request("/v1/audio/voices/Anna%20Mar%C3%ADa"))
+    assert one == {"id": "Anna María", "object": "audio.voice", "name": "Anna María", "text": "What Anna says."}, one
+    expect_error(router.request("/v1/audio/voices/nobody"), 404)
+    for named in ({"Origin": "chrome-extension://abc"}, {"Host": "host.docker.internal"}, {"Origin": "http://localhost:3000"}):
+        expect_error(router.send("GET", "/v1/audio/voices/Anna%20Mar%C3%ADa", None, named), 403)
 
     # The name stands for the recording and its words, on both routes, and what the request says itself comes first.
     by_hand = {"reference_audio_b64": base64.b64encode(sound).decode(), "reference_text": "What Anna says."}
@@ -2500,6 +2506,18 @@ def saved_voices(router):
     (folder / "copied.wav").write_bytes(sound)
     sent = expect_ok(router.request(SPEECH, {"model": VOICE, "input": "hello", "voice": "copied"}))["request"]
     assert sent["reference_audio_b64"] == by_hand["reference_audio_b64"] and "reference_text" not in sent, sent
+    assert expect_ok(router.request("/v1/audio/voices/copied"))["text"] == ""
+    (folder / "copied.txt").write_bytes(b"caf\xe9")  # words that are not UTF-8 are not handed out changed
+    assert expect_error(router.request("/v1/audio/voices/copied"), 500)["code"] == "invalid_voice"
+    (folder / "copied.txt").unlink()
+
+    # The page sends the words as a file part, which keeps their line breaks.
+    expect_ok(router.request("/v1/audio/voices", b'--v\r\nContent-Disposition: form-data; name="name"\r\n\r\npart\r\n'
+                             b'--v\r\nContent-Disposition: form-data; name="text"; filename="blob"\r\n\r\nOne.\nTwo.\r\n'
+                             b'--v\r\nContent-Disposition: form-data; name="audio_sample"; filename="a.wav"\r\n\r\n' + sound +
+                             b"\r\n--v--\r\n", "multipart/form-data; boundary=v"))
+    assert expect_ok(router.request("/v1/audio/voices/part"))["text"] == "One.\nTwo."
+    expect_ok(router.send("DELETE", "/v1/audio/voices/part"))
 
     assert expect_error(save("Anna María", sound), 409)["code"] == "voice_exists"
     for name in ("", "..", "../anna", "a/b", "a\\b", ".hidden", "lee", "x" * 101, "a\x00b", "con", "Lpt1.old"):
@@ -3144,6 +3162,86 @@ def page_destination(router):
     assert not wrong, wrong
 
 
+def silence(seconds):
+    data = bytes(seconds * 32000)
+    return struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(data), b"WAVE", b"fmt ", 16, 1, 1, 16000, 32000, 2, 16, b"data", len(data)) + data
+
+
+def page_rename_voice(router):
+    """On a phone, a saved voice is renamed, exported and added again from its file, and keeps its words and recording."""
+    browser = shutil.which("google-chrome") or shutil.which("chromium")
+    if not browser:
+        return print("no browser here: the page was not opened")
+    words, sound = "First line.\nSecond: \u00fcber.", silence(1)
+    part = lambda name, value: b'--v\r\nContent-Disposition: form-data; name="%s"; filename="a"\r\n\r\n%s\r\n' % (name, value)
+    expect_ok(router.request("/v1/audio/voices", b'--v\r\nContent-Disposition: form-data; name="name"\r\n\r\nAnna\r\n'
+                             + part(b"text", words.encode()) + part(b"audio_sample", sound) + b"--v--\r\n",
+                             "multipart/form-data; boundary=v"))
+    saved = lambda: [v["id"] for v in expect_ok(router.request("/v1/audio/voices"))["voices"] if v.get("saved")]
+    with in_browser(browser, f"http://127.0.0.1:{router.port}/") as until:
+        until.send("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": True})
+
+        def click(selector):
+            until(f"(el => el && (el.click(), true))(document.querySelector({json.dumps(selector)}))")
+
+        def key(name, code):
+            for kind in ("keyDown", "keyUp"):
+                until.send("Input.dispatchKeyEvent", {"type": kind, "key": name, "code": name, "windowsVirtualKeyCode": code})
+
+        click("#c-voice")
+        click("#voice-sheet [data-voices=ask-name]")
+        until("document.activeElement?.id === 'voice-new-name'")
+        key("Escape", 27)
+        time.sleep(0.5)
+        assert until("String(!!document.querySelector('#voice-sheet:popover-open #voice-ask-name'))") == "true", \
+            "Escape shut the sheet, not only the renaming"
+        assert until("String([...document.querySelectorAll('#voice-sheet .saved-voice > *')].every(el => el.getBoundingClientRect().right <= 390))") == "true", \
+            "a button of the chosen voice is off the screen"
+        click("#voice-ask-name")
+        until("(field => field && (field.value = 'Grandma', true))(document.querySelector('#voice-new-name'))")
+        key("Enter", 13)
+        until("!!document.querySelector('#v-Grandma') && !document.querySelector('#v-Anna')")
+        assert saved() == ["Grandma"], saved()
+
+        until("""(window.made = [], URL.createObjectURL = (make => blob => (made.push(blob), make.call(URL, blob)))(URL.createObjectURL),
+                  HTMLAnchorElement.prototype.click = () => {}, true)""")
+        click("#voice-sheet [data-voices=export]")
+        until("made.some(blob => blob.type === 'application/json')")
+        until("made.at(-1).text().then(text => window.exported = text), true")
+        exported = until("window.exported")
+        expect_ok(router.send("DELETE", "/v1/audio/voices/Grandma"))
+        until(f"""(input => input && (files => (files.items.add(new File([{json.dumps(exported)}], "grandma.voice.json")), input.files = files.files,
+                  input.dispatchEvent(new Event("change", {{bubbles: true}})), true))(new DataTransfer()))(document.querySelector("#ref"))""")
+        until("document.querySelector('#voice-name')?.value === 'Grandma'")
+        click("#voice-save")
+        until("!!document.querySelector('#v-Grandma') && !document.querySelector('#voice-name')")
+    assert expect_ok(router.request("/v1/audio/voices/Grandma"))["text"] == words
+    assert get(router, "/v1/audio/voices/Grandma/audio")[2] == sound
+
+
+def page_find_across(router):
+    """Find in transcript finds a phrase that runs from one timed line into the next, and marks both parts."""
+    browser = shutil.which("google-chrome") or shutil.which("chromium")
+    if not browser:
+        return print("no browser here: the page was not opened")
+    with in_browser(browser, f"http://127.0.0.1:{router.port}/#transcribe") as until:
+        until("!!document.querySelector('#file:not(:disabled)')")  # before this, the page may still be replaced
+        # The fake runner writes no words, so the page is given a transcript of two lines.
+        until("""(real => window.fetch = (path, options) => {
+            if (!String(path).startsWith('/v1/audio/transcriptions')) return real(path, options);
+            const done = {type: 'transcript.text.done', text: 'the quick brown fox jumps',
+                          segments: [{start: 0, end: 1, text: ' the quick brown'}, {start: 1, end: 2, text: ' fox jumps'}]};
+            return Promise.resolve(options.body.get('stream') ? new Response('data: ' + JSON.stringify(done) + '\\n\\n') : Response.json(done));
+        })(window.fetch), true""")
+        until(f"""(input => input && !input.disabled && (files => (files.items.add(new File([Uint8Array.from(atob("{base64.b64encode(silence(1)).decode()}"), c => c.charCodeAt(0))],
+                  "talk.wav", {{type: "audio/wav"}})), input.files = files.files, input.dispatchEvent(new Event("change", {{bubbles: true}})), true))(new DataTransfer()))(document.querySelector("#file"))""")
+        until("document.querySelectorAll('#paper [data-line]').length === 2")
+        until("""(field => field && (field.value = 'brown fox', field.dispatchEvent(new Event('input', {bubbles: true})), true))(document.querySelector('#find-transcript'))""")
+        until("document.querySelector('#transcript-find output').textContent !== ''")
+        found = until("document.querySelector('#transcript-find output').textContent + ': ' + [...document.querySelectorAll('#paper mark')].map(m => m.textContent).join('|')")
+        assert found == "1 of 1: brown|fox", found
+
+
 def page_old_card(router):
     """A card too old for a model's GPU precision, and a processor precision that main memory does not hold: the page
     still offers the model, on the processor."""
@@ -3253,6 +3351,8 @@ def main():
         "page_old_card": (page_old_card, [], {"gpus": True, "old_card": True, "missing": {VOICE}}),
         "page_no_gpu": (page_no_gpu, [], {"driver": FAILING_SMI, "missing": {VOICE}}),
         "page_phone": (page_phone, [], {"copy_only": True}),
+        "page_rename_voice": (page_rename_voice, [], {"copy_only": True}),
+        "page_find_across": (page_find_across, [], {}),
         "devices_late": (devices_late, [], {"driver": LATE_SMI}),
         "devices": (devices, [], {"gpus": True}),
         "devices_seats": (devices_seats, [], {"gpus": True}),

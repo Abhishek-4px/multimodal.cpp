@@ -19,7 +19,7 @@ Pick a model and a voice, type the text and press **Generate**. With models that
 While a request is running, type the next text and choose **Queue speech**. Requests run in the order you add them. Use **Cancel** beside a waiting request to remove it, or **Stop** to end the current request.
 
 - Start two or more lines with a voice name, such as `Bella: Hello.`, to read a text with several voices. `[pause:2s]` makes a pause.
-- Models that clone voices copy a recording of one person, from a file or the microphone: press the voice button beside the model. 5 to 30 seconds works best. Save the voice to use it again.
+- Models that clone voices copy a recording of one person, from a file or the microphone: press the voice button beside the model. 5 to 30 seconds works best. Save the voice to use it again. You can rename a saved voice, or export it to a file and add that file on another computer the same way as a recording.
 - Play, download, edit, repeat or keep each result as a favourite. **Command and API request** shows how to make a result without the page. A text with several voices gives one for each voice's part, each in its own file.
 - Write at least two spoken lines and choose **Make editable lines** to make one recording. Under **Recording lines**, play, redo, edit, move or remove a line. **Stop** cancels a redo and keeps the previous recording. **Save WAV** downloads the whole recording.
 
