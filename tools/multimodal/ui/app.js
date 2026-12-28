@@ -1177,8 +1177,7 @@ function drawDock() {
     ? `<button type="button" class="chip" id="c-voice" popovertarget="voice-sheet" data-tone="${voices(m).indexOf(value(m, "voice")) % TONES}" aria-label="Voice: ${esc(voiceLabel(m))}">${glyph(voiceLabel(m))}<span>${esc(voiceLabel(m))}</span>${icon("down")}</button>` : "";
   swap(bar, chip("model", `<span>${esc(m.name)}</span>${icon("down")}`) + voice
     + (queue ? '<button type="button" class="chip" id="queue-speech" data-act="speak">Queue speech</button>' : "")
-    + (S.job?.doing === "Listening" ? `<button type="button" class="get end" id="go" data-act="stop">${icon("stop")}Stop</button>`
-      : S.job ? `<button type="button" class="get end" id="go" data-act="stop">${icon("stop")}Stop</button>`
+    + (S.job ? `<button type="button" class="get end" id="go" data-act="stop">${icon("stop")}Stop</button>`
       : active(job) ? `<div class="load end">${pulling(key, job)}<button type="button" class="chip" id="go" data-cancel="${esc(key)}">Cancel</button></div>`
       : ready(m.id) ? S.kind !== "transcription" ? `<button type="button" class="get end" id="go" data-act="${S.kind === "speech" ? "speak" : "create"}">${icon("send")}${verb}${matchMedia("(pointer:fine)").matches ? ' <kbd aria-hidden="true">Enter</kbd>' : ""}</button>` : `<button type="button" class="get end" id="go" data-act="record">${icon("record")}Record</button>`
       : p.available && !p.needs_conversion ? `<button type="button" class="get end" id="go" data-act="pull-go">${icon("save")}${load(p)}</button>` : ""));
