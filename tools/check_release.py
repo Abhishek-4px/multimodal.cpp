@@ -939,7 +939,8 @@ class Checker:
         options = self.options.image_args if kind == "image" else self.options.video_args
         extra = shlex.split(options) if options is not None else \
             ([] if device != "cpu" else ["--size", "512x512"] if kind == "image" else
-             ["--size", "512x320", "--set", "frames=9"])  # LTX asks for multiples of 64; at 384x224 Wan draws nonsense
+             # LTX asks for multiples of 64. Wan draws badly below its default size, so it keeps that.
+             [*([] if model.startswith("wan") else ["--size", "512x320"]), "--set", "frames=9"])
         features = self.models[model]["manifest"].get("features", {}) if kind == "video" else {}
         sound = features.get("audio_output") == "now" and "audio=false" not in extra
         prompt = IMAGE_PROMPT if kind == "image" else VIDEO_PROMPT + (SOUND_PROMPT if sound else "")
@@ -1213,7 +1214,7 @@ def parse(argv=None):
                         "long-text, clone, busy-cpu, two-models")
     parser.add_argument("--judge", default="whisper-turbo", help="the model that transcribes generated speech back")
     parser.add_argument("--image-args", help="options for image requests (default on a CPU: --size 512x512)")
-    parser.add_argument("--video-args", help="options for video requests (default on a CPU: a 9-frame 512x320 clip)")
+    parser.add_argument("--video-args", help="options for video requests (default on a CPU: 9 frames at 512x320, Wan at its own size)")
     parser.add_argument("--timeout", type=float, default=3600, help="seconds for one request")
     parser.add_argument("--delete-weights", action="store_true",
                         help="after a precision's checks, remove the weights this run downloaded for it")
