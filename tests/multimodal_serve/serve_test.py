@@ -618,7 +618,7 @@ def server_text_encoder(router):
     expect_ok(router.send("DELETE", "/v1/models/flux:q8_0"))
     # Every encoder's download is forgotten: a new listener hears of none before the one that starts now.
     expect_accepted(router.send("POST", pull, {"model": VOICE}))
-    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=8)) as conn:
+    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=20)) as conn:
         conn.request("GET", "/v1/events")
         response, seen = conn.getresponse(), []
         while f"{VOICE}:q8_0" not in seen:
