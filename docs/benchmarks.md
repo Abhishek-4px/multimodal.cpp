@@ -47,13 +47,13 @@ Open a model for its chart and exact numbers on every device.
 
 | Model | NVIDIA | AMD | CPU | Mac | Phones |
 |---|---|---|---|---|---|
-| [WeSpeaker ResNet34-LM](benchmarks/wespeaker-resnet34-lm.md) | RTX 4090 | RX 7900 XTX | EPYC 9V74 | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro |
+| [WeSpeaker ResNet34-LM](benchmarks/wespeaker-resnet34-lm.md) | RTX 4090 | RX 7900 XTX | EPYC 9V74 | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro, Galaxy S25 |
 
 ### Diarization
 
 | Model | NVIDIA | AMD | CPU | Mac | Phones |
 |---|---|---|---|---|---|
-| [Nemotron 3 Diarization](benchmarks/nemotron-3-diarization.md) | RTX 4090 | RX 7900 XT, RX 7900 XTX | Ryzen 9 7950X3D | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro |
+| [Nemotron 3 Diarization](benchmarks/nemotron-3-diarization.md) | RTX 4090 | RX 7900 XT, RX 7900 XTX | Ryzen 9 7950X3D | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro, Galaxy S25 |
 
 ### Images
 
