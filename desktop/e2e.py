@@ -168,9 +168,13 @@ def memory(app):
 def installed(path):
     fresh()
     app = App(path, "first-run")
-    for seconds in (3, 8, 20):
-        time.sleep(max(0, app.started + seconds - time.time()))
-        screenshot(f"starting-{seconds}s")
+
+    def pictures():  # beside the wait, so that they do not count in its time
+        for seconds in (3, 8, 20):
+            time.sleep(max(0, app.started + seconds - time.time()))
+            screenshot(f"starting-{seconds}s")
+
+    threading.Thread(target=pictures, daemon=True).start()
     wait("the page in the window", 900, app.page_loaded)
     first = time.time() - app.started
     time.sleep(10)
