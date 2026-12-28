@@ -54,7 +54,7 @@ jobs:
         run: |
           python3 tools/check_release.py "$RUNNER_TEMP/pkg/bin/multimodal" --work "$RUNNER_TEMP/check" \
             --device cpu --device metal --default-precision-only --cases request --timeout 1200 \
-            --models kokoro,omnivoice,parakeet,whisper-turbo,kitten-tts-nano-0.8,kitten-tts-2-nano
+            --models kokoro,omnivoice,parakeet,whisper-turbo,kitten-tts-nano-0.8,kitten-tts-2-nano,kitten-asr-tiny,cohere-transcribe-2.0-nano
       - name: "Control: the same requests and recordings with the published package"
         if: always()
         run: |
@@ -63,7 +63,7 @@ jobs:
           ln -s "$RUNNER_TEMP/check/home/models" "$RUNNER_TEMP/control/home/models"
           python3 tools/check_release.py "$RUNNER_TEMP/pkg-control/bin/multimodal" --work "$RUNNER_TEMP/control" \
             --device cpu --device metal --default-precision-only --cases request --timeout 1200 \
-            --models kokoro,omnivoice,parakeet,whisper-turbo,kitten-tts-nano-0.8,kitten-tts-2-nano
+            --models kokoro,omnivoice,parakeet,whisper-turbo,kitten-tts-nano-0.8,kitten-tts-2-nano,kitten-asr-tiny,cohere-transcribe-2.0-nano
       - name: KittenTTS on Metal (the catalog lists CPU and CUDA only; record what the package says)
         if: always()
         env:
@@ -76,6 +76,16 @@ jobs:
               time "$RUNNER_TEMP/$package/bin/multimodal" run "$model" "The weather is nice today." --device metal -o "$RUNNER_TEMP/$model.wav" || echo "exit $?"
             done
           done
+      - name: Kokoro at BF16 on the CPU (the newer instructions sit in BF16 code)
+        if: always()
+        env:
+          MULTIMODAL_HOME: ${{ runner.temp }}/check/home
+        run: |
+          TIMEFORMAT='took %R s'
+          mm="$RUNNER_TEMP/pkg/bin/multimodal"
+          "$mm" pull kokoro:bf16 --device cpu
+          time "$mm" run kokoro:bf16 "The weather is nice today, so we will walk along the river." --device cpu -o "$RUNNER_TEMP/bf16.wav"
+          "$mm" run kitten-asr-tiny "$RUNNER_TEMP/bf16.wav" --device cpu
       - name: Count instructions an M1 lacks (information only, code may be picked at run time)
         if: always()
         run: |
