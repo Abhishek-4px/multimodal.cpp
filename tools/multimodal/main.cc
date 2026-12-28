@@ -884,7 +884,10 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
     json config = runner_config(*model, precision, device.backend, model_files);
     select_gpu(config, device.backend, device.index);
     auto& model_config = config["models"].at(0);
-    if (local_weights) model_config["pack"] = utf8(weights_path);
+    if (local_weights) {  // the catalog's revision and precision describe its own file, not this one
+      model_config["pack"] = utf8(weights_path);
+      for (const char* key : {"revision", "dtype", "quant"}) model_config.erase(key);
+    }
     if (options.threads != 0) set_threads(model_config, options.threads);
     set_offload(model_config, offload, device);
     if (const auto chosen = load_options(*model, params); !chosen.empty()) model_config["options"].update(chosen);
@@ -1188,7 +1191,7 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   if (options.json) {
     auto json_result = run_report(*model, precision, device, timings,
                                   result.output_path.empty() ? json(nullptr) : json(result.output_path));
-    if (local_weights) json_result["cache_hit"] = nullptr;
+    if (local_weights) json_result["precision"] = json_result["cache_hit"] = nullptr;  // neither is known for a given file
     else json_result["cache_hit"] = !pull.downloaded;
     if (server) json_result["server"] = address;
     if (result.sample_rate > 0) json_result["sample_rate"] = result.sample_rate;

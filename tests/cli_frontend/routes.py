@@ -240,7 +240,8 @@ def fixtures(root):
     whisper = json.loads((catalog / "whisper.json").read_text())
     whisper.update(id="whisper-turbo", aliases=["whisper-local-test"], server_model="fake-whisper")
     whisper["precisions"]["f32"]["files"] = ["not-cached/whisper.gguf"]
-    whisper["precisions"]["f32"]["server_config"] = {"backend": "multimodal", "pack": "$file:not-cached/whisper.gguf"}
+    whisper["precisions"]["f32"]["server_config"] = {"backend": "multimodal", "pack": "$file:not-cached/whisper.gguf",
+                                                     "revision": "pinned", "dtype": "fp32", "quant": "none"}
     (catalog / "whisper-turbo.json").write_text(json.dumps(whisper))
     manifest(catalog, "diar", "transcription", "/v1/audio/transcriptions", ["transcribe"],
              {"audio": dict(audio, main=True)}, {}, ["verbose_json"])
@@ -444,16 +445,17 @@ def test(executable, root):
     env["TMPDIR"] = str(scratch)
     local = cli("whisper-local-test:f32", "ref.wav", "--set", "weights=" + str(weights), "--json", "-o", "-")
     result = json.loads(local.stdout)
-    assert result["cache_hit"] is None and result["text"] == "hello world", result
+    assert result["cache_hit"] is None and result["precision"] is None and result["text"] == "hello world", result
     saved = json.loads(receipt.read_text())
-    assert saved["config"]["models"][0]["pack"] == str(weights), saved
+    loaded = saved["config"]["models"][0]
+    assert loaded["pack"] == str(weights) and not {"revision", "dtype", "quant"} & loaded.keys(), saved
     assert not Path(saved["directory"]).exists(), saved
     if os.name != "nt":
         assert saved["mode"] == 0o700 and saved["owner"] == os.geteuid(), saved
     many = cli("whisper-local-test:f32", "ref.wav", "ref.wav", "--set", "weights=" + str(weights), "--json", "-o", "-")
     results = [json.loads(line) for line in many.stdout.splitlines()]
-    assert len(results) == 2 and all(item["cache_hit"] is None and item["text"] == "hello world"
-                                     for item in results), results
+    assert len(results) == 2 and all(item["cache_hit"] is None and item["precision"] is None and
+                                     item["text"] == "hello world" for item in results), results
     assert not Path(json.loads(receipt.read_text())["directory"]).exists()
     if old_tmp is None:
         del env["TMPDIR"]
@@ -601,6 +603,7 @@ def test_split_upload(executable, root):
     value = json.loads((root / "catalog" / "whisper.json").read_text())
     value["precisions"]["f32"]["files"] = [marker]
     (catalog / "whisper.json").write_text(json.dumps(value))
+    (catalog / "whisper-turbo.json").write_text(json.dumps(dict(value, id="whisper-turbo")))
     env = dict(os.environ, MULTIMODAL_HOME=str(home), MULTIMODAL_RUNNER_DIR=str(root),
                MULTIMODAL_CATALOG_DIR=str(catalog), MULTIMODAL_FFMPEG=shutil.which("true") or "/bin/true")
     with socket.socket() as s:
@@ -634,6 +637,11 @@ def test_split_upload(executable, root):
                         client.sendall(piece)
                     reply = b"".join(iter(lambda: client.recv(65536), b""))
                 assert reply.startswith(b"HTTP/1.1 200 ") and reply.endswith(b"hello world"), (cut, reply[:600])
+            # `run` uses this server, but not with --set weights: the server has other weights loaded.
+            for given, served in (([], True), (["--set", "weights=" + str(root / "ref.wav")], False)):
+                ran = subprocess.run([executable, "run", "whisper-turbo:f32", str(root / "ref.wav"), *given, "--device", "cpu",
+                                      "--json", "-o", "-"], cwd=root, env=env, timeout=15, capture_output=True)
+                assert ran.returncode == 0 and ("server" in json.loads(ran.stdout)) == served, (ran.stdout, ran.stderr)
         finally:
             server.terminate()
             server.wait(15)
