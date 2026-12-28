@@ -1740,7 +1740,9 @@ def qwen_tts_native(model, backend, destination, bf16_talker=False, precision_fl
             if backend == "cuda" and precision_flag == "f16":
                 options["clamp_fp16"] = True
             # Requests spoken together: the precisions that passed with 8 users. F16 and 4-bit files did not.
-            together = backend in ("cuda", "rocm") and precision_flag not in ("f16", "q4_k")
+            # Not on Windows NVIDIA: its runner lacks two of the batching patches.
+            together = ((backend == "rocm" or backend == "cuda" and os.name != "nt")
+                        and precision_flag not in ("f16", "q4_k"))
             if together:
                 options["max_batch"] = 8
             write_config(pack, destination, backend, name=model.removesuffix("-native"),
