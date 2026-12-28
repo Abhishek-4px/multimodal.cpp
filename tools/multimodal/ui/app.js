@@ -626,7 +626,7 @@ function speak(text = box.value.trim()) {
   if (micOpen()) return note("Stop the recording first.");
   const key = keyOf(m.id), role = refRole(m), lines = cast(text, names(m)), format = lines.length ? "wav" : formatOf(m);
   if (!text) return box.focus();
-  at.problem = role && refRequired(m) && !S.ref && !copied(m) ? {message: "This model copies a voice.", hint: "Record one, or choose a file of 5 to 30 seconds, under the text."} : null;
+  at.problem = role && refRequired(m) && !S.ref && !copied(m) ? {message: "This model copies a voice.", hint: "Press Choose a voice to record one, or to pick a file of 5 to 30 seconds."} : null;
   if (at.problem) return drawDock();
   const tag = tagOf(m.id), options = speechOptions(m, tag, at.stream, format);
   const take = speechTake(m, key, text, lines, format);
@@ -787,7 +787,7 @@ async function speakEditable(text = box.value.trim(), previous = null) {
   const {lines, tail} = previous ?? editableLines(text, names(m)), reference = S.ref, referenceText = S.refText;
   if (lines.length < (previous ? 1 : 2)) return note("Write at least two spoken lines.");
   if (refRequired(m) && !reference && !copied(m) && lines.some(line => !line.voice)) {
-    at.problem = {message: "This model copies a voice.", hint: "Record one, or choose a file of 5 to 30 seconds, under the text."};
+    at.problem = {message: "This model copies a voice.", hint: "Press Choose a voice to record one, or to pick a file of 5 to 30 seconds."};
     return drawDock();
   }
   const take = speechTake(m, keyOf(m.id), text, lines, "wav"), all = params(m, true);
@@ -1512,6 +1512,8 @@ function discard(gone) {
 }
 
 document.addEventListener("click", async event => {
+  // A tap on the dimmed page beside the open sidebar shuts it, and does nothing else.
+  if (narrow.matches && event.target === document.body) side(false);
   const spot = event.target.closest("[data-at]"), button = event.target.closest("button");
   if (spot && getSelection().isCollapsed) return play(current(), Number(spot.dataset.at)); // a word or a line of a transcript
   if (!button) return;
@@ -1629,7 +1631,6 @@ document.addEventListener("submit", event => event.preventDefault());
 document.addEventListener("toggle", ({target}) => { if (target.id === "requests") drawRequests(); }, true);
 document.addEventListener("pointerdown", event => {
   if (S.menu && !menu.contains(event.target) && !event.target.closest("[data-menu]")) closeMenu();
-  if (narrow.matches && !menu.contains(event.target) && !event.target.closest("nav,#side")) side(false);
 });
 narrow.addEventListener("change", () => side(false));
 document.addEventListener("pointerup", event => {
