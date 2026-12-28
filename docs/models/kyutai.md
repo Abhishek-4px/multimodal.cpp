@@ -1,4 +1,4 @@
-# Kyutai TTS
+# Kyutai TTS text-to-speech
 
 ## Run it
 

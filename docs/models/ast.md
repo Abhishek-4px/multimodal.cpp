@@ -1,4 +1,4 @@
-# AST AudioSet
+# AST AudioSet sound classification
 
 AST names the sounds in a recording, such as speech, music, a dog bark or rain, from the 527 AudioSet classes.
 

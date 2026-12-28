@@ -2,6 +2,8 @@
   <img src="docs/multimodal-banner.png" alt="KittenML Multimodal.cpp" width="800">
 </p>
 
+<h1 align="center">Multimodal.cpp by KittenML</h1>
+
 <p align="center">
   <a href="https://huggingface.co/KittenML/multimodal.cpp-ggufs"><img src="https://img.shields.io/badge/Hugging%20Face-GGUF%20models-orange" alt="Hugging Face GGUF models"></a>
   <a href="https://discord.com/invite/VJ86W4SURW"><img src="https://img.shields.io/badge/Discord-Join%20Community-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
@@ -12,7 +14,7 @@
 
 <h3 align="center">The fastest engine for local speech, transcription, image and video models, with the least memory.</h3>
 
-<p align="center">Written in C++. One CLI. One production-ready, OpenAI-compatible server for many users at once. No Python.</p>
+<p align="center">One CLI. One production-ready server for many users at once.</p>
 
 <p align="center">
   <a href="#quickstart"><strong>Quickstart</strong></a> ·
@@ -29,35 +31,40 @@
 
 ---
 
-Multimodal.cpp runs speech synthesis, transcription, image generation and video generation locally in native C++. Run a model from the command line or serve it over an OpenAI-compatible HTTP API.
+Multimodal.cpp is an open-source C++ engine by KittenML that runs text-to-speech, speech-to-text, image generation and video generation models locally. Use it from the command line or as an OpenAI-compatible API server, on CPUs, NVIDIA and AMD GPUs, Apple silicon, Android and iPhone. No Python needed.
 
 ## Features
 
-**Speech**
+### Text-to-speech
+
 - **Voice cloning** from a short clip (Qwen3-TTS Base, OmniVoice, BreezeTTS 2, Chatterbox Turbo). Save a voice and use it by name.
 - **Preset voices and speed control.** Several voices in one text with `[voice:NAME]`, pauses with `[pause:1s]`.
 - **Streaming** as PCM, server-sent events or WebSocket.
 - **WAV, MP3, Opus, AAC, FLAC or PCM** output.
 - **Pipe text in:** `echo "Hello" | multimodal run kokoro -o hello.wav`
 
-**Transcription**
+### Speech-to-text
+
 - **Live**, from your microphone (`multimodal listen`, Linux, macOS and Windows), over WebSocket or as an [OpenAI Realtime session](docs/server.md#openai-realtime-transcription).
 - **Audio and video files**, several at once, with SRT or WebVTT subtitles from models that give times.
 - **[Speaker diarization](docs/cli.md#who-said-what)** adds speaker labels when transcribing a recording with a model that provides word timestamps.
 - **Skip silence and noise** with `--set vad=true`.
 
-**Images and video**
+### Image and video generation
+
 - **Make and edit pictures**, up to 10 per request, from text or your own images.
 - **Video** from text or a first frame.
 
-**Server and apps**
+### Server and apps
+
 - **OpenAI-compatible API** for speech, transcription, images and video.
 - **Works with [Open WebUI and llama-swap](docs/apps.md)**, and with Claude and Cursor through [`multimodal mcp`](docs/cli.md#use-from-an-assistant).
 - **Voice for [Home Assistant](docs/home-assistant.md)**, through the Wyoming protocol proxy wyoming_openai.
 - **[Built-in web page](docs/ui.md)** served by `multimodal serve`.
 - **Models load on demand** and unload when idle.
 
-**Install and hardware**
+### Install and hardware
+
 - **CPU, NVIDIA, AMD and Apple GPUs**, on Linux, macOS, Windows, Android and iPhone.
 - **Several precisions**, from `f32` to `q4_k`: pick one with `model:precision`.
 - **No Python** at run time, except Mithi's text frontend.
@@ -246,6 +253,32 @@ See the [HTTP API reference](docs/server.md) for every route, field and streamin
 - Video editing
 - Faster, smaller builds of the current models
 - More model families
+
+## FAQ
+
+### How do I run text-to-speech locally without Python?
+
+Install with the [Quickstart](#quickstart) commands, then run `multimodal run kokoro "Hello" -o hello.wav`; the model downloads on the first run. Only Mithi's text frontend needs Python at run time.
+
+### How do I run Whisper on an AMD GPU?
+
+On Linux x86-64 with glibc 2.38 or newer (such as Ubuntu 24.04), the installer picks the ROCm download when it finds an AMD GPU and `/dev/kfd`; see the [AMD guide](docs/hardware/amd.md) for supported GPUs. Then run `multimodal run whisper-turbo speech.wav --device rocm:0` to transcribe your recording with Whisper large-v3-turbo.
+
+### Is there an OpenAI-compatible speech and transcription server?
+
+Yes: `multimodal serve` serves `/v1/audio/speech` and `/v1/audio/transcriptions` on `http://127.0.0.1:8000`. Pull each model before its first request, for example `multimodal pull kokoro`; see the [HTTP API](docs/server.md).
+
+### How is it different from llama.cpp and whisper.cpp?
+
+llama.cpp is mainly for large language models and whisper.cpp for speech-to-text. Multimodal.cpp builds on both and runs text-to-speech, speech-to-text, image and video models behind one command line and one server; it does not run chat models.
+
+### Which hardware does it run on?
+
+x86-64 (AVX2) and ARM64 CPUs, NVIDIA GPUs (CUDA), AMD GPUs (ROCm, on Linux), Apple silicon Macs, Android phones (on the CPU) and iPhones (from a computer over USB). Model support differs by device; see the [hardware guides](#run-on-your-hardware).
+
+### Is it free for commercial use?
+
+The CLI and server are Apache-2.0, which allows commercial use; downloads also include GPL and LGPL parts, such as the eSpeak NG helper that Kokoro uses. Each model has its own licence: some are non-commercial, such as OmniVoice, BreezeTTS 2 and Qwen Image 2.1. MiniMax-H3-Image's licence does not allow using it or its pictures in the European Union, the United Kingdom, South Korea or the United States, and KittenASR lists no weight licence, so read [Licences](docs/licences.md) before you ship.
 
 ## Acknowledgements
 
