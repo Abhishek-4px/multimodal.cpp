@@ -1344,9 +1344,11 @@ def memory_session(router):
             for one in gone:
                 one.result()
             left(2 * turn)
-        before = said()
-        stays = pool.submit(session, audio)
+        before, sent = said(), threading.Event()
+        stays = pool.submit(session, audio, sent.set)
         waits(router, "whisper", before + 1)
+        # It reads nothing until it has sent all, so the echoes must not start before that: macOS buffers too little.
+        assert sent.wait(20), "the session could not send while it waited"
         time.sleep(0.5)
         assert not stays.done() and not router.starts("whisper"), "a session whose client left had its model loaded"
         (router.state / "one").touch()
