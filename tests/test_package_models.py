@@ -24,31 +24,7 @@ SYSTEMS = {"linux-x64": "linux-x86_64", "linux-arm64": "linux-arm64", "macos-arm
 # Known gaps (issue #392): (package, model, precision), one per line. Delete your own lines when they run there; the
 # test fails until you do. Keep the blank lines: they let pull requests delete neighbouring entries without a conflict.
 GAPS = {
-    # Real-ESRGAN is not yet packaged for Apple or Android.
-    ("macos-arm64-metal", "real-esrgan-x4plus", "f16"),
-    ("macos-arm64-metal", "real-esrgan-x4plus", "f32"),
-    ("macos-arm64-metal", "real-esrnet-x4plus", "f16"),
-    ("macos-arm64-metal", "real-esrnet-x4plus", "f32"),
-    ("macos-arm64-metal", "real-esrgan-x4plus-anime", "f16"),
-    ("macos-arm64-metal", "real-esrgan-x4plus-anime", "f32"),
-    ("macos-arm64-metal", "real-esrgan-x2plus", "f16"),
-    ("macos-arm64-metal", "real-esrgan-x2plus", "f32"),
-    ("macos-arm64-metal", "real-esr-animevideov3", "f16"),
-    ("macos-arm64-metal", "real-esr-animevideov3", "f32"),
-    ("macos-arm64-metal", "real-esr-general-x4v3", "f16"),
-    ("macos-arm64-metal", "real-esr-general-x4v3", "f32"),
-    ("macos-arm64-cpu", "real-esrgan-x4plus", "f16"),
-    ("macos-arm64-cpu", "real-esrgan-x4plus", "f32"),
-    ("macos-arm64-cpu", "real-esrnet-x4plus", "f16"),
-    ("macos-arm64-cpu", "real-esrnet-x4plus", "f32"),
-    ("macos-arm64-cpu", "real-esrgan-x4plus-anime", "f16"),
-    ("macos-arm64-cpu", "real-esrgan-x4plus-anime", "f32"),
-    ("macos-arm64-cpu", "real-esrgan-x2plus", "f16"),
-    ("macos-arm64-cpu", "real-esrgan-x2plus", "f32"),
-    ("macos-arm64-cpu", "real-esr-animevideov3", "f16"),
-    ("macos-arm64-cpu", "real-esr-animevideov3", "f32"),
-    ("macos-arm64-cpu", "real-esr-general-x4v3", "f16"),
-    ("macos-arm64-cpu", "real-esr-general-x4v3", "f32"),
+    # Real-ESRGAN is not yet packaged for iPhone or Android.
     ("android-arm64", "real-esrgan-x4plus", "f16"),
     ("android-arm64", "real-esrgan-x4plus", "f32"),
     ("android-arm64", "real-esrnet-x4plus", "f16"),
