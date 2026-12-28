@@ -55,6 +55,7 @@ struct Engine {
   std::vector<Block> blocks;
   size_t arena_top = 0, arena_peak = 0, arena_kept = 0;  // arena_kept: arena_peak before the batch that runs
   int microbatch = 8;
+  int device = 0;
   int prof = 0;  // KK_PROFILE: 1 = keep stage timings (kk_last_profile), 2 = also print them
   std::string last_prof;
 
@@ -556,6 +557,7 @@ struct Engine {
   // a server can publish the first micro-batches while later ones are still computing.
   void synth(const std::vector<Req>& R, const float* ext_noise, const int* forced_dur, std::vector<std::vector<float>>& audio,
              std::vector<int>& frames, const std::function<void(int, const std::vector<float>&, int)>& on_ready = {}) {
+    HC(hipSetDevice(device));  // per thread, and the arena may grow here: a caller may synthesize on another thread
     times.clear();
     arena_top = 0;
     arena_kept = arena_peak;
@@ -899,6 +901,7 @@ kk_engine* kk_create(const char* weights, int device, int arena_mb) {
   try {
     HC(hipSetDevice(device));
     auto e = std::make_unique<Engine>();
+    e->device = device;
     e->load(weights, arena_mb > 0 ? (size_t)arena_mb : 64);
     return reinterpret_cast<kk_engine*>(e.release());
   } catch (std::exception& ex) {
