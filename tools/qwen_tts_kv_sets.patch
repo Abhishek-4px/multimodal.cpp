@@ -302,7 +302,7 @@ index 429d540..38c51ce 100644
 +        kv_cache_free(&kv);
 +        kv = std::move(one);
 +    }
-+    // the backend's own share: captured graphs and scratch memory
++    // the backend's own share: captured graphs
 +    if (void * trim = tts_backend_proc(pt, "ggml_backend_cuda_trim")) {
 +        ((void (*)(ggml_backend_t)) trim)(pt->backend);
 +    }
