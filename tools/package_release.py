@@ -110,6 +110,8 @@ def shared_ggml_sdk(profile, cache, variables, env, log):
         patches.append(ROOT / "tools" / "ggml_metal_report_failure.patch")
         # Copies that keep the shape, or fill a packed destination, skip four 64-bit divisions per thread.
         patches.append(ROOT / "tools" / "ggml_metal_cpy.patch")
+        # Apple M6, Whisper's encoder only (it opts in): its flash attention keeps the scores in registers.
+        patches.append(ROOT / "tools" / "ggml_metal_fa_sg.patch")
     if sys.platform == "win32":
         # Clang builds ggml-cpu.dll: its matrix kernels align their stack.
         patches.append(ROOT / "tools" / "ggml_windows_stack_align.patch")
@@ -1000,9 +1002,12 @@ def package(args):
         silero = stage / "share" / "licenses" / "silero-vad"
         silero.mkdir(parents=True)
         shutil.copy2(ROOT / "packaging" / "licenses" / "silero-vad.txt", silero / "LICENSE")
-        # Header libraries compiled into the CLI and the runners, and code translated from umap-learn and hdbscan.
+        # Header libraries compiled into the CLI and the runners, and code translated from umap-learn and hdbscan
+        # (and, in Metal's attention kernel, adapted from PyTorch and MLX).
         for name, notice in (("umap-learn", ROOT / "packaging" / "licenses" / "umap-learn.txt"),
                              ("hdbscan", ROOT / "packaging" / "licenses" / "hdbscan.txt"),
+                             ("pytorch", ROOT / "packaging" / "licenses" / "pytorch.txt"),
+                             ("mlx", ROOT / "packaging" / "licenses" / "mlx.txt"),
                              ("nlohmann-json", ROOT / "packaging" / "licenses" / "nlohmann-json.txt"),
                              ("cpp-httplib", ROOT / "models" / "sano" / "hip" / "third_party" / "httplib" / "LICENSE")):
             (stage / "share" / "licenses" / name).mkdir(parents=True, exist_ok=True)
