@@ -58,6 +58,7 @@ struct Options {
   bool temperature_fallback;  // openai-whisper transcribe() fallback: retry at +0.2 when the thresholds fail
   std::string vad_model;  // whisper.cpp Silero VAD model; when set, only detected speech is decoded
   bool mmap;  // read the weights in place from the mmapped GGUF (whisper.cpp built with whisper_mapped_weights.patch)
+  bool encoder_flash;  // Metal: flash attention in the encoder alone, unless flash_attention is set to false
 };
 
 // A phone has not been shown to fit a second copy of the model, so it still needs the load option.
@@ -114,7 +115,8 @@ Options read_options(const std::string& text) {
           value.bool_or("short_audio_context", false), word_timestamps,
           kWordsOnDemand && !value.get("word_timestamps"),
           weight_type == "f32",
-          value.bool_or("temperature_fallback", false), value.string_or("vad_model", ""), value.bool_or("mmap", true)};
+          value.bool_or("temperature_fallback", false), value.string_or("vad_model", ""), value.bool_or("mmap", true),
+          value.bool_or("flash_attention", true)};
 }
 
 // Feeds whisper.cpp its legacy model stream from the GGUF pack (tools/whisper_gguf.py): the hparams come from
@@ -380,6 +382,10 @@ Context open_model(const ModelSource& load, const Options& options, std::shared_
   config.use_gpu = gpu != nullptr;
   config.gpu_device = load.device;
   config.flash_attn = options.flash_attention;
+#ifdef WHISPER_HAS_ENCODER_FLASH  // whisper.cpp built with tools/whisper_encoder_flash.patch
+  // The decoder keeps its explicit attention, so the same context still aligns words.
+  config.encoder_flash_attn = load.device_kind == MM_DEVICE_METAL && options.encoder_flash;
+#endif
   const auto align = [&config](bool on) {
     config.dtw_token_timestamps = on;
     if (on) config.dtw_aheads_preset = WHISPER_AHEADS_LARGE_V3_TURBO;
