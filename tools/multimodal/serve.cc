@@ -205,6 +205,7 @@ class RunnerPool {
     std::optional<std::list<std::condition_variable>::iterator> waiter;
     bool selecting = false;
     bool live = false;  // nobody knows when it ends: a WebSocket session, or a request that outlasted one in line
+    bool alone = false;  // a video to upscale: no other request goes to its runner until it ends
     Clock::time_point arrived;
     double memory_gb = 0;  // what it stands in line for
     Clock::time_point began;  // when it got that memory
@@ -232,9 +233,10 @@ class RunnerPool {
   }
 
   std::shared_ptr<Lease> admit(const Model& model, const Precision& precision, const Device& device, bool live,
-                               std::shared_ptr<Lease> lease = {}) {
+                               std::shared_ptr<Lease> lease = {}, bool alone = false) {
     if (!lease) lease = std::make_shared<Lease>(*this);
     lease->live = live;
+    lease->alone = alone;
     lease->arrived = Clock::now();
     const std::string id = model.id + ":" + precision.tag;
     std::lock_guard lock(mutex_);
@@ -248,7 +250,7 @@ class RunnerPool {
     Slot& slot = slots_[id + ' ' + device.name + ' ' + device.visible];
     slot.id = id;
     slot.device = device.name;
-    if (!open(slot) || !slot.waiters.empty()) {
+    if (!open(slot, alone) || !slot.waiters.empty()) {
       if (waiting_ >= queue_limit_) overloaded();
       lease->waiter = slot.waiters.emplace(slot.waiters.end());
       ++waiting_;
@@ -271,7 +273,7 @@ class RunnerPool {
     check_open();
     const bool waited = stuck || lease.waiter;
     if (lease.waiter) {
-      while (!closing_ && (!open(slot) || *lease.waiter != slot.waiters.begin()) && connected())
+      while (!closing_ && (!open(slot, lease.alone) || *lease.waiter != slot.waiters.begin()) && connected())
         (*lease.waiter)->wait_for(lock, disconnect_poll_interval);
       check_open();
       if (!connected()) throw ServeError{499, "the client disconnected", "", "client_disconnected"};
@@ -500,9 +502,12 @@ class RunnerPool {
 
  private:
   // Whether the runner can take one more request now.
-  static bool open(const Slot& slot) {
+  static bool open(const Slot& slot, bool alone) {
     return !slot.held && (!slot.busy || (slot.runner && !slot.loading && !slot.unloading &&
-                                         slot.requests.size() < size_t(slot.seats) && runner_alive(*slot.runner)));
+                                         slot.requests.size() < size_t(alone ? 1 : slot.seats) &&
+                                         std::none_of(slot.requests.begin(), slot.requests.end(),
+                                                      [](const Lease* other) { return other->alone; }) &&
+                                         runner_alive(*slot.runner)));
   }
 
   static bool idle(const Slot& slot) {
@@ -3282,7 +3287,8 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
     auto forward = map_request(req, *model, precision, !device.phone.empty());
     request_log.resizes_pictures = model->params.contains("output_resolution") && forward.target.starts_with("/v1/images/edits");
     if (!device.phone.empty()) encode_on_host(forward, *model, req);
-    auto lease = runners.admit(*model, precision, device, is_websocket_upgrade(req), std::move(session));
+    auto lease = runners.admit(*model, precision, device, is_websocket_upgrade(req), std::move(session),
+                               forward.target.starts_with("/v1/videos/upscale"));
     return {model, &precision, std::move(device), std::move(forward), std::move(lease)};
   };
   const auto log_from_here = [](const fs::path& log) {

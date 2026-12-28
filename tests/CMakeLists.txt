@@ -83,7 +83,7 @@ if(MM_SERVER_WITH_REAL_ESRGAN)
   find_package(ggml CONFIG REQUIRED)
   set(real_esrgan_root "${PROJECT_SOURCE_DIR}/models/media")
   mm_add_test(mm_real_esrgan_test SOURCES real_esrgan_test.cc "${real_esrgan_root}/real_esrgan.cc"
-    "${real_esrgan_root}/real_esrgan_resize.cc" LIBS ggml::ggml mm_core_iface LABELS cpu)
+    "${real_esrgan_root}/real_esrgan_resize.cc" LIBS ggml::ggml mm_core_iface Threads::Threads LABELS cpu)
   include("${PROJECT_SOURCE_DIR}/cmake/MultimodalRealEsrgan.cmake")
   mm_add_real_esrgan_cpu(mm_real_esrgan_test)
   target_include_directories(mm_real_esrgan_test PRIVATE "${real_esrgan_root}")

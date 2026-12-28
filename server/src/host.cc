@@ -273,8 +273,13 @@ struct Host::Ticket {
   State state = kQueued;
   uint64_t handle = 0;
   bool cancel_req = false, silent = false, session = false;
+  bool alone = false;  // takes no seat beside another request
   int cancel_reason = 0;
 };
+
+static bool has_seat(const Host::Model& m, const Host::Ticket& t) {
+  return m.inflight < m.max_inflight && !m.alone && (!t.alone || m.inflight == 0);
+}
 
 // Wraps the caller's sink: releases the admission slot before the caller sees on_done.
 struct TicketSink final : Sink {
@@ -378,7 +383,7 @@ std::shared_ptr<Host::Ticket> Host::find(uint64_t id) {
 }
 
 Error Host::admit(const std::string& model, std::function<Error(std::shared_ptr<Sink>, uint64_t*)> start,
-                  std::shared_ptr<Sink> sink, int64_t deadline_ns, uint64_t* id, bool session) {
+                  std::shared_ptr<Sink> sink, int64_t deadline_ns, uint64_t* id, bool session, bool alone) {
   auto mit = models_.find(model);
   if (mit == models_.end())
     return Error::make(MM_ERR_MODEL_NOT_FOUND, 404, "model_not_found", "model " + model + " is not served here", "model");
@@ -393,6 +398,7 @@ Error Host::admit(const std::string& model, std::function<Error(std::shared_ptr<
   t->start = std::move(start);
   t->user = std::move(sink);
   t->session = session;
+  t->alone = alone;
   t->enq_ns = now_ns();
   t->queue_deadline_ns = t->enq_ns + m->queue_timeout_ns;
   t->user->on_admitted(t->id);
@@ -400,8 +406,9 @@ Error Host::admit(const std::string& model, std::function<Error(std::shared_ptr<
   bool run_now = false;
   {
     std::lock_guard<std::mutex> lk(m->mu);
-    if (m->inflight < m->max_inflight && m->queue.empty()) {
+    if (has_seat(*m, *t) && m->queue.empty()) {
       m->inflight += 1;
+      m->alone = t->alone;
       t->state = Ticket::kStarting;
       t->seat_ns = t->enq_ns;
       run_now = true;
@@ -475,6 +482,7 @@ void Host::finish_ticket(Ticket* t) {
     if (t->state == Ticket::kDone) return;
     if (t->state == Ticket::kStarting || t->state == Ticket::kRunning) {
       m->inflight -= 1;
+      if (t->alone) m->alone = false;
       if (t->seat_ns > 0 && !t->silent && !t->session) {  // seat-hold time of a request that ran
         const double svc = double(now_ns() - t->seat_ns);
         m->service_ewma_ns = m->service_ewma_ns <= 0 ? svc : 0.9 * m->service_ewma_ns + 0.1 * svc;
@@ -482,12 +490,13 @@ void Host::finish_ticket(Ticket* t) {
     }
     t->state = Ticket::kDone;
     const int64_t seat_now = now_ns();
-    while (m->inflight < m->max_inflight && !m->queue.empty()) {
+    while (!m->queue.empty() && has_seat(*m, *m->queue.front())) {
       auto n = m->queue.front();
       m->queue.pop_front();
       n->seat_ns = seat_now;
       n->state = Ticket::kStarting;
       m->inflight += 1;
+      m->alone = n->alone;
       next.push_back(n);
     }
   }
@@ -597,9 +606,11 @@ Error Host::submit_media(MediaParams&& p, std::string_view task, std::shared_ptr
   if (backend && !p.mask.empty() && !backend->takes_mask())  // it would otherwise go unused without a word
     return Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_media_request", "this model takes no mask", "mask");
   auto shared = std::make_shared<MediaParams>(std::move(p));
+  // A video to upscale takes minutes on the model's one worker: a picture admitted beside it would only wait behind it,
+  // past its queue timeout, and keep its seat when cancelled.
   return admit(shared->model, [backend, shared](std::shared_ptr<Sink> s, uint64_t* h) {
     return backend->start_media(std::move(*shared), std::move(s), h);
-  }, std::move(sink), shared->deadline_ns, id, false);
+  }, std::move(sink), shared->deadline_ns, id, false, !shared->video.empty());
 }
 #endif
 

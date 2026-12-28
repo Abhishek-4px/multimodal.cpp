@@ -29,6 +29,11 @@ curl -fsS http://127.0.0.1:8000/v1/images/upscale \
 
 Videos go to `/v1/videos/upscale`, with the file in `video`, and come back as `video_b64`.
 
+On an NVIDIA GPU the server upscales the next waiting picture while it encodes the one before, so main memory can hold
+one more finished picture: the result's width × height × 3 bytes, a third more with transparency and twice that for 16-bit
+pictures. That is 11 MB for a 640×360 picture at 4x and 100 MB for 1920×1080; the largest result, a gigapixel, takes
+3 GB. A video runs on its own.
+
 ## Models
 
 | Model | Scale | For |

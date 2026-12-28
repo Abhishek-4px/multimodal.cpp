@@ -8,6 +8,8 @@
 #include <gguf.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -16,6 +18,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -164,6 +167,26 @@ void write(const Weights& weights, const std::string& path, const char* network,
   }
 }
 
+// The server upscales the next picture on a second thread while the first is still in use: two threads on one model must
+// give what one thread gives. Tiles make several graphs a picture, all built in the model's one graph buffer.
+int concurrent_differences(vc::media::RealEsrgan& model, const vc::media::SrImage& image) {
+  auto other = image;
+  for (auto& byte : other.bytes) byte = uint8_t(255 - byte);
+  vc::media::SrOptions tiled;
+  tiled.tile = 16;
+  const std::array<const vc::media::SrImage*, 2> inputs{&image, &other};
+  const std::array options{vc::media::SrOptions{}, tiled};
+  const std::array expected{model.upscale(image, options[0]).bytes, model.upscale(other, options[1]).bytes};
+  std::atomic<int> different{0};
+  std::array<std::thread, 2> threads;
+  for (int t = 0; t < 2; ++t)
+    threads[t] = std::thread([&, t] {
+      for (int i = 0; i < 25; ++i) different += model.upscale(*inputs[t], options[t]).bytes != expected[t];
+    });
+  for (auto& thread : threads) thread.join();
+  return different;
+}
+
 }  // namespace
 
 int main() {
@@ -255,6 +278,12 @@ int main() {
         std::printf("%-8s %s %-5s: largest difference %d, %.4f %% of values differ\n", network, half ? "f16" : "f32",
                     device.c_str(), worst, 100.0 * off / out.bytes.size());
         failures += worst > allowed;
+        if (std::string(network) == "rrdbnet4" && width == 45) {
+          const int different = concurrent_differences(model, input);
+          std::printf("%-8s %s %-5s: %d of 50 pictures differ with two threads\n", network, half ? "f16" : "f32", device.c_str(),
+                      different);
+          failures += different != 0;
+        }
         // repeats runs the network again on its own result; outscale is the size of the final one
         vc::media::SrOptions twice;
         twice.repeats = 2;

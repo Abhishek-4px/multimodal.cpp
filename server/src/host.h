@@ -235,7 +235,7 @@ class Host {
  private:
   Host() = default;
   Error admit(const std::string& model, std::function<Error(std::shared_ptr<Sink>, uint64_t*)> start,
-              std::shared_ptr<Sink> sink, int64_t deadline_ns, uint64_t* id, bool session);
+              std::shared_ptr<Sink> sink, int64_t deadline_ns, uint64_t* id, bool session, bool alone = false);
   void start_ticket(std::shared_ptr<Ticket> t);
   void finish_ticket(Ticket* t);
   void reaper_loop();
@@ -264,6 +264,7 @@ struct Host::Model {
   double service_ewma_ns = 0;  // seat-hold time per finished request (EWMA, alpha 0.1); guarded by mu
   std::mutex mu;
   int inflight = 0;
+  bool alone = false;  // the running request has the model to itself, whatever max_inflight is
   std::deque<std::shared_ptr<Ticket>> queue;
   ModelCounters c;
 };
