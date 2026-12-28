@@ -41,6 +41,7 @@ jobs:
           & gh auth token 2>&1 | Out-Null
           "gh with no login exits: $LASTEXITCODE"
           $env:GH_TOKEN = '${{ github.token }}'
+          $global:LASTEXITCODE = 0
           & ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/KittenML/multimodal.cpp/main/install.ps1')))
           "with a token set, the installer leaves: $LASTEXITCODE"
           $global:LASTEXITCODE = 0
