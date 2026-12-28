@@ -854,7 +854,6 @@ NATIVE_X64_CPU_WEIGHTS = {"mithi": ("Mithi-V1-Flash-GGUF/mithi-v1-flash-f32.gguf
 
 def download_native_x64_cpu(model, destination):
     filename, name, revision, dtype, quant = NATIVE_X64_CPU_PACKS[model]
-    options = None
     voice = "0a67" if model == "kyutai" else None
     if model == "mithi":
         # Python only prepares the pack: the native front end's data is written from the publisher's packages.
@@ -885,7 +884,7 @@ def download_native_x64_cpu(model, destination):
             prepare_mithi_native(python, pack / "frontend/assets", pack)
             shutil.rmtree(pack / "frontend")
         write_config(pack, destination, "cpu", name=name, revision=revision, dtype=dtype, quant=quant,
-                     default_voice=voice, options=options)
+                     default_voice=voice)
         pack.rename(destination)
 
 
