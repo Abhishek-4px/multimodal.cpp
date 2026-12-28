@@ -86,6 +86,9 @@ jobs:
           "$mm" pull kokoro:bf16 --device cpu
           time "$mm" run kokoro:bf16 "The weather is nice today, so we will walk along the river." --device cpu -o "$RUNNER_TEMP/bf16.wav"
           "$mm" run kitten-asr-tiny "$RUNNER_TEMP/bf16.wav" --device cpu
+          # mp3 goes through the bundled FFmpeg, which holds i8mm instructions behind a run-time check.
+          "$mm" run kokoro "The weather is nice today, so we will walk along the river." --device cpu -o "$RUNNER_TEMP/speech.mp3"
+          "$mm" run kitten-asr-tiny "$RUNNER_TEMP/speech.mp3" --device cpu
       - name: Count instructions an M1 lacks (information only, code may be picked at run time)
         if: always()
         run: |
