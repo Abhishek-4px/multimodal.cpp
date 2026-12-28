@@ -2762,19 +2762,15 @@ def page_phone(router):
         until("document.querySelector('#alert').textContent.includes('could not be read')")
         assert until("""String(!!document.querySelector("#voice-sheet .problem")?.textContent.includes("could not be read"))""") == "true", \
             "the error is behind the voice sheet"
-        until("(document.querySelector('#voice-sheet').hidePopover(), location.hash = 'models', true)")
-        until("!!document.querySelector('#rows [data-pull]')")
+        until("(document.querySelector('#voice-sheet').hidePopover(), true)")
         opened = "String(document.body.classList.contains('side'))"
-        pulls = lambda: router.log.read_text().count("POST /v1/models/pull")
+        searching = "String(!!document.querySelector('#go-to'))"  # what the button under the dimmed page opens
         tap("#side")
         assert until(opened) == "true"
-        assert tap("#rows [data-pull]") > 270, "the sidebar covers the button"
-        assert until(opened) == "false" and pulls() == 0, ("the tap went through the dimmed page", pulls())
-        tap("#rows [data-pull]")  # with the sidebar shut, the same tap does press it
-        deadline = time.monotonic() + 10
-        while not pulls():
-            assert time.monotonic() < deadline, "the button did not take the tap"
-            time.sleep(0.1)
+        assert tap("#search") > 270, "the sidebar covers the button"
+        assert until(opened) == "false" and until(searching) == "false", "the tap went through the dimmed page"
+        tap("#search")  # with the sidebar shut, the same tap does press it
+        until("!!document.querySelector('#go-to')")
 
 
 def page_old_card(router):
@@ -2883,7 +2879,7 @@ def main():
         "page": (page, [], {"missing": {"ltx"}}),
         "page_old_card": (page_old_card, [], {"gpus": True, "old_card": True, "missing": {VOICE}}),
         "page_no_gpu": (page_no_gpu, [], {"driver": FAILING_SMI, "missing": {VOICE}}),
-        "page_phone": (page_phone, [], {"copy_only": True, "missing": {"ltx"}}),
+        "page_phone": (page_phone, [], {"copy_only": True}),
         "devices_late": (devices_late, [], {"driver": LATE_SMI}),
         "devices": (devices, [], {"gpus": True}),
         "devices_seats": (devices_seats, [], {"gpus": True}),
