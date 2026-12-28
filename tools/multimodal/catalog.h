@@ -126,6 +126,7 @@ std::string convert_command(const Precision&, std::string_view backend);
 // Folders a converted pack uses outside itself ("$file:../..." in the config for `backend`, e.g. a frontend runtime
 // the converter prepares beside the pack), relative to the pack: they are copied too, to the same place beside dir.
 std::vector<std::filesystem::path> conversion_extras(const Precision&, std::string_view backend);
+// Whether dir holds a converted pack: not empty, with every "$file:" path of the config for `backend`.
 bool converted(const Precision&, std::string_view backend, const std::filesystem::path& dir);
 // Installed for listing: converted for at least one of the precision's backends.
 bool converted_any(const Precision&, const std::filesystem::path& dir);

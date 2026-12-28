@@ -283,7 +283,8 @@ class MithiPlugin final : public vc::ModelPlugin {
             if (!std::filesystem::exists(std::filesystem::path(c.assets_dir) / "vocab.json", ec))
                 return Status::Error(MM_ERR_INVALID_ARGUMENT,
                                      "mithi: no text front-end data in " + c.assets_dir +
-                                         "; prepare the pack again (python3 tools/get_model.py mithi)");
+                                         " (prepare the model pack again: run `multimodal rm mithi`, then `multimodal pull "
+                                         "mithi`, and follow its instructions)");
         }
 #endif
         c.helpers = o.value("helpers", 2);

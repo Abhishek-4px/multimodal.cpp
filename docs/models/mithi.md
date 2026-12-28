@@ -2,7 +2,7 @@
 
 ## Run it
 
-Mithi runs without Python. Preparing its model pack on a computer still uses Python: follow the instructions from `pull`. A pack prepared before the native text front end has to be prepared again.
+Mithi runs without Python. Preparing its model pack on a computer still uses Python: follow the instructions from `pull`. A pack prepared by an earlier version has to be prepared again, on Android too: run `multimodal rm mithi`, then `multimodal pull mithi`, and follow its instructions.
 
 On Windows, first install the current [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). With an older one, preparing the pack and running Mithi fail.
 

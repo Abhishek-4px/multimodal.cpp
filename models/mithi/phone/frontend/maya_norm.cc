@@ -50,9 +50,9 @@ U32 strip_zeros(const U32& d) {
   while (i + 1 < d.size() && d[i] == U'0') ++i;
   return d.substr(i);
 }
-long long to_ll(const U32& d) {  // int(): any script's digits; only called where the pattern bounds their count
+long long to_ll(const U32& d) {  // int(): any script's digits; on absurdly long runs it stops growing, not overflows
   long long v = 0;
-  for (char32_t c : d) if (isdecimal(c)) v = v * 10 + decimal_value(c);
+  for (char32_t c : d) if (isdecimal(c) && v < 1000000000000000LL) v = v * 10 + decimal_value(c);
   return v;
 }
 U32 ascii_digits(const U32& t) {
@@ -201,6 +201,8 @@ struct Lang {
 
   // cardinal() of a non-negative decimal string. Strings, so a 30-digit amount cannot overflow.
   U32 cardinal(const U32& digits) const {
+    // It recurses once per 7 digits. The reference's int() refuses more than 4300 and keeps the text as written.
+    if (digits.size() > 4300) throw std::runtime_error("number of more than 4300 digits");
     const U32 d = strip_zeros(digits.empty() ? U32(U"0") : ascii_digits(digits));
     if (d.size() <= 4) return card.at(static_cast<size_t>(to_ll(d)));
     const U32 p = U32(d.size() < 8 ? 8 - d.size() : 0, U'0') + d;  // Indian places: crore | lakh 2 | thousand 2 | 3
@@ -541,6 +543,11 @@ using Spans = std::vector<Span>;
 const U32 kZwnj = U"\u200c";
 
 }  // namespace
+
+// Also what a pack of an earlier version gets: Android's had these files with less in them.
+const char* const kPrepareAgain =
+    " (prepare the model pack again: run `multimodal rm mithi`, then `multimodal pull mithi`, and follow its "
+    "instructions)";
 
 struct MayaImpl {
   std::string dir;
@@ -1845,7 +1852,7 @@ struct MayaImpl {
   bool load_common(std::string* err) {
     json j;
     if (!read(dir + "/maya_tables_common.json", &j, err)) {
-      *err += " (prepare the model pack again: tools/get_model.py mithi)";
+      *err += kPrepareAgain;
       return false;
     }
     try {
@@ -1876,7 +1883,7 @@ struct MayaImpl {
                                "number_word_before_re"})
         compile(name, j.at(name)[0].get<std::string>(), j.at(name)[1].get<bool>());
     } catch (const std::exception& e) {
-      *err = "maya_tables_common.json: " + std::string(e.what());
+      *err = "maya_tables_common.json: " + std::string(e.what()) + kPrepareAgain;
       return false;
     }
     return true;

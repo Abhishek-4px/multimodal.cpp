@@ -788,7 +788,10 @@ std::string convert_command(const Precision& precision, std::string_view backend
   return command;
 }
 
-std::vector<std::filesystem::path> conversion_extras(const Precision& precision, std::string_view backend) {
+namespace {
+
+// The "$file:" paths in the config a converted precision runs with on `backend`.
+std::vector<std::string> config_paths(const Precision& precision, std::string_view backend) {
   auto entry = precision.server_config;
   const auto patches = entry.value("$backend", json::object());
   const auto cpu_patches = entry.value("$cpu_platform", json::object());
@@ -796,7 +799,7 @@ std::vector<std::filesystem::path> conversion_extras(const Precision& precision,
   entry.erase("$cpu_platform");
   apply_patch(entry, patches, backend);
   if (backend == "cpu") patch_cpu_platform(entry, cpu_patches);
-  std::vector<std::filesystem::path> extras;
+  std::vector<std::string> paths;
   const std::function<void(const json&)> walk = [&](const json& value) {
     if (value.is_object() || value.is_array()) {
       for (const auto& item : value) walk(item);
@@ -804,24 +807,37 @@ std::vector<std::filesystem::path> conversion_extras(const Precision& precision,
     }
     if (!value.is_string()) return;
     const std::string_view token = value.get_ref<const std::string&>();
-    if (!token.starts_with("$file:../")) return;
+    if (token.starts_with("$file:")) paths.emplace_back(token.substr(6));
+  };
+  walk(entry);
+  return paths;
+}
+
+}  // namespace
+
+std::vector<std::filesystem::path> conversion_extras(const Precision& precision, std::string_view backend) {
+  std::vector<std::filesystem::path> extras;
+  for (const auto& path : config_paths(precision, backend)) {
+    if (!path.starts_with("../")) continue;
     // Keep the leading ".." and two names after them: "../../.setup/mithi-cpu-runtime/bin/python" is the
     // environment "../../.setup/mithi-cpu-runtime", which is what gets copied.
     std::filesystem::path extra;
     int names = 0;
-    for (const auto& part : std::filesystem::path(token.substr(6))) {
+    for (const auto& part : std::filesystem::path(path)) {
       extra /= part;
       if (part != ".." && ++names == 2) break;
     }
     if (std::find(extras.begin(), extras.end(), extra) == extras.end()) extras.push_back(extra);
-  };
-  walk(entry);
+  }
   return extras;
 }
 
 bool converted(const Precision& precision, std::string_view backend, const std::filesystem::path& dir) {
   std::error_code error;
   if (!std::filesystem::is_directory(dir, error) || std::filesystem::is_empty(dir, error) || error) return false;
+  // What the config names inside the folder must be there: a pack of an earlier layout is not converted.
+  for (const auto& path : config_paths(precision, backend))
+    if (!path.starts_with("..") && !std::filesystem::exists(dir / path, error)) return false;
   for (const auto& extra : conversion_extras(precision, backend))
     if (!std::filesystem::exists(dir / extra, error)) return false;
   return true;

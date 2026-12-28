@@ -376,3 +376,19 @@ if(NOT MSVC AND NOT WIN32 AND NOT ANDROID AND NOT IOS)
     endforeach()
   endforeach()
 endif()
+
+# Mithi's native text front end. Its word tables are written from the publisher's packages, so the comparison with the
+# reference's output runs only with a prepared pack: -DMM_MITHI_FE_DATA=<pack>/mithi_fe_data
+if(TARGET mithi_fe_cli)
+  set(MM_MITHI_FE_DATA "" CACHE PATH "mithi_fe_data/ of a prepared Mithi pack, for mm_mithi_norm_test")
+  set(_cases "${PROJECT_SOURCE_DIR}/models/mithi/phone/tests/norm_cases.jsonl")
+  if(MM_MITHI_FE_DATA)
+    add_test(NAME mm_mithi_norm_test COMMAND mithi_fe_cli norm --data "${MM_MITHI_FE_DATA}" --inp "${_cases}")
+    set_tests_properties(mm_mithi_norm_test PROPERTIES LABELS cpu)
+  endif()
+  # Tables of an earlier version must fail with the way out.
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/mithi_old_pack/maya_tables_common.json" "{}")
+  add_test(NAME mm_mithi_old_pack_test
+    COMMAND mithi_fe_cli norm --data "${CMAKE_CURRENT_BINARY_DIR}/mithi_old_pack" --inp "${_cases}")
+  set_tests_properties(mm_mithi_old_pack_test PROPERTIES LABELS cpu PASS_REGULAR_EXPRESSION "multimodal rm mithi")
+endif()

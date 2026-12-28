@@ -43,7 +43,8 @@
         "revision": "01716823f690fe90d986d2deeb2d52e589fbf157",
         "dtype": "fp32",
         "quant": "none",
-        "default_voice": "charvi"
+        "default_voice": "charvi",
+        "options": {"assets": "$file:fe_assets"}
       }
     }
   },

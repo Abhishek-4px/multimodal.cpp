@@ -828,6 +828,18 @@ int main(int argc, char** argv) {
       require(hint.find("get_model.py mithi --backend android;") != std::string::npos,
               "Mithi's setup command does not match Android");
     }
+    // A pack from before the native text front end (a Python helper under frontend/) is not converted: pull prints the
+    // preparation command and the folder the CLI reads.
+    {
+      const auto root = std::filesystem::temp_directory_path() / "mm_catalog_test_mithi_pack";
+      std::filesystem::remove_all(root);
+      std::filesystem::create_directories(root / "frontend" / "assets");
+      const auto& mithi = find(catalog, "mithi").precisions.at("f32");
+      require(!mm::converted(mithi, "cpu", root), "an old Mithi pack should not count as converted");
+      std::filesystem::create_directories(root / "fe_assets");
+      require(mm::converted(mithi, "cpu", root), "a Mithi pack with its front-end data should count as converted");
+      std::filesystem::remove_all(root);
+    }
     // An entry may start a program from "$file:../../.setup/NAME/bin/python" (no shipped one does since Mithi's
     // front end is native). A Windows environment keeps the interpreter at Scripts/python.exe, so the config must point
     // there when bin/python is missing.
