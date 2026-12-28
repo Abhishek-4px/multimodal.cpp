@@ -2,15 +2,6 @@ diff --git a/src/ggml-cuda/ggml-cuda.cu b/src/ggml-cuda/ggml-cuda.cu
 index ad9acb4..4e2c7c4 100644
 --- a/src/ggml-cuda/ggml-cuda.cu
 +++ b/src/ggml-cuda/ggml-cuda.cu
-@@ -1342,5 +1342,5 @@ static const ggml_backend_buffer_i ggml_backend_cuda_buffer_interface = {
-     /* .reset           = */ NULL,
--    /* .set_tensor_n    = */ ggml_backend_cuda_buffer_set_tensor_n,
--    /* .get_tensor_n    = */ ggml_backend_cuda_buffer_get_tensor_n,
--    /* .cpy_tensor_n    = */ ggml_backend_cuda_buffer_cpy_tensor_n,
-+    /* .set_tensor_n    = */ ggml_cuda_guard<ggml_backend_cuda_buffer_set_tensor_n>::call,
-+    /* .get_tensor_n    = */ ggml_cuda_guard<ggml_backend_cuda_buffer_get_tensor_n>::call,
-+    /* .cpy_tensor_n    = */ ggml_cuda_guard<ggml_backend_cuda_buffer_cpy_tensor_n>::call,
- };
 @@ -3337,2 +3337,3 @@ static void ggml_cuda_graph_update_executable(ggml_cuda_graph_instance & instanc
          CUDA_CHECK(cudaGraphExecDestroy(instance));
 +        instance.handle = nullptr;
