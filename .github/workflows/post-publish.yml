@@ -37,8 +37,12 @@ jobs:
         run: |
           & ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/KittenML/multimodal.cpp/main/install.ps1')))
           "exit code the installer left behind: $LASTEXITCODE"
-          & gh auth token 2>$null | Out-Null
+          $ErrorActionPreference = 'Continue'
+          & gh auth token 2>&1 | Out-Null
           "gh with no login exits: $LASTEXITCODE"
+          $env:GH_TOKEN = '${{ github.token }}'
+          & ([scriptblock]::Create((Invoke-RestMethod 'https://raw.githubusercontent.com/KittenML/multimodal.cpp/main/install.ps1')))
+          "with a token set, the installer leaves: $LASTEXITCODE"
           $global:LASTEXITCODE = 0
       - name: Version, speech and transcription
         shell: powershell
