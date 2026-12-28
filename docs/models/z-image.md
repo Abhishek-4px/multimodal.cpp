@@ -99,6 +99,13 @@ By default the whole model stays on the card. Peak at 1024x1024:
 
 Image to image and inpainting take 0.6 GiB more on an RX 7900 XTX, with and without offload.
 
+The text encoder is `bf16` whatever the transformer's precision. `--text-encoder q8_0` or `q4_k` loads a smaller one
+(`run`, `pull` and `serve`; over HTTP, the `text_encoder` field of a picture request or a download). This is supported but
+not the optimal path: it is a lower precision, and pictures differ from those of the `bf16` encoder in layout and detail.
+Use it when `bf16` does not fit. With the `q4_k` transformer, the `q4_k` encoder peaks at about 7 GiB on an RTX 3070
+instead of the 11.7 above, so an 8 GB card runs it without offload, and needs about 8 GiB of memory on an x86-64 CPU
+instead of 13. The download is 6.5 GB instead of 11.7.
+
 `--offload auto` (with `multimodal serve` or `run`) turns offload on when the model does not fit in the card's free memory; a
 size such as `--offload 16GB` turns it on when the model does not fit in that size. The text encoder then stays in system
 memory and passes through the card one layer at a time. The last layers of the transformer are copied in for each picture; on

@@ -108,6 +108,7 @@ constexpr std::string_view help =
     "  --in role=file      --set key=value    --task name\n"
     "  --device cpu|cuda:N|rocm:N|metal|iphone[:UDID]\n"
     "  --offload auto|none|SIZE\n"
+    "  --text-encoder NAME                    (also pull and serve; names in: multimodal show <model>)\n"
     "  --seed N   --steps N   --size WxH      --threads N\n"
     "  --voice NAME        --language CODE    --instructions TEXT    --speed N\n"
     "  --stream            --play             -o FILE|-          -n IMAGES\n\n"
@@ -275,11 +276,9 @@ void render_catalog(const Catalog& catalog, const fs::path& home, const fs::path
                     const std::optional<std::vector<std::string>>& phone = std::nullopt) {
   std::vector<std::string> pulled;
   json models = json::array();
+  const auto on_phone = phone ? std::set<std::string>(phone->begin(), phone->end()) : std::set<std::string>{};
   const auto cached = [&](const Model& model, const Precision& precision) {
-    if (!phone) return mm::pulled(home, files_dir, model, precision);
-    return !precision.files.empty() && std::all_of(precision.files.begin(), precision.files.end(), [&](const std::string& file) {
-      return std::find(phone->begin(), phone->end(), file) != phone->end();
-    });
+    return phone ? phone_precision_cached(precision, on_phone) : mm::pulled(home, files_dir, model, precision);
   };
   for (const auto* model : catalog.all()) {
     json installed = json::array();
@@ -491,11 +490,12 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
     else std::cout << render_show(*model);
     return 0;
   }
-  const auto device = select_device(options.device, model, tag);
+  const auto device = select_device(options.device, model, tag, options.text_encoder);
   // rm with an explicit precision removes it whichever device it was pulled for.
   const auto cached = options.command == "rm" && !tag.empty() ? model->precisions.find(std::string(tag))
                                                               : model->precisions.end();
-  const auto& precision = cached != model->precisions.end() ? cached->second : select_precision(*model, tag, device, id);
+  const auto& listed = cached != model->precisions.end() ? cached->second : select_precision(*model, tag, device, id);
+  const auto& precision = select_text_encoder(*model, listed, options.command == "rm" ? "" : options.text_encoder);
   const auto label = model->id + ":" + precision.tag;
   const auto key = model->id + "--" + precision.tag;
   const bool show_stages = !options.json && !options.quiet;
@@ -505,21 +505,10 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   if (options.command == "rm") {
     std::size_t removed = 0;
     if (!device.phone.empty()) {
-      // Keep files that another precision fully present on the phone still uses (a shared tokenizer, say).
       const auto listed = iphone::phone_files(device.phone, home);
       const std::set<std::string> on_phone(listed.begin(), listed.end());
-      std::set<std::string> shared;
-      for (const auto* other : catalog.all()) {
-        for (const auto& [tag, candidate] : other->precisions) {
-          if (other == model && tag == precision.tag) continue;
-          if (std::all_of(candidate.files.begin(), candidate.files.end(), [&](const auto& file) { return on_phone.contains(file); }))
-            shared.insert(candidate.files.begin(), candidate.files.end());
-        }
-      }
-      std::vector<std::string> unshared;
-      for (const auto& file : precision.files)
-        if (!shared.contains(file)) unshared.push_back(file);
-      removed = iphone::remove_files(device.phone, home, unshared);
+      const auto unshared = unshared_phone_files(catalog, *model, precision, on_phone);
+      if (!unshared.empty()) removed = iphone::remove_files(device.phone, home, unshared);
     } else {
       DownloadOptions waiting;
       waiting.progress = progress;
@@ -1095,7 +1084,7 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   if (!kept) stop_runner(runner);
   timings["total"] = elapsed(started);
   if (options.listed_offset > 0) {
-    const auto format = output_format(*model, precision, options.output, options.stream);
+    const auto format = output_format(*model, precision, options.output, options.stream, wants_turns(params));
     if (result.output_path.empty() || result.output_path == "-") {
       result.text = later(result.text, format, options.listed_offset);
     } else {

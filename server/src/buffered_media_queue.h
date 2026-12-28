@@ -48,10 +48,13 @@ class BufferedMediaQueue {
   }
 
   // Tells the client of the running request how many of its steps are finished, counted over all of its images.
-  void progress(int step, int steps) {
+  void progress(int step, int steps, std::string preview_b64 = {}) {
     std::lock_guard lock(mu_);
-    if (current_)
-      current_->sink->on_event({{"type", "progress"}, {"step", current_->image * steps + step}, {"steps", current_->images * steps}});
+    if (current_) {
+      json event{{"type", "progress"}, {"step", current_->image * steps + step}, {"steps", current_->images * steps}};
+      if (!preview_b64.empty()) event["preview_b64"] = std::move(preview_b64);
+      current_->sink->on_event(std::move(event));
+    }
   }
 
   // For run(): the `count` images of its request, made one after the other by make(), which reads the seed in `settings`.

@@ -750,6 +750,15 @@ def test_installed(executable, root, backend="cpu"):
         result = subprocess.run([installed, "run", "voice", "installed", "--device", "cpu", "--stream", "-o", "-", "-q"],
                                 cwd=root, env=dict(env, TEST_SPINCOUNT=spin, **setting), capture_output=True, timeout=15)
         assert (result.returncode, result.stdout, result.stderr) == (0, PCM, b""), result
+    voice_path = bundle / "share" / "multimodal" / "catalog" / "voice.json"
+    speech = voice_path.read_text(encoding="utf-8")
+    for media in ("image", "video"):  # not speech: no spin of ours
+        shutil.copytree(runner_dir, runner_dir.with_name(media + "-cpu"))
+        voice_path.write_text(json.dumps(dict(json.loads(speech), runner=media)), encoding="utf-8")
+        result = subprocess.run([installed, "run", "voice", "installed", "--device", "cpu", "--stream", "-o", "-", "-q"],
+                                cwd=root, env=dict(env, TEST_SPINCOUNT=""), capture_output=True, timeout=15)
+        assert (result.returncode, result.stdout, result.stderr) == (0, PCM, b""), result
+    voice_path.write_text(speech, encoding="utf-8")
     print("PASS CPU runner spin setting")
 
     # Without one in the package, the first FFmpeg on PATH that can run is used.
@@ -807,6 +816,8 @@ if __name__ == "__main__":
         parser.add_argument("--ffmpeg", type=Path, required=True)
         args, _ = parser.parse_known_args()
         runner_dir = Path(sys.argv[0]).parent
+        if runner_dir.name in ("image-cpu", "video-cpu"):
+            assert os.environ.get("GOMP_SPINCOUNT", "") == os.environ.get("TEST_SPINCOUNT", "")
         if runner_dir.name == "fake-cpu":
             runtime = runner_dir.with_name("runtime")
             assert args.ffmpeg == Path(os.environ.get("TEST_FFMPEG", runner_dir.parents[2] / "bin" / "ffmpeg"))

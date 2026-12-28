@@ -41,6 +41,10 @@ inline std::optional<std::pair<std::string, std::string>> refused_media_field(co
       if (value.is_boolean()) continue;
       return {{key, "expected true or false"}};
     }
+    if (key == "preview" && !video_task) {
+      if (value.is_boolean()) continue;
+      return {{key, "expected true or false"}};
+    }
     if (key == "output_format" && !video_task) {
       if (value == "png") continue;
       return {{key, "images are returned as png"}};

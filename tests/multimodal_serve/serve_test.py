@@ -159,14 +159,37 @@ class Mirror(ThreadingHTTPServer):
 
 class Router:
     def __init__(self, cli, runner, release, state, args, missing=(), crash="", pressure="", queue_limit=None, server_config=None,
-                 configured="flux", mirror=False, gpus=False, old_card=False, driver=None, card_mib=None, video_gb=None):
+                 configured="flux", mirror=False, gpus=False, old_card=False, driver=None, card_mib=None, video_gb=None,
+                 preview_fixture=False, text_encoder=False):
         self.cli = cli
+        self.release = release
         self.state = state
         self.catalog = state / "catalog"
         self.home = state / "home"
         self.files = self.home / "models" / release["repository"] / release["revision"]
         self.files.mkdir(parents=True)
         write_manifests(self.catalog)
+        if preview_fixture:
+            # Exercise the production model gate while reusing the fake image runner and pinned fixture.
+            preview_model = json.loads((self.catalog / "flux.json").read_text())
+            preview_model.update(id="flux-3-image-klein", name="flux-3-image-klein", server_model="flux-3-image-klein", aliases=[])
+            preview_model["precisions"]["q8_0"]["aliases"] = []
+            (self.catalog / "flux-3-image-klein.json").write_text(json.dumps(preview_model), encoding="utf-8")
+        if text_encoder:
+            path = self.catalog / "flux.json"
+            manifest = json.loads(path.read_text())
+            base = "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-bf16.gguf"
+            compact = "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-q4_k.gguf"
+            manifest["text_encoders"] = {"bf16": {"file": base, "memory_gb": 7.5},
+                                         "q4_k": {"file": compact, "memory_gb": 2.6}}
+            manifest["precisions"]["q8_0"]["files"].append(base)
+            manifest["precisions"]["q8_0"]["server_config"]["assets"] = {
+                "text": "$file:" + base, "tokenizer": "$file:" + base}
+            path.write_text(json.dumps(manifest))
+            for asset in (base, compact):
+                file = self.files / asset
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(b"fake GGUF")
         if queue_limit is not None:
             path = self.catalog / f"{VOICE}.json"
             manifest = json.loads(path.read_text())
@@ -269,7 +292,7 @@ class Router:
 
     def __enter__(self):
         try:
-            deadline = time.monotonic() + 6
+            deadline = time.monotonic() + 30  # a busy Windows runner; a server that exits ends the wait at once
             while time.monotonic() < deadline and self.process.poll() is None:
                 if self.healthy(self.port):
                     return self
@@ -316,7 +339,7 @@ class Router:
         except OSError:
             return False
 
-    def request(self, path, body=None, content_type="application/json", timeout=8):
+    def request(self, path, body=None, content_type="application/json", timeout=20):  # a busy Windows runner can take over 8 s
         with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)) as conn:
             if body is None:
                 conn.request("GET", path)
@@ -331,13 +354,13 @@ class Router:
                 raise AssertionError(f"{path} returned HTTP {response.status}, expected JSON, got {raw[:200]!r}") from error
 
     def send(self, method, path, body=None, headers=None):
-        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=8)) as conn:
+        with closing(http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)) as conn:
             headers = {**({"Content-Type": "application/json"} if body is not None else {}), **(headers or {})}
             conn.request(method, path, None if body is None else json.dumps(body), headers)
             response = conn.getresponse()
             return response.status, json.loads(response.read())
 
-    def stream(self, content, model=VOICE, *, timeout=4, **more):
+    def stream(self, content, model=VOICE, *, timeout=20, **more):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         body = {"model": model, "input": content, "stream": True,
                 "stream_format": "sse" if content.startswith("sse") else "audio", "response_format": "pcm", **more}
@@ -352,6 +375,12 @@ def expect_ok(result):
     return payload
 
 
+def expect_accepted(result):
+    status, payload = result
+    assert status == 202, (status, payload)
+    return payload
+
+
 def expect_error(result, expected_status):
     status, payload = result
     assert status == expected_status, (status, payload)
@@ -360,7 +389,7 @@ def expect_error(result, expected_status):
     return error
 
 
-def healthy_within(router, port, seconds=2):
+def healthy_within(router, port, seconds=10):
     """Allow a successful runner's loopback health probe to survive Windows CI scheduling jitter."""
     deadline = time.monotonic() + seconds
     while True:
@@ -397,7 +426,7 @@ def voices_unpulled(router):
 def routing(router):
     listing = expect_ok(router.request("/v1/models"))["data"]
     assert {model["id"]: model["pulled"] for model in listing} == {
-        VOICE: True, "whisper": True, "ltx": False, "flux": True,
+        VOICE: True, "whisper": True, "ltx": False, "flux": True, "flux-3-image-klein": True,
     }, listing
     manifest = json.loads((router.catalog / f"{VOICE}.json").read_text())
     assert expect_ok(router.request("/v1/models/test-voice")) == manifest
@@ -516,7 +545,88 @@ def routing(router):
     assert "under its other name" in expect_error(router.request("/v1/generate", named), 400)["message"]
     err = expect_error(router.request("/v1/generate", {"model": "ltx", "prompt": "flowers", "steps": 4}), 400)
     assert "'steps' is not a field" in err["message"] and "params" in err["hint"], err
+
+    preview_base = {"model": "flux-3-image-klein", "prompt": "kite", "params": {"stream": True}}
+    for preview in (None, False):
+        request = {**preview_base, **({} if preview is None else {"preview": preview})}
+        generated_preview = expect_ok(router.request("/v1/generate", request))
+        assert generated_preview["route"] == IMAGES and generated_preview["request"].get("preview") is None, generated_preview
+        assert generated_preview["request"]["stream"] is True, generated_preview
+    generated_preview = expect_ok(router.request("/v1/generate", {**preview_base, "preview": True}))
+    assert generated_preview["route"] == IMAGES and generated_preview["request"]["preview"] is True, generated_preview
+    assert generated_preview["request"]["stream"] is True, generated_preview
+    non_flux_false = expect_ok(router.request("/v1/generate", {
+        "model": "flux", "prompt": "kite", "params": {"stream": True}, "preview": False,
+    }))
+    assert non_flux_false["route"] == IMAGES and non_flux_false["request"].get("preview") is None, non_flux_false
+    for body in (
+        {"model": "flux-3-image-klein", "prompt": "kite", "preview": True},
+        {"model": "flux", "prompt": "kite", "params": {"stream": True}, "preview": True},
+        {"model": "flux-3-image-klein", "prompt": "kite", "inputs": {"image": "aGk="},
+         "params": {"stream": True}, "preview": True},
+        {"model": "flux-3-image-klein", "prompt": "kite", "params": {"stream": True}, "preview": "yes"},
+    ):
+        expect_error(router.request("/v1/generate", body), 400)
     print("Catalog, lazy start, warm reuse, JSON and multipart routes, and readable errors passed")
+
+
+def generic_text_encoder(router):
+    request = {"model": "flux:q8_0", "prompt": "a kite", "text_encoder": "q4_k"}
+    result = expect_ok(router.request("/v1/generate", request))
+    assert result["route"] == IMAGES and "text_encoder" not in result["request"], result
+    assert result["request"]["prompt"] == "a kite", result
+    # The same precision with its own text encoder takes that runner's place.
+    other = expect_ok(router.request("/v1/generate", {**request, "text_encoder": "bf16"}))
+    assert not router.healthy(result["port"]) and router.healthy(other["port"]), (result, other)
+    # A request for an encoder that is not here is refused and leaves the runner that is.
+    (router.files / "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-q4_k.gguf").unlink()
+    assert expect_error(router.request("/v1/generate", request), 503)["code"] == "model_not_pulled"
+    assert router.healthy(other["port"]), other
+    err = expect_error(router.request("/v1/generate", {**request, "text_encoder": "unknown"}), 400)
+    assert "text encoder" in err["message"], err
+    err = expect_error(router.request("/v1/generate", {"model": "ltx", "prompt": "flowers", "text_encoder": "q4_k"}), 400)
+    assert "'text_encoder' is not a field" in err["message"], err
+
+
+def server_text_encoder(router):
+    (router.files / "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-bf16.gguf").unlink()
+    flux = next(m for m in expect_ok(router.request("/v1/models"))["data"] if m["id"] == "flux")
+    assert flux["pulled_precisions"] == ["q8_0"], flux
+    size = sum(router.release["sizes"][name] for name in (WEIGHTS["flux"], "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-q4_k.gguf"))
+    entry = next(p for p in flux["precisions"] if p["id"] == "q8_0")
+    assert entry["download_bytes"] == size and entry["missing_bytes"] == 0, (size, entry)
+    expect_ok(router.request("/v1/generate", {"model": "flux:q8_0", "prompt": "a kite"}))
+    expect_ok(router.request("/v1/models/unload", {"model": "flux:q8_0"}))
+
+    # A pull needs free disk space for each file that is not here, 8 GB for this one: a stand-in asks for none.
+    (router.files / "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-bf16.gguf").write_bytes(b"fake GGUF")
+
+    # A download without a text encoder takes the server's, under the name that the page follows. Another one is named.
+    pull, cancel, model = "/v1/models/pull", "/v1/models/pull/cancel", {"model": "flux:q8_0"}
+    own = expect_accepted(router.send("POST", pull, model))
+    full = expect_accepted(router.send("POST", pull, {**model, "text_encoder": "bf16"}))
+    assert (own["model"], own["total"], full["model"]) == ("flux:q8_0", size, "flux:q8_0+bf16"), (own, full)
+    with events(router) as wait:
+        expect_accepted(router.send("POST", cancel, model))
+        wait("flux:q8_0", "cancelled")
+        # The other encoder's download still holds the precision: nothing is deleted under it.
+        error = expect_error(router.send("DELETE", "/v1/models/flux:q8_0"), 409)
+        assert error["message"] == "flux:q8_0+bf16 is downloading", error
+        assert (router.files / WEIGHTS["flux"]).exists()
+        expect_accepted(router.send("POST", cancel, {**model, "text_encoder": "bf16"}))
+        wait("flux:q8_0+bf16", "cancelled")
+    expect_ok(router.send("DELETE", "/v1/models/flux:q8_0"))
+    # Every encoder's download is forgotten: a new listener hears of none before the one that starts now.
+    expect_accepted(router.send("POST", pull, {"model": VOICE}))
+    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=20)) as conn:
+        conn.request("GET", "/v1/events")
+        response, seen = conn.getresponse(), []
+        while f"{VOICE}:q8_0" not in seen:
+            line = response.readline()
+            assert line, seen
+            if line.startswith(b"data: "):
+                seen.append(json.loads(line[6:]).get("model"))
+    assert not [name for name in seen if str(name).startswith("flux")], seen
 
 
 def idle(router):
@@ -567,7 +677,7 @@ def oversize(router):
 
 
 def keep_loaded(router, value):
-    expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "flowers"}, timeout=25 if value == "0" else 8))
+    expect_ok(router.request(CLIPS, {"model": "ltx", "prompt": "flowers"}, timeout=25 if value == "0" else 20))
     assert (router.state / "keep-loaded").read_text() == value
     print(f"the runner started with ED_LTX_KEEP_LOADED={value}")
 
@@ -689,7 +799,7 @@ def two_seats(router):
         finally:
             (router.state / "release").touch()
         for request in (*held, waiting):
-            request.result(timeout=4)
+            request.result(timeout=20)
     assert len(router.starts("flux")) == 1
     threads = (router.state / "threads-fake-image").read_text()
     assert threads == "4", f"two places, {threads} network threads"
@@ -715,7 +825,7 @@ def cpu_seats(router):
         (router.state / "release").touch()
         assert done, "the second request waited"
         assert response.read() == b"last"
-        expect_ok(second.result(timeout=4))
+        expect_ok(second.result(timeout=20))
     entry = json.loads(next((router.home / "runners").glob(f"*{VOICE}*.json")).read_text())["models"][0]
     assert entry["max_inflight"] == 2 and "cpu_max_inflight" not in entry, entry
     print("A speech model with cpu_max_inflight 2 took two requests at once on the processor")
@@ -736,7 +846,7 @@ def devices_seats(router):
             threads = (router.state / "threads-fake-tts").read_text()
             assert threads == ("8" if together else "4"), f"{device}: {threads} network threads"
             assert response.read() == b"last"
-            expect_ok(second.result(timeout=4))
+            expect_ok(second.result(timeout=20))
     print("A speech model with four seats took two requests at once on a GPU and one at a time on the processor")
 
 
@@ -810,7 +920,7 @@ def allowed_origin(router):
     # --allow-origin lets the named pages use the models. They still cannot manage the server, and no other page gets in.
     speech_body = {"model": VOICE, "input": "hello"}
     for origin in ("chrome-extension://abc", "https://app.example.com:8443"):
-        with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=8)) as conn:
+        with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=20)) as conn:
             conn.request("OPTIONS", SPEECH, headers={"Origin": origin, "Access-Control-Request-Method": "POST"})
             response = conn.getresponse()
             response.read()
@@ -844,7 +954,7 @@ def allowed_origin(router):
         expect_ok(router.send("POST", "/v1/models/unload", {"model": VOICE}, headers))
     for bad in ("*", "null", "example.com", "https://app.example.com/", "https://*.example.com"):
         result = subprocess.run([str(router.process.args[0]), "serve", "--allow-origin", bad],
-                                capture_output=True, text=True, timeout=8)
+                                capture_output=True, text=True, timeout=20)
         assert result.returncode == 1 and "--allow-origin takes one origin" in result.stderr, (bad, result)
 
 
@@ -883,7 +993,7 @@ def cors(router, body):
     origin = "http://localhost:3000"
     preflight = {"Origin": origin, "Access-Control-Request-Method": "POST",
                  "Access-Control-Request-Headers": "authorization,content-type"}
-    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=8)) as conn:
+    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=20)) as conn:
         conn.request("OPTIONS", SPEECH, headers=preflight)
         response = conn.getresponse()
         response.read()
@@ -1149,7 +1259,7 @@ def memory_one_by_one(router):
     """Loading takes 0.3 s here. Clients that send one request after the other must not pay that for each answer."""
     def ask(path, body):
         began = time.monotonic()
-        with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=8)) as conn:
+        with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=20)) as conn:
             conn.request("POST", path, json.dumps(body), {"Content-Type": "application/json"})
             response = conn.getresponse()
             assert response.status == 200, (response.status, response.read())
@@ -1224,7 +1334,7 @@ def memory_session(router):
         held = pool.submit(picture, router, "until one")
         eventually(lambda: at_work(router, "flux"), "no picture is being made")
         for turn, frames in ((1, audio[:1]), (2, audio)):
-            both, before = threading.Barrier(3, timeout=8), said()
+            both, before = threading.Barrier(3, timeout=20), said()
             gone = [pool.submit(session, frames, lambda: (both.wait(), both.wait()), True) for _ in range(2)]
             both.wait()
             waits(router, "whisper", before + 1)
@@ -1252,7 +1362,7 @@ def memory_gone(router):
         eventually(lambda: router.log.read_text().count("status=499") == count, "a client that left still waits")
 
     def ask(model, text):
-        conn = http.client.HTTPConnection("127.0.0.1", router.port, timeout=8)
+        conn = http.client.HTTPConnection("127.0.0.1", router.port, timeout=20)
         conn.request("POST", SPEECH, json.dumps({"model": model, "input": text}), {"Content-Type": "application/json"})
         return conn
 
@@ -1286,7 +1396,7 @@ def memory_limit(router):
     """Requests wait for memory for 1 s here. The image model takes two requests at once."""
     def refused(asked, *models):
         began = time.monotonic()
-        with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=8)) as conn:
+        with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=20)) as conn:
             conn.request("POST", SPEECH, json.dumps({"model": asked, "input": "hello"}), {"Content-Type": "application/json"})
             response = conn.getresponse()
             error = expect_error((response.status, json.loads(response.read())), 503)
@@ -1360,7 +1470,7 @@ def memory_beside(router):
         time.sleep(0.2)
         (router.state / "one").touch()
         expect_ok(held.result())
-        expect_ok(waiting.result(timeout=4))
+        expect_ok(waiting.result(timeout=20))
         for request in talking:
             request.result()
     print("A model that needs all memory got it, and the others worked until its turn came")
@@ -1440,7 +1550,7 @@ def stuck(router):
     def steps():
         router.request("/v1/models/unload", {"model": "ltx"})  # a runner that repeats a clip does not get stuck again
         runs = sent().count("stuck stream")
-        with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=8)) as conn:
+        with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=20)) as conn:
             conn.request("POST", "/v1/generate", json.dumps({"model": "ltx", "prompt": "stuck stream", "params": {"stream": True}}),
                          {"Content-Type": "application/json"})
             response = conn.getresponse()
@@ -1470,7 +1580,7 @@ def stuck(router):
         assert len(router.starts("ltx")) == before + runs, (prompt, router.starts("ltx"))
     # Not for a client that has gone.
     before = len(router.starts("ltx"))
-    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=8)) as conn:
+    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=20)) as conn:
         conn.request("POST", CLIPS, json.dumps({"model": "ltx", "prompt": "stuck later"}),
                      {"Content-Type": "application/json"})
         wait_until(lambda: "stuck later" in sent())
@@ -1543,7 +1653,7 @@ def listed(router, error, status=200):
 
 def router_cli(router, *args, code=0, port=None):
     command = [str(router.cli), *args, "--port", str(port or router.port)]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=8)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=20)
     assert result.returncode == code, (args, result.returncode, result.stdout, result.stderr)
     return result.stderr if code else result.stdout
 
@@ -1647,7 +1757,7 @@ def ps_other_server(router):
         try:
             error = router_cli(router, "ps", code=1, port=server.server_address[1])
         finally:
-            thread.join(timeout=8)
+            thread.join(timeout=20)
             server.server_close()
         needle = "older than this command" if expected.startswith("older") else "unexpected reply"
         assert needle in error and "json.exception" not in error, error
@@ -1675,7 +1785,7 @@ def other_host(reply):
         try:
             yield listener.getsockname()[1]
         finally:
-            thread.join(timeout=8)
+            thread.join(timeout=20)
 
 
 def long_replies(router):
@@ -1752,14 +1862,14 @@ def endless_headers(router):
     # An upload in chunks to the router itself: a few lines after the body are read, and a long line or many are refused.
     say = json.dumps({"model": VOICE, "input": "hello"}).encode()
     for after, status in ((b"X-Last: 1\r\n", 200), (lines * 16, 400), (b"X-A: " + b"a" * 300000 + b"\r\n", 400)):
-        with socket.create_connection(("127.0.0.1", router.port), timeout=8) as conn:
+        with socket.create_connection(("127.0.0.1", router.port), timeout=20) as conn:
             conn.sendall(b"POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n%s%x\r\n%s\r\n0\r\n%s\r\n"
                          % (SPEECH.encode(), chunked, len(say), say, after))
             response = http.client.HTTPResponse(conn)
             response.begin()
             assert response.status == status, (status, response.status, response.read()[:300])
     # A body that ends just where the size limit does: the router answers once and closes the connection.
-    with socket.create_connection(("127.0.0.1", router.port), timeout=8) as conn:
+    with socket.create_connection(("127.0.0.1", router.port), timeout=20) as conn:
         head = b"POST /v1/models/unload HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" + chunked
         size = (256 << 10) + (25 << 20) - len(head) - len(b"1900000\r\n\r\n0\r\n")
         conn.sendall(head + b"%x\r\n" % size + (b'{"model":"%s"' % VOICE.encode()).ljust(size - 1) + b"}\r\n0\r\n")
@@ -1819,7 +1929,7 @@ def ps_stop(router):
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         result = subprocess.run([str(router.cli), "ps", "--port", str(unused.getsockname()[1])],
-                                capture_output=True, text=True, timeout=8)
+                                capture_output=True, text=True, timeout=20)
     assert result.returncode == 1 and "no multimodal server answers" in result.stderr, result
     print("Loaded models listed, a busy runner kept, idle runners stopped and loaded again")
 
@@ -1896,7 +2006,7 @@ def upload_headers(router):
         body = (b'--%s\r\nContent-Disposition: form-data; name="model"\r\n\r\nwhisper\r\n'
                 b"--%s\r\nContent-Type: audio/wav\r\n%s\r\n\r\nRIFF sample\r\n--%s--\r\n"
                 % (boundary, boundary, disposition, boundary))
-        with socket.create_connection(("127.0.0.1", router.port), timeout=8) as conn:
+        with socket.create_connection(("127.0.0.1", router.port), timeout=20) as conn:
             conn.sendall(b"POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: %d\r\n"
                          b"Content-Type: multipart/form-data; boundary=%s\r\n\r\n" % (ASR.encode(), len(body), boundary))
             time.sleep(0.1)  # the router then reads the whole body at once
@@ -2099,7 +2209,7 @@ def websocket(router):
 @contextmanager
 def events(router):
     """GET /v1/events as a function that waits for a download to reach a state."""
-    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=8)) as conn:
+    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=20)) as conn:
         conn.request("GET", "/v1/events")
         response = conn.getresponse()
         assert response.status == 200 and response.headers["Content-Type"] == "text/event-stream", response.headers
@@ -2223,7 +2333,7 @@ def downloads(router):
 
 
 def refused_size(router, path, size):
-    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=8)) as conn:
+    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=20)) as conn:
         conn.putrequest("POST", path)
         conn.putheader("Content-Length", str(size))
         conn.endheaders()
@@ -2340,7 +2450,7 @@ def saved_voices(router):
 
 
 def get(router, path):
-    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=8)) as conn:
+    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=20)) as conn:
         conn.request("GET", path)
         response = conn.getresponse()
         return response.status, response.headers, response.read()
@@ -2522,13 +2632,13 @@ def page(router):
                HF_ENDPOINT="http://127.0.0.1:1")  # a download would fail with another error
     for args, code, said in ((["pull", "ltx"], 2, refusal), (["run", "ltx", "a kite"], 2, refusal),
                              (["list", "--all"], 0, "other platforms")):
-        result = subprocess.run([str(router.cli), *args], env=env, capture_output=True, text=True, timeout=8)
+        result = subprocess.run([str(router.cli), *args], env=env, capture_output=True, text=True, timeout=20)
         assert result.returncode == code and said in result.stdout + result.stderr, (args, result)
     aside.rename(runner)
     assert all(model["precisions"][0]["available"] for model in expect_ok(router.request("/v1/models"))["data"])
 
     # The event stream says which models are loaded, first at once and then on every change.
-    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=8)) as conn:
+    with closing(http.client.HTTPConnection("127.0.0.1", router.port, timeout=20)) as conn:
         conn.request("GET", "/v1/events")
         stream = conn.getresponse()
         event = lambda: json.loads(next(line for line in iter(stream.readline, b"") if line.startswith(b"data: "))[6:])
@@ -2666,7 +2776,7 @@ def main():
     case, cli, runner, release_file = sys.argv[1:]
     h3 = {"server_config": {"backend": "minimax-h3-image", "options": {"offload": "auto"}}}
     checks = {
-        "routing": (routing, [], {"missing": {"ltx"}}),
+        "routing": (routing, [], {"missing": {"ltx"}, "preview_fixture": True}),
         "idle": (idle, ["--keep-alive", "1s"], {}),
         "lru": (lru, ["--max-memory", "3GB"], {}),
         "budget": (budget, ["--max-memory", "2.5GB"], {}),
@@ -2692,6 +2802,8 @@ def main():
         "image_form": (image_form, [], {}),
         "share_device": (share_device, [], {}),
         "share_device_budget": (share_device_budget, ["--max-memory", "5GB"], {}),
+        "generic_text_encoder": (generic_text_encoder, [], {"text_encoder": True}),
+        "server_text_encoder": (server_text_encoder, ["--text-encoder", "q4_k"], {"text_encoder": True, "mirror": True}),
         "load_option": (load_option, [], h3),
         "h3_budget": (lambda router: h3_budget(router, {"offload": "auto"}), [], h3),
         "h3_budget_given": (lambda router: h3_budget(router, {"offload": {"device_budget_mib": 14336}}), ["--max-memory", "14GiB"], h3),

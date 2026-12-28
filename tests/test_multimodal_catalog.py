@@ -117,6 +117,9 @@ def check_manifests(manifests, checksums, runners_path):
             if runners is not None and runner not in runners:
                 raise ValueError(f"{model}: runner {runner!r} is missing from {runners_path}")
         check_cpu_defaults(model, manifest["precisions"])
+        for name, encoder in manifest.get("text_encoders", {}).items():
+            if not re.fullmatch(r"[0-9a-f]{64}", checksums.get(encoder["file"], "")) or not encoder["memory_gb"] > 0:
+                raise ValueError(f"{model}: text encoder {name} needs a pinned SHA-256 and its memory_gb")
         defaults = set()  # (backend, platform-limited)
         for tag, precision in manifest["precisions"].items():
             source = precision.get("source", manifest.get("source"))

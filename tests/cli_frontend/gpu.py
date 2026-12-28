@@ -11,8 +11,8 @@ import sys
 import tempfile
 from threading import Thread
 import time
-from urllib.error import URLError
-from urllib.request import ProxyHandler, build_opener
+from urllib.error import HTTPError, URLError
+from urllib.request import ProxyHandler, Request, build_opener
 
 
 def command(path, script):
@@ -72,25 +72,34 @@ def cpu_for_missing_precisions(root, catalog, env, check, gpu, binary):
             (folder / f"{model}.json").write_text(json.dumps(manifest))
         env["MULTIMODAL_CATALOG_DIR"] = str(folder)
 
-    def listed(model):
-        """This model's precisions as `serve` lists them: {precision: (available, its own device)}."""
+    @contextmanager
+    def running_router():
         with socket.create_server(("127.0.0.1", 0)) as free:
             port = free.getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        client = build_opener(ProxyHandler({}))
         server = subprocess.Popen([binary, "serve", "--port", str(port), "--no-ui"], env=env, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             for _ in range(100):
                 try:
-                    with build_opener(ProxyHandler({})).open(f"http://127.0.0.1:{port}/v1/models", timeout=5) as reply:
+                    with client.open(f"{base}/v1/models", timeout=5) as reply:
                         models = json.load(reply)["data"]
                     break
                 except URLError:
                     time.sleep(0.1)
+            else:
+                raise AssertionError("Test router did not become ready")
+            yield client, base, models
         finally:
             server.terminate()
             server.wait()
-        entry = next(entry for entry in models if entry["id"] == model)
-        return {one["id"]: (one["available"], one.get("device")) for one in entry["precisions"]}
+
+    def listed(model):
+        """This model's precisions as `serve` lists them: {precision: (available, its own device)}."""
+        with running_router() as (_, _, models):
+            entry = next(entry for entry in models if entry["id"] == model)
+            return {one["id"]: (one["available"], one.get("device")) for one in entry["precisions"]}
 
     # A GPU that runs VieNeu: only the precision that it lacks goes to the CPU.
     def capable(precisions):
@@ -115,6 +124,53 @@ def cpu_for_missing_precisions(root, catalog, env, check, gpu, binary):
     check(["pull", "vieneu:int8"], 2, f"vieneu:int8 is not available on {gpu}", "available here: bf16 (default)")
     check(["pull", "vieneu"], 2, f"vieneu:bf16 requires {gpu}")
     assert listed("parakeet")["bf16"] == (False, None)
+
+    # A CPU-only diffusion precision can fit with an explicitly selected smaller encoder.
+    image_catalog = root / "encoder-fallback"
+    image_catalog.mkdir()
+    model = json.loads((catalog / "z-image-turbo.json").read_text())
+    precision = model["precisions"]["q4_k"]
+    precision.update(backends=["cpu"], memory_gb=1e6)
+    precision.pop("backend_platforms", None)
+    precision.pop("memory_by_backend", None)
+    model["text_encoders"]["bf16"]["memory_gb"] = 1e6
+    model["text_encoders"]["q4_k"]["memory_gb"] = 1.0
+    (image_catalog / "z-image-turbo.json").write_text(json.dumps(model))
+    env["MULTIMODAL_CATALOG_DIR"] = str(image_catalog)
+    runner_root = root / "encoder-runners"
+    runner = runner_root / "image" / "multimodal-server"
+    runner.parent.mkdir(parents=True)
+    command(runner, 'touch "$0.launched"\nexit 1\n')
+    old_runner_dir = env.get("MULTIMODAL_RUNNER_DIR")
+    env["MULTIMODAL_RUNNER_DIR"] = str(runner_root)
+    label = "z-image-turbo:q4_k"
+    check(["pull", label], 2, f"{label} is not available on {gpu}")
+    check(["pull", label, "--text-encoder", "q4_k"], 3, started, note=f"{label} {missing}")
+    check(["run", label, "A kite", "--text-encoder", "q4_k"], 3, started, note=f"{label} {missing}")
+    check(["pull", label, "--text-encoder", "q4_k", "--device", gpu.lower()], 2,
+          f"{label} is not available on {gpu}")
+    with running_router() as (client, base, _):
+        for data, expected in (({"model": label}, 400), ({"model": label, "text_encoder": "q4_k"}, 202)):
+            request = Request(f"{base}/v1/models/pull", json.dumps(data).encode(),
+                              {"Content-Type": "application/json"})
+            before = time.monotonic()
+            try:
+                response = client.open(request, timeout=5)
+            except HTTPError as error:
+                response = error
+            with response:
+                assert response.status == expected, (data, response.status)
+                reply = json.load(response)
+            if expected == 202:
+                assert reply["model"] == f"{label}+q4_k", reply
+            else:
+                assert reply["error"]["code"] == "precision_unavailable", reply
+            print(f"PASS (HTTP {expected}, {time.monotonic() - before:.3f} s) pull {data}")
+    assert not runner.with_suffix(".launched").exists(), "admission fixture started a runner"
+    if old_runner_dir is None:
+        del env["MULTIMODAL_RUNNER_DIR"]
+    else:
+        env["MULTIMODAL_RUNNER_DIR"] = old_runner_dir
     env["MULTIMODAL_CATALOG_DIR"] = str(catalog)
 
 

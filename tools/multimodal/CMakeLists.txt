@@ -131,6 +131,10 @@ if(MM_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
           set(mm_check_timeout 60)
         endif()
         set_tests_properties(multimodal_${mm_check} PROPERTIES LABELS cpu TIMEOUT ${mm_check_timeout})
+        # Both start stand-in HTTP servers on free ports; one can take the port the other command picked for its runner.
+        if(mm_check MATCHES "^(routes|runner_errors)$")
+          set_tests_properties(multimodal_${mm_check} PROPERTIES RESOURCE_LOCK mm_cli_fixture_ports)
+        endif()
         if(mm_check STREQUAL "download")
           set_tests_properties(multimodal_download PROPERTIES COST 200)  # mostly waiting: start it first under ctest -j
         endif()

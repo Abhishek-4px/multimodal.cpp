@@ -89,7 +89,7 @@ def shared_ggml_sdk(profile, cache, variables, env, log):
     patches = [ROOT / "tools" / name for name in (
         "ggml_cpu_type_traits.patch", "ggml_arm_f16_f32.patch", "ggml_arm_sme_optional.patch",
         "ggml_cpu_repack.patch", "ggml_arm_tiled_float.patch", "ggml_cpu_f16_activations.patch",
-        "ggml_cpu_attention_tiles.patch", "ggml_amx_buffer_free.patch")]
+        "ggml_cpu_attention_tiles.patch", "ggml_amx_buffer_free.patch", "ggml_arm_sve_fa_tile.patch")]
     if variables["backend"] == "rocm":
         patches += [ROOT / "tools" / name for name in (
             "flux_q8f16_ggml.patch", "ggml_hip_global.patch", "ggml_hip_attention_fp32.patch",
@@ -105,6 +105,8 @@ def shared_ggml_sdk(profile, cache, variables, env, log):
     if variables["platform"] == "linux-x64":
         # GCC 11/12 may eliminate stores needed by the AMX tile configuration.
         patches.append(ROOT / "tools" / "ggml_linux_amx_tile_config.patch")
+        # ggml's AMX path for F16 weights is slower than its regular CPU matmul.
+        patches.append(ROOT / "tools" / "ggml_amx_f16_dispatch.patch")
     if variables["backend"] == "metal":
         # Compile the Metal kernels a graph uses, not all of them at every start whose kernels macOS has not cached.
         patches.append(ROOT / "tools" / "ggml_metal_on_demand.patch")

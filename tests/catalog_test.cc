@@ -1,11 +1,13 @@
 #include "catalog.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <tuple>
 
@@ -320,6 +322,15 @@ int main(int argc, char** argv) {
     for (const auto* tag : {"bf16", "f16", "f32", "q8_0", "q4_k"})
       require(image_threads(tag, "cpu") == 20, "Qwen Image should use every CPU core on Linux");
     require(image_threads("bf16", "cuda") == 4, "Qwen Image should keep four host threads on CUDA");
+    const auto& h3 = find(catalog, "minimax-h3-image");
+    for (const auto* tag : {"bf16", "f16", "f32", "q8_0", "q4_k"}) {
+      auto entry = mm::runner_config(h3, h3.precisions.at(tag), "cpu", path).at("models").at(0);
+      require(entry.at("options").at("threads") == 20, "MiniMax-H3 should use every CPU core on Linux");
+      mm::set_threads(entry, 3);
+      require(entry.at("options").at("threads") == 3, "--threads should win over the catalog");
+      require(!mm::runner_config(h3, h3.precisions.at(tag), "cuda", path).at("models").at(0).at("options").contains("threads"),
+              "MiniMax-H3 on CUDA should keep the runner's own thread count");
+    }
     mm::set_target_platform("", 0);
 #endif
     {
@@ -593,9 +604,86 @@ int main(int argc, char** argv) {
           require(mm::memory_gb(precision, "cpu") == generic_peak, "Z-Image generic CPU memory figure for " + tag);
         }
       }
+      // Each alternate text encoder inherits the platform-selected CPU record and adjusts both peak and minimum.
+      if (platform == "linux-x86_64" || platform == "darwin-arm64") {
+        const auto& base = z_image.precisions.at("bf16");
+        require(mm::with_text_encoder(base, "bf16") == &base, "explicit BF16 text must retain the default");
+        for (const auto& [name, delta] : {std::pair{"q8_0", -3.2}, std::pair{"q4_k", -4.9}}) {
+          const auto* selected = mm::with_text_encoder(base, name);
+          require(selected != nullptr, "alternate text encoder must exist");
+          require(std::abs(mm::memory_gb(*selected, "cpu") - (mm::memory_gb(base, "cpu") + delta)) < 1e-9,
+                  "alternate text must adjust the selected CPU peak");
+          require(std::abs(mm::minimum_memory_gb(*selected, "cpu") -
+                           (mm::minimum_memory_gb(base, "cpu") + delta)) < 1e-9,
+                  "alternate text must adjust the selected CPU minimum");
+          require(selected->memory_by_backend.at("cpu").source == "estimate",
+                  "substituted CPU memory must be an estimate");
+          require(mm::memory_gb(*selected, "metal") == mm::memory_gb(base, "metal") &&
+                      selected->memory_by_backend.at("metal").source == "estimate",
+                  "mapped Metal footprint must remain nonnegative and be estimated");
+          const auto& assets = selected->server_config.at("assets");
+          require(assets.at("text") == assets.at("tokenizer") &&
+                  assets.at("text").get<std::string>().find(std::string("text-encoder-") + name + ".gguf") != std::string::npos,
+                  "selected text and tokenizer assets must agree");
+        }
+      }
       if (platform == "darwin-arm64")
         require(mm::default_precision(z_image, "cpu") == "q8_0",
                 "Z-Image should still default to q8_0 on a Mac's CPU");
+    }
+    // Simulate iPhone manifest entries without opening a device or reading any weights.
+    {
+      mm::override_cpu_platform("ios-arm64");
+      const auto phone = mm::Catalog::load(argv[1]);
+      mm::override_cpu_platform("");
+      const auto& model = find(phone, "z-image-turbo");
+      const auto& q4 = model.precisions.at("q4_k");
+      const auto& q8 = model.precisions.at("q8_0");
+      const auto* q4_text = mm::with_text_encoder(q4, "q4_k");
+      const auto* q8_transformer = mm::with_text_encoder(q8, "q4_k");
+      require(q4_text && q8_transformer, "iPhone cache fixture needs both alternate packs");
+      std::set<std::string> cached(q4_text->files.begin(), q4_text->files.end());
+      require(mm::phone_precision_cached(q4, cached) && !mm::phone_precision_cached(q8, cached),
+              "a complete alternate encoder must mark its own precision cached");
+      require(!mm::phone_precision_cached(mm::Precision{}, cached), "an empty precision is not cached");
+      require(mm::unshared_phone_files(phone, model, q4, cached) ==
+                  std::vector<std::string>(cached.begin(), cached.end()),
+              "removing an alternate-only precision must reclaim the whole unshared pack");
+
+      cached.insert(q8_transformer->files.begin(), q8_transformer->files.end());
+      std::vector<std::string> unique_q4;
+      for (const auto& file : q4_text->files)
+        if (std::ranges::find(q8_transformer->files, file) == q8_transformer->files.end()) unique_q4.push_back(file);
+      require(unique_q4.size() == 1 && mm::phone_precision_cached(q8, cached) &&
+                  mm::unshared_phone_files(phone, model, q4, cached) == unique_q4,
+              "a remaining alternate pack keeps its shared encoder and VAE without the default encoder");
+
+      const auto missing = unique_q4.front();
+      cached.erase(missing);
+      require(!mm::phone_precision_cached(q4, cached) && mm::unshared_phone_files(phone, model, q4, cached).empty(),
+              "partial files of an absent tag must not make it cached or remove a complete pack's files");
+      cached = std::set<std::string>(q4.files.begin(), q4.files.end());
+      cached.insert(q4_text->files.begin(), q4_text->files.end());
+      require(mm::unshared_phone_files(phone, model, q4, cached) ==
+                  std::vector<std::string>(cached.begin(), cached.end()),
+              "one removal plan must include the base and alternate encoder once each");
+    }
+    {
+      const auto root = std::filesystem::temp_directory_path() / "mm_catalog_test_text_encoder_estimate";
+      std::filesystem::create_directories(root);
+      auto manifest = find(catalog, "z-image-turbo").manifest;
+      auto& precision = manifest["precisions"]["q4_k"];
+      precision["memory_gb"] = 2.0;
+      precision["memory_by_backend"]["cpu"]["memory_gb"] = 5.0;
+      precision["memory_by_backend"]["cpu"]["minimum_gb"] = 1.0;
+      std::ofstream(root / "z-image-turbo.json") << manifest.dump();
+      const auto small = mm::Catalog::load(root);
+      std::filesystem::remove_all(root);
+      const auto& low = find(small, "z-image-turbo").precisions.at("q4_k");
+      const auto* selected = mm::with_text_encoder(low, "q4_k");
+      require(selected && selected->memory_gb == 2.0 && mm::memory_gb(*selected, "cpu") == 5.0 &&
+                  mm::minimum_memory_gb(*selected, "cpu") == 1.0,
+              "Keep the original memory figures when the text encoder delta yields an invalid estimate");
     }
     // On a phone, the image models offer the precisions that ran on a 16 GB one, and default to the largest that ran
     // every time. Qwen Turbo's bf16 and f16 peak at more than a 12 GB phone has, so q8_0 stays its default.

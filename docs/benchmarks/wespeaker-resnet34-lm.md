@@ -16,3 +16,4 @@
 | NVIDIA RTX 4090 | 30 s clip, 32-bit | Multimodal.cpp<br>audio.cpp<br>ONNX Runtime<br>PyTorch | **23.1 ms**<br>107 ms<br>45.4 ms<br>28.6 ms | – | – | – |
 | NVIDIA RTX 4090 | 16-bit | Multimodal.cpp<br>PyTorch | **12.3 ms**<br>21.8 ms | **553 MiB**<br>1.15 GiB | **3187**<br>245 | **0.5 s**<br>8.8 s |
 | NVIDIA RTX 4090 | 30 s clip, 16-bit | Multimodal.cpp<br>PyTorch | **22.1 ms**<br>57.9 ms | – | – | – |
+| iPhone 17 Pro | 32-bit | Multimodal.cpp<br>audio.cpp<br>ONNX Runtime | **130 ms**<br>448 ms<br>1.04 s | **82 MiB**<br>112 MiB<br>383 MiB | – | **1.7 s**<br>1.8 s<br>– |

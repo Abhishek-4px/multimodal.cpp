@@ -361,6 +361,39 @@ class RowChecks(unittest.TestCase):
         self.assertEqual(events[:2], ["request", "spin"])  # the idle time is measured on an idle processor
 
 
+    def test_the_load_stops_when_the_request_ends_and_before_the_judge(self):
+        events = []
+        load = mock.Mock(kill=lambda: events.append("stop"))
+        (self.folder / "out").mkdir(exist_ok=True)
+
+        def run(command, device, timeout):
+            events.append("request")
+            (self.folder / "out" / "answer.wav").write_bytes(b"x")
+            return 0, '{"timings": {}}', "", {"wall_s": 1.0}
+
+        package = types.SimpleNamespace(work=self.folder, ffmpeg="ffmpeg", run=run)
+        checker = made_checker(self.folder, {"m": {}}, package)
+
+        def judged(*args):
+            checker.request("m", "q8", "cpu", [], "answer.wav")
+            events.append("judge")
+            return "heard", {"wall_s": 1.0}
+
+        checker.done[("request", "m", "q8", "cpu")] = {"wall_s": 1.0}
+        with mock.patch.object(check.os, "cpu_count", lambda: 1), \
+                mock.patch.object(check.subprocess, "Popen", lambda *args: load):
+            row = quiet(checker.attempt, "busy-cpu", "m", "q8", "cpu", judged)
+        self.assertEqual(row["result"], "PASS", row["detail"])
+        self.assertEqual(events, ["request", "stop", "judge"])
+
+    def test_weights_that_windows_still_holds_do_not_end_the_run(self):
+        held = mock.MagicMock()
+        held.unlink.side_effect = PermissionError(13, "Access is denied")
+        with mock.patch.object(check.time, "sleep", lambda s: None):
+            quiet(check.unlink, held, 3)
+        self.assertEqual(held.unlink.call_count, 3)
+
+
 class LiveSocket(unittest.TestCase):
     def test_a_server_that_stops_reading_does_not_hang_the_run(self):
         listener = socket.socket()
