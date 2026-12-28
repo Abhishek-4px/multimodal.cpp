@@ -178,12 +178,18 @@ RunOptions runner_launch_options(const fs::path& binary, const std::string& runn
 #if defined(_WIN32)
     use_bundled_dlls(binary, result);
 #endif
-    // CPU speech runners get a short OpenMP spin unless the user chose a wait setting. Image and video keep the
+    // CPU speech runners get a short OpenMP wait unless the user chose a wait setting. Image and video keep the
     // default: their threads meet at every step of a long graph, and sleeping there slows generation.
+    [[maybe_unused]] const bool cpu_speech = options.backend == "cpu" && runner != "image" && runner != "video";
 #if defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__)
-    if (options.backend == "cpu" && runner != "image" && runner != "video" && !std::getenv("GOMP_SPINCOUNT") &&
-        !std::getenv("OMP_WAIT_POLICY")) {
+    if (cpu_speech && !std::getenv("GOMP_SPINCOUNT") && !std::getenv("OMP_WAIT_POLICY")) {
         result.environment.emplace("GOMP_SPINCOUNT", "1000");
+    }
+#elif defined(_WIN32)
+    // The runners use LLVM's OpenMP, which reads KMP_BLOCKTIME, and Microsoft's, which reads OMP_WAIT_POLICY.
+    if (cpu_speech && !std::getenv("KMP_BLOCKTIME") && !std::getenv("OMP_WAIT_POLICY")) {
+        result.environment.emplace("KMP_BLOCKTIME", "0");
+        result.environment.emplace("OMP_WAIT_POLICY", "PASSIVE");
     }
 #endif
     result.environment["ED_LTX_STUCK_EXIT"] = std::to_string(runner_stuck_exit);
