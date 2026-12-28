@@ -34,6 +34,7 @@ progress::-webkit-progress-bar{background:var(--press)}
 progress::-webkit-progress-value{background:var(--act)}
 progress::-moz-progress-bar{background:var(--act)}
 .card{border:1px solid var(--line);border-radius:14px;background:var(--card);box-shadow:var(--lift)}
+#results{overflow:clip}
 
 /* sidebar */
 nav{grid-area:1/1/3;display:flex;flex-direction:column;gap:2px;padding:14px 12px 12px;overflow-y:auto;border-right:1px solid var(--line);background:var(--bg)}
