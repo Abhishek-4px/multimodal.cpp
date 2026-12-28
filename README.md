@@ -31,7 +31,7 @@
 
 ---
 
-Multimodal.cpp is an open-source C++ engine by KittenML that runs text-to-speech, speech-to-text, image generation and video generation models locally. Use it from the command line or as an OpenAI-compatible API server, on CPUs, NVIDIA and AMD GPUs, Apple silicon, Android and iPhone. No Python needed.
+Multimodal.cpp is an open-source C++ engine by KittenML that runs text-to-speech, speech-to-text, image generation and video generation models locally. Use it from the command line or as an OpenAI-compatible API server, on CPUs, NVIDIA and AMD GPUs, Apple silicon, Android and iPhone. No Python needed, except for Mithi's text frontend on desktop.
 
 ## Features
 
