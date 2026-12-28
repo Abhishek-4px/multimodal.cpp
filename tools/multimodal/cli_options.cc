@@ -681,7 +681,7 @@ CliOptions parse_cli(int argc, char** argv) {
     else if (!literal && (run || listen || serve) && arg == "--threads") {
       options.threads = number(next(), arg, 1, std::numeric_limits<int>::max());
     } else if (!literal && run && arg == "--in") options.inputs.push_back(assignment(next(), arg));
-    else if (!literal && (run || listen) && arg == "--set") options.params.push_back(assignment(next(), arg));
+    else if (!literal && (run || listen || serve) && arg == "--set") options.params.push_back(assignment(next(), arg));
     else if (!literal && listen && arg == "--mic") options.mic = next();
     else if (!literal && listen && arg == "--list-mics") options.list_mics = true;
     else if (!literal && (run || listen) && (arg == "--seed" || arg == "--steps" || arg == "--size" ||

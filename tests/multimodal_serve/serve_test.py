@@ -54,6 +54,8 @@ def write_manifests(catalog):
             params["voice"] = {"type": "enum", "values": ["lee", "mia"], "server": "voice"}
             params["ref_text"] = {"type": "string", "server": "reference_text"}
             inputs["ref_audio"] = {"types": ["wav"], "tasks": ["clone"]}
+        if kind == "transcription":
+            params["lanes"] = {"type": "int", "min": 1, "max": 8, "server": "lanes", "load": True}
         if kind == "video":
             inputs.update({
                 "image": {"types": ["png"], "tasks": ["i2v", "flf2v", "a2v"], "required_on": ["i2v", "flf2v"]},
@@ -1686,6 +1688,59 @@ def load_option(router):
     print("A model is loaded as the request wants it that starts its runner")
 
 
+def live_lanes(router, lanes):
+    """The answer to a live session that asks for this `lanes`, when it is refused before the upgrade."""
+    return router.send("GET", f"{ASR}/stream?model=whisper&lanes={lanes}", headers={
+        "Upgrade": "websocket", "Connection": "Upgrade",
+        "Sec-WebSocket-Key": "c2VydmUtdGVzdC1rZXkhIQ==", "Sec-WebSocket-Version": "13"})
+
+
+def recording(router, lanes=None):
+    """A transcription upload, with the load setting `lanes` as this text."""
+    field = lambda name, value: b'--serve-test\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (name, value)
+    form = field(b"model", b"whisper") + (b"" if lanes is None else field(b"lanes", lanes))
+    form += b'--serve-test\r\nContent-Disposition: form-data; name="file"; filename="a.wav"\r\n\r\nRIFF\r\n--serve-test--\r\n'
+    return router.request(ASR, form, "multipart/form-data; boundary=serve-test")
+
+
+def loaded_as(router, options, how):
+    """The options of the transcription runner; then it is unloaded, so that the next request starts one."""
+    assert runner_options(router, "whisper") == options, (how, runner_options(router, "whisper"))
+    eventually(lambda: expect_ok(router.request("/v1/models/unload", {"model": "whisper"}))["unloaded"], "still in use")
+
+
+def recording_load_option(router):
+    expect_ok(recording(router, b"3"))
+    loaded_as(router, {"lanes": 3}, "upload")
+    with ws_connect(router, f"{ASR}/stream?model=whisper&lanes=2") as (conn, stream):
+        ws_frame(stream)
+    loaded_as(router, {"lanes": 2}, "live stream")
+    expect_ok(router.request("/v1/generate", {"model": "whisper", "inputs": {"audio": "UklGRg=="}, "params": {"lanes": 4}}))
+    loaded_as(router, {"lanes": 4}, "generate")
+    expect_ok(router.request("/v1/generate", {"model": "whisper", "inputs": {"audio": "UklGRg=="}}))
+    loaded_as(router, None, "no setting")
+    # The catalog's range holds on every route.
+    for refused in (recording(router, b"9"), live_lanes(router, 9),
+                    router.request("/v1/generate", {"model": "whisper", "inputs": {"audio": "UklGRg=="}, "params": {"lanes": 9}})):
+        assert "out of range (1-8)" in expect_error(refused, 400)["message"], refused
+    print("A transcription model is loaded as the request wants it that starts its runner")
+
+
+def serve_set(router):
+    expect_ok(recording(router))
+    loaded_as(router, {"lanes": 5}, "serve --set")
+    expect_ok(recording(router, b"3"))
+    loaded_as(router, {"lanes": 3}, "the request wins")
+    expect_ok(router.request(IMAGES, {"model": "flux", "prompt": "kite"}))
+    assert runner_options(router, "flux") == {"pack_weights": "on"}, runner_options(router, "flux")
+    for setting, message in (("voice=lee", "no served model has the load setting 'voice'"),
+                             ("lanes=9", "out of range (1-8)"), ("lanes=many", "must be an integer")):
+        result = subprocess.run([str(router.cli), "serve", "--port", str(router.port), "--set", setting],
+                                capture_output=True, text=True, timeout=20, **router.start)
+        assert result.returncode == 1 and message in result.stderr, (setting, result)
+    print("`serve --set` gives a model its load settings, and a request's own win")
+
+
 def share_device_budget(router):
     speech(router)
     assert told_shared(router, VOICE) == [True], "a runner may hold more than --max-memory"
@@ -2079,6 +2134,10 @@ def deep_json(router):
             ws_frame(stream)
             ws_send(conn, 1, deep(levels, type="speech.create", input="hi", model=VOICE))
             assert json.loads(ws_frame(stream)[1])["type"] == kind, levels
+    # A load setting in a form or a query is text that is read the same way.
+    for levels in (65, 200000):
+        assert "must be an integer" in expect_error(recording(router, b"[" * levels + b"]" * levels), 400)["message"], levels
+    assert "must be an integer" in expect_error(live_lanes(router, "%5B" * 65 + "%5D" * 65), 400)["message"]
     print("JSON of more than 64 levels is refused like invalid JSON")
 
 
@@ -2805,6 +2864,8 @@ def main():
         "generic_text_encoder": (generic_text_encoder, [], {"text_encoder": True}),
         "server_text_encoder": (server_text_encoder, ["--text-encoder", "q4_k"], {"text_encoder": True, "mirror": True}),
         "load_option": (load_option, [], h3),
+        "recording_load_option": (recording_load_option, [], {}),
+        "serve_set": (serve_set, ["--set", "lanes=5", "--set", "pack_weights=on"], {}),
         "h3_budget": (lambda router: h3_budget(router, {"offload": "auto"}), [], h3),
         "h3_budget_given": (lambda router: h3_budget(router, {"offload": {"device_budget_mib": 14336}}), ["--max-memory", "14GiB"], h3),
         "h3_budget_all": (lambda router: h3_budget(router, {"offload": {"device_budget_mib": 14336}, "resident_denoising_layers": 50}),
