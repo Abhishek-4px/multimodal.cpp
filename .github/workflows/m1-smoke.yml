@@ -12,6 +12,8 @@ permissions:
 
 env:
   RELEASE_RUN_ID: "52237796108"
+  # An already published package, given the same requests: tells a runner limit from a new fault.
+  CONTROL_TAG: v0.1.5
 
 jobs:
   m1:
@@ -41,9 +43,25 @@ jobs:
           mkdir ../pkg
           tar -xzf multimodal-*-macos-arm64-metal.tar.gz -C ../pkg
           ../pkg/bin/multimodal --version
+          gh release download "$CONTROL_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/control-dist" \
+            --pattern "multimodal-$CONTROL_TAG-macos-arm64-metal.tar.gz" --pattern SHA256SUMS
+          cd "$RUNNER_TEMP/control-dist"
+          grep 'macos-arm64-metal.tar.gz' SHA256SUMS | shasum -a 256 -c -
+          mkdir ../pkg-control
+          tar -xzf multimodal-*-macos-arm64-metal.tar.gz -C ../pkg-control
+          ../pkg-control/bin/multimodal --version
       - name: Real requests on CPU and Metal
         run: |
           python3 tools/check_release.py "$RUNNER_TEMP/pkg/bin/multimodal" --work "$RUNNER_TEMP/check" \
+            --device cpu --device metal --default-precision-only --cases request --timeout 1200 \
+            --models kokoro,omnivoice,parakeet,whisper-turbo,kitten-tts-nano-0.8,kitten-tts-2-nano
+      - name: "Control: the same requests and recordings with the published package"
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/control/home"
+          cp -R "$RUNNER_TEMP/check/fixtures" "$RUNNER_TEMP/control/" || true
+          ln -s "$RUNNER_TEMP/check/home/models" "$RUNNER_TEMP/control/home/models"
+          python3 tools/check_release.py "$RUNNER_TEMP/pkg-control/bin/multimodal" --work "$RUNNER_TEMP/control" \
             --device cpu --device metal --default-precision-only --cases request --timeout 1200 \
             --models kokoro,omnivoice,parakeet,whisper-turbo,kitten-tts-nano-0.8,kitten-tts-2-nano
       - name: KittenTTS on Metal (the catalog lists CPU and CUDA only; record what the package says)
@@ -52,9 +70,11 @@ jobs:
           MULTIMODAL_HOME: ${{ runner.temp }}/check/home
         run: |
           TIMEFORMAT='took %R s'
-          for model in kitten-tts-nano-0.8 kitten-tts-2-nano; do
-            echo "== $model on metal"
-            time "$RUNNER_TEMP/pkg/bin/multimodal" run "$model" "The weather is nice today." --device metal -o "$RUNNER_TEMP/$model.wav" || echo "exit $?"
+          for package in pkg pkg-control; do
+            for model in kitten-tts-nano-0.8 kitten-tts-2-nano; do
+              echo "== $package: $model on metal"
+              time "$RUNNER_TEMP/$package/bin/multimodal" run "$model" "The weather is nice today." --device metal -o "$RUNNER_TEMP/$model.wav" || echo "exit $?"
+            done
           done
       - name: Count instructions an M1 lacks (information only, code may be picked at run time)
         if: always()
@@ -80,14 +100,17 @@ jobs:
       - name: Report and crash evidence
         if: always()
         run: |
-          cd "$RUNNER_TEMP/check"
-          cat report.md results.jsonl
-          echo "== logs of crashed runners, without backtrace frames"
-          for log in home/logs/*.log; do
-            grep -qE 'libsystem_|dyld +0x' "$log" || continue
-            echo "--- $log"
-            grep -E 'ggml_metal_device_init|rror|ssert|bort|not supported|unsupported|failed' "$log" | head -40
-            grep -vE '0x[0-9a-f]{16}' "$log" | tail -15
+          for work in check control; do
+            echo "################ $work"
+            cd "$RUNNER_TEMP/$work" || continue
+            cat report.md
+            echo "== logs of crashed runners, without backtrace frames"
+            for log in home/logs/*.log; do
+              grep -qE 'libsystem_|dyld +0x' "$log" || continue
+              echo "--- $log"
+              grep -E 'ggml_metal_device_init|rror|ssert|bort|not supported|unsupported|failed' "$log" | head -40
+              grep -vE '0x[0-9a-f]{16}' "$log" | tail -15
+            done
           done
           echo "== crash reports"
           for report in "$HOME"/Library/Logs/DiagnosticReports/*.ips; do
@@ -99,5 +122,5 @@ jobs:
           print([f.get("symbol") for f in d["threads"][d["faultingThread"]]["frames"]][:14])' "$report"
           done
           echo "== illegal-instruction traces"
-          grep -rniE "illegal instruction|sigill|EXC_BAD_INSTRUCTION" . "$HOME/Library/Logs/DiagnosticReports" \
+          grep -rniE "illegal instruction|sigill|EXC_BAD_INSTRUCTION" "$RUNNER_TEMP/check" "$RUNNER_TEMP/control" "$HOME/Library/Logs/DiagnosticReports" \
             --include='*.log' --include='*.ips' --include='*.jsonl' || echo "none found"
