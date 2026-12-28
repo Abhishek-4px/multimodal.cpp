@@ -9,9 +9,20 @@
 
 #include <atomic>
 #include <stdexcept>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 namespace vc {
 namespace {
+
+// Picture buffers are tens of MB. glibc raises its own thresholds to fit them and then keeps freed ones in each thread's
+// arena, so peak memory grows with use. Fixing the mmap threshold, at glibc's ceiling, stops that. Process-wide.
+void return_freed_memory() {
+#ifdef __GLIBC__
+  mallopt(M_MMAP_THRESHOLD, 32 << 20);
+#endif
+}
 
 Error invalid(std::string field, std::string detail) {
   return Error::make(MM_ERR_INVALID_REQUEST, 400, "invalid_upscale_request", std::move(detail), std::move(field));
@@ -28,6 +39,7 @@ class RealEsrganBackend final : public Backend {
     defaults_.update(config.value("defaults", json::object()));
     if (!model_.denoises()) defaults_.erase("denoise_strength");
     if (auto error = validate(defaults_)) throw std::invalid_argument(error.message);
+    return_freed_memory();
     queue_.start();
   }
 
