@@ -367,11 +367,11 @@ Model::Model(const std::filesystem::path& pack, int threads, ggml_backend_t back
     }
     ggml_backend_buffer_set_usage(weights_buffer_, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
 
+    const char* backend_name = ggml_backend_reg_name(ggml_backend_dev_backend_reg(device));
+    const bool cuda = std::strcmp(backend_name, "CUDA") == 0;
     // CUDA only: the kernels that give reproducible products are in a CUDA patch.
-    const bool cuda = std::strcmp(ggml_backend_reg_name(ggml_backend_dev_backend_reg(device)), "CUDA") == 0;
     exact_ = ggml_is_quantized(w_->linear.w->type) && cuda;
-    // shortcut: ROCm shares the code and keeps the copies until the views are measured there.
-    in_place_ = cuda;
+    in_place_ = cuda || std::strcmp(backend_name, "ROCm") == 0;
 
     derived_.context = new_context(1);
     w_->prompt1 = ggml_new_tensor_2d(derived_.context, prompt1->type, kDim, kPromptHidden);
@@ -535,8 +535,8 @@ void Model::build_encoder(int streams, int chunk, int chunks) {
   e->fresh = input(ggml_new_tensor_2d(c, GGML_TYPE_F32, 1, streams));
   e->prompt = input(ggml_new_tensor_3d(c, GGML_TYPE_F32, kPromptHidden, 1, streams));
 
-  // On CUDA the attention windows are read in place. Elsewhere they are copied out, row by row: this is which row of
-  // the [history, block] sequence each window position reads, for every chunk, head and stream.
+  // On CUDA and ROCm the attention windows are read in place. Elsewhere they are copied out, row by row: this is which
+  // row of the [history, block] sequence each window position reads, for every chunk, head and stream.
   if (!in_place_) {
     e->constants.context = new_context(1);
     e->windows = ggml_new_tensor_1d(e->constants.context, GGML_TYPE_I32, window * chunks * rows);
@@ -564,7 +564,8 @@ void Model::build_encoder(int streams, int chunk, int chunks) {
   const auto flat = [&](ggml_tensor* t, int64_t n0) { return ggml_reshape_2d(c, t, n0, ggml_nelements(t) / n0); };
   // [n0, n1, chunks, rows] windows of t = [.., .., heads, streams], one every step bytes along a row. Neighbours overlap,
   // and ggml_view refuses that (it sizes a view as if packed), so the last two sizes are set afterwards. ggml's CUDA
-  // matmul kernels (cuBLAS batched GEMM, or the matrix-vector one) take each window with its own pointer and stride.
+  // and ROCm matmul kernels (batched BLAS GEMM, or the matrix-vector one) take each window with its own pointer and
+  // stride.
   const auto overlapping = [&](ggml_tensor* t, int64_t n0, int64_t n1, size_t step) {
     auto* view = ggml_view_4d(c, t, n0, n1, 1, 1, t->nb[1], step, t->nb[2], 0);
     view->ne[2] = chunks;
