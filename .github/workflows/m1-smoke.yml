@@ -67,14 +67,37 @@ jobs:
           find . -type f | while read -r file; do
             file -b "$file" | grep -q Mach-O || continue
             echo "$(otool -tvV "$file" | grep -cE "$pattern" || true) $file"
-          done | sort -rn
+          done | sort -rn | tee "$RUNNER_TEMP/counts.txt"
+          # Which instructions, in which functions, once per distinct binary.
+          awk '$1 > 0 {print $2}' "$RUNNER_TEMP/counts.txt" | xargs shasum | sort -u -k1,1 | while read -r _ file; do
+            echo "== $file"
+            otool -tvV "$file" > "$RUNNER_TEMP/asm.txt"
+            awk '{print $2}' "$RUNNER_TEMP/asm.txt" | grep -E '^(smmla|ummla|usmmla|usdot|sudot|bfdot|bfmmla|bfmlal[bt]|bfcvtn?2?)([.]|$)' | cut -d. -f1 | sort | uniq -c
+            awk '/^[^0-9[:space:]].*:$/ {symbol = $0; next}
+                 $2 ~ /^(smmla|ummla|usmmla|usdot|sudot|bfdot|bfmmla|bfmlal[bt]|bfcvtn?2?)([.]|$)/ {split($2, m, "."); count[m[1] " " symbol]++}
+                 END {for (k in count) print count[k], k}' "$RUNNER_TEMP/asm.txt" | sort -rn | head -15 | c++filt
+          done
       - name: Report and crash evidence
         if: always()
         run: |
           cd "$RUNNER_TEMP/check"
           cat report.md results.jsonl
+          echo "== logs of crashed runners, without backtrace frames"
+          for log in home/logs/*.log; do
+            grep -qE 'libsystem_|dyld +0x' "$log" || continue
+            echo "--- $log"
+            grep -E 'ggml_metal_device_init|rror|ssert|bort|not supported|unsupported|failed' "$log" | head -40
+            grep -vE '0x[0-9a-f]{16}' "$log" | tail -15
+          done
           echo "== crash reports"
-          ls "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports 2>/dev/null || true
+          for report in "$HOME"/Library/Logs/DiagnosticReports/*.ips; do
+            [ -e "$report" ] || continue
+            echo "--- ${report##*/}"
+            python3 -c 'import json, sys
+          d = json.loads(open(sys.argv[1]).read().split("\n", 1)[1])
+          print(d.get("exception"), d.get("asi"))
+          print([f.get("symbol") for f in d["threads"][d["faultingThread"]]["frames"]][:14])' "$report"
+          done
           echo "== illegal-instruction traces"
           grep -rniE "illegal instruction|sigill|EXC_BAD_INSTRUCTION" . "$HOME/Library/Logs/DiagnosticReports" \
             --include='*.log' --include='*.ips' --include='*.jsonl' || echo "none found"
