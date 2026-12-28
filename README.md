@@ -250,3 +250,13 @@ See the [HTTP API reference](docs/server.md) for every route, field and streamin
 Multimodal.cpp builds on these projects. See [NOTICE](NOTICE) and [Licences](docs/licences.md) for their licences.
 
 [ggml](https://github.com/ggml-org/ggml) · [llama.cpp](https://github.com/ggml-org/llama.cpp) · [whisper.cpp](https://github.com/ggml-org/whisper.cpp) · [audio.cpp](https://github.com/0xShug0/audio.cpp) · [edge-dit.cpp](https://github.com/THU-MIG/edge-dit.cpp) · [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) · [speech.cpp](https://github.com/nyosegawa/speech.cpp) · [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) · [kitten-inference](https://github.com/KittenML/kitten-inference) · [ONNX Runtime](https://github.com/microsoft/onnxruntime) · [eSpeak NG](https://github.com/espeak-ng/espeak-ng) · [FFmpeg](https://ffmpeg.org) · [go-ios](https://github.com/danielpaulus/go-ios)
+
+## Star History
+
+<a href="https://www.star-history.com/?repos=kittenml%2Fmultimodal.cpp&type=date&legend=top-left">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=kittenml/multimodal.cpp&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=kittenml/multimodal.cpp&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=kittenml/multimodal.cpp&type=date&legend=top-left" />
+ </picture>
+</a>
