@@ -437,3 +437,4 @@ header{padding:0 10px;gap:8px}
 }
 @media(max-width:480px){#c-voice .glyph{display:none}#bar{gap:6px}#bar>.chip,#bar .get{padding-inline:10px}#bar .get kbd{display:none}}
 @media(max-width:360px){#bar{flex-wrap:wrap}}
+@media(min-width:861px) and (max-width:1050px){#bar{flex-wrap:wrap}}
