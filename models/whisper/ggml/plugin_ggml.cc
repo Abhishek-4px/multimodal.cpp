@@ -394,10 +394,10 @@ Context open_model(const ModelSource& load, const Options& options, std::shared_
     if (!device) throw std::runtime_error("whisper.cpp could not find " + name);
 #ifdef WHISPER_HAS_ENCODER_FLASH  // whisper.cpp built with tools/whisper_encoder_flash.patch
     // The decoder keeps its explicit attention, so the same context still aligns words.
-    // shortcut: on only for the chip generation timed (M6). M1-M4 run another Metal kernel and M5 was not timed; add a
-    // chip here once it is.
+    // shortcut: on only for the chip timed (the base M6, not Pro or Max). M1-M4 run another Metal kernel and M5 was not
+    // timed; add a chip here once it is.
     config.encoder_flash_attn = load.device_kind == MM_DEVICE_METAL && options.encoder_flash &&
-                                std::string_view(ggml_backend_dev_description(device)).starts_with("Apple M6");
+                                std::string_view(ggml_backend_dev_description(device)) == "Apple M6";
 #endif
   }
   Context context(nullptr, whisper_free);
