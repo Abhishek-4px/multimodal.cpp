@@ -98,6 +98,7 @@ main>section{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .ph{display:flex;align-items:center;gap:10px;min-height:54px;margin:0 -18px;padding:8px 18px;border-bottom:1px solid var(--line)}
 .ph h2{margin-right:auto}
 #output>.ph{display:none}
+.io #output{padding-bottom:14px}
 .io #output>.ph{display:flex}
 #left>.ph+*{margin-top:4px}
 #settings summary{display:flex;align-items:center;gap:9px;min-height:54px;font-weight:700;cursor:pointer;list-style:none}
@@ -115,7 +116,9 @@ main>section{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .io .box:focus-within #text{outline:2px solid var(--ink);outline-offset:2px}
 .play #text:focus-visible{box-shadow:0 1px 0 var(--ink)}
 #text::placeholder,input::placeholder{color:var(--dim)}
-#bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:auto -18px -16px;padding:12px 18px;border-top:1px solid var(--line)}
+#bar{display:flex;align-items:center;gap:8px;margin:auto -18px -16px;padding:12px 18px;border-top:1px solid var(--line)}
+#bar:has(.load,#queue-speech){flex-wrap:wrap}
+#bar>:not(#c-model){flex:none}
 #bar:empty{display:none}
 #bar .end{margin-left:auto}
 #bar>.chip{min-height:40px;border:1px solid var(--edge);background:var(--card);box-shadow:var(--lift)}
@@ -402,7 +405,7 @@ header{padding:0 10px;gap:8px}
 .studio,.studio.io{display:flex;flex-direction:column}
 #left{order:1;padding:0 14px 14px}
 #output{order:2;padding:0 14px}
-#settings{order:3;padding:0 14px;border-left:0;border-top:1px solid var(--line);border-radius:0 0 13px 13px}
+.play #settings{order:3;padding:0 14px;border-left:0;border-top:1px solid var(--line);border-radius:0 0 13px 13px}
 .io #left{border-right:0;border-bottom:1px solid var(--line)}
 .io #output{order:3}
 .ph,#output>.ph{margin:0 -14px;padding-inline:14px}
@@ -420,5 +423,6 @@ header{padding:0 10px;gap:8px}
 #player{gap:0 10px}
 #player:not(.seen){grid-template-columns:auto minmax(0,1fr) auto auto}#speed{height:44px}#player .volume{display:none}#player:not(.seen) .tools{grid-column:1/-1;grid-row:auto;justify-content:space-around}#player p{display:none}#player.seen p{display:block;white-space:normal}.wave{height:36px}.tools button:not(.chip){width:44px;min-height:44px}
 #menu{left:12px!important;width:auto!important;right:12px}#note{bottom:180px}
+.find input{flex-basis:100%;margin:0}
 .rows li{grid-template-columns:36px minmax(0,1fr) auto;padding-inline:14px}.rows .picks{grid-column:2/-1}.rows select{width:100%;height:44px}.acts{grid-column:2/-1;grid-row:auto;justify-content:start;min-width:0}.acts button{min-height:44px}.rows .problem{grid-column:1/-1}
 }
