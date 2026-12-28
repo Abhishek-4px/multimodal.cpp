@@ -196,11 +196,15 @@ struct Graph {
   std::deque<sr::CpuConv> convs;
   std::deque<sr::CpuEmit> emits;
 
-  Graph(bool cpu, ggml_type type, size_t nodes)
-      : cpu(cpu), type(type),
-        context(ggml_init({ggml_tensor_overhead() * nodes * 2 + ggml_graph_overhead_custom(nodes, false), nullptr, true}),
-                &ggml_free),
-        graph(ggml_new_graph_custom(context.get(), nodes, false)) {}
+  // The graph is built in `memory`, so that its nodes have the same addresses from one graph to the next. ggml-cuda keeps a
+  // captured CUDA graph for each first node it has seen in the last 10 s: graphs at changing addresses, as tiles gave, held
+  // hundreds of MB of them on the card and in the host.
+  Graph(bool cpu, ggml_type type, size_t nodes, std::vector<uint8_t>& memory)
+      : cpu(cpu), type(type), context(nullptr, &ggml_free), graph(nullptr) {
+    memory.resize(std::max(memory.size(), ggml_tensor_overhead() * nodes * 2 + ggml_graph_overhead_custom(nodes, false)));
+    context.reset(ggml_init({memory.size(), memory.data(), true}));
+    graph = ggml_new_graph_custom(context.get(), nodes, false);
+  }
 
   int width(const ggml_tensor* t) const { return int(t->ne[1]); }
   int height(const ggml_tensor* t) const { return int(t->ne[2]); }
@@ -332,6 +336,7 @@ struct RealEsrgan::Impl {
   }
 
   std::vector<uint8_t> staging;  // for outputs that are part of a row of the target
+  std::vector<uint8_t> graph_memory;  // where each graph is built (see Graph)
 
   // An output that fills whole rows goes straight into the target: a buffer of its own for each output costs more, in
   // page faults and a second copy, than the small model's whole read-back from the GPU.
@@ -351,7 +356,7 @@ struct RealEsrgan::Impl {
   void forward(const std::vector<float>& image, int width, int height, int channels, const Window& window, ggml_type element,
                const Target& target) {
     const size_t nodes = 4096 + size_t(height) / kStrip * 16;
-    Graph g(cpu, net.type == GGML_TYPE_F16 && !cpu ? GGML_TYPE_F16 : GGML_TYPE_F32, nodes);
+    Graph g(cpu, net.type == GGML_TYPE_F16 && !cpu ? GGML_TYPE_F16 : GGML_TYPE_F32, nodes, graph_memory);
     const auto& w = weights->convs;
     auto [host, x] = g.input(channels, width, height);
     std::vector<std::pair<ggml_tensor*, std::pair<int, int>>> results;  // emit node, its place in the window
