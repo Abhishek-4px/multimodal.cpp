@@ -47,7 +47,7 @@ Open a model for its chart and exact numbers on every device.
 
 | Model | NVIDIA | AMD | CPU | Mac | Phones |
 |---|---|---|---|---|---|
-| [WeSpeaker ResNet34-LM](benchmarks/wespeaker-resnet34-lm.md) | RTX 4090 | – | EPYC 9V74 | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro |
+| [WeSpeaker ResNet34-LM](benchmarks/wespeaker-resnet34-lm.md) | RTX 4090 | RX 7900 XTX | EPYC 9V74 | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro |
 
 ### Diarization
 
