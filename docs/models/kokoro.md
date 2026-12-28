@@ -1,4 +1,4 @@
-# Kokoro
+# Kokoro text-to-speech
 
 ## Run it
 

@@ -1,4 +1,4 @@
-# Chatterbox Turbo
+# Chatterbox Turbo text-to-speech
 
 ## Run it
 

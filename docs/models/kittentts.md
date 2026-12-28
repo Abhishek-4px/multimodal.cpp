@@ -1,4 +1,4 @@
-# KittenTTS
+# KittenTTS text-to-speech
 
 ## Run it
 

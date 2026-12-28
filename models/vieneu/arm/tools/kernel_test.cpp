@@ -2,10 +2,14 @@
 // bf16 GEMM / GEMV: bit-exact vs a scalar std::fma reference in the same k order.
 // SDOT int8 GEMM + zero-point correction: exact vs the int32 sum((q - zp) * w) of ONNX MatMulInteger.
 // attention: within 2e-6 relative of a scalar reference (exp polynomial differs from libm).
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
+#include <thread>
 #include <vector>
 
 #include "../../../../kernels/cpu/vieneu/vn_kernels_neon.h"
@@ -17,6 +21,7 @@ void Pool::pin_self(int) const {}
 static float bf(uint16_t v) { uint32_t u = (uint32_t)v << 16; float f; memcpy(&f, &u, 4); return f; }
 
 int main() {
+  setenv("VCVN_SPIN_US", "200", 0);  // the busy pool test below takes minutes with Linux's 2 ms spin
   std::mt19937 rng(1234);
   std::normal_distribution<float> nd(0.f, 1.f);
   int bad = 0;
@@ -24,6 +29,26 @@ int main() {
   for (int i = 0; i < 2000; ++i) {
     vn::Pool pool(std::vector<int>(4, -1));
     pool.run([](int, int) {});
+  }
+  // ---- pool: jobs that leave workers out, then take them back, run once per thread. Several pools at once, so that
+  // workers are preempted between seeing a job and reading its thread count (that race hangs here or miscounts) ----
+  {
+    std::atomic<int> wrong{0};
+    std::vector<std::thread> callers;
+    for (unsigned p = 0; p < std::max(2u, std::thread::hardware_concurrency() / 2); ++p)
+      callers.emplace_back([&] {
+        vn::Pool pool(std::vector<int>(8, -1));
+        std::atomic<int> hits{0};
+        for (int i = 0; i < 20000; ++i) {
+          const int na = i & 1 ? 8 : 2;
+          hits.store(0);
+          pool.run([&](int, int) { hits.fetch_add(1); }, na);
+          wrong += hits.load() != na;
+        }
+      });
+    for (auto& c : callers) c.join();
+    printf("pool jobs with a wrong run count: %d\n", wrong.load());
+    bad += wrong != 0;
   }
   // ---- bf16 panels ----
   for (int M : {1, 2, 3, 6, 7, 13}) {
