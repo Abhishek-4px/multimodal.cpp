@@ -42,7 +42,7 @@
       "memory_gb_source": "estimate",
       "memory_by_backend": {
         "cpu": {"memory_gb": 4.4, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 4.4},
-        "cuda": {"memory_gb": 5.8, "minimum_gb": 3.6, "memory_gb_source": "measured"},
+        "cuda": {"memory_gb": 7.8, "minimum_gb": 3.6, "memory_gb_source": "measured"},
         "cuda-windows": {"memory_gb": 5.05, "minimum_gb": 3.6, "memory_gb_source": "measured"},
         "rocm": {"memory_gb": 4.85, "minimum_gb": 3.45, "memory_gb_source": "measured"}
       },
@@ -68,7 +68,7 @@
       "memory_gb": 0,
       "memory_by_backend": {
         "cpu": {"memory_gb": 2.7, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 2.7},
-        "cuda": {"memory_gb": 5.1, "minimum_gb": 2.49, "memory_gb_source": "measured"},
+        "cuda": {"memory_gb": 6.7, "minimum_gb": 2.49, "memory_gb_source": "measured"},
         "cuda-windows": {"memory_gb": 4.13, "minimum_gb": 2.49, "memory_gb_source": "measured"},
         "rocm": {"memory_gb": 3.69, "minimum_gb": 2.33, "memory_gb_source": "measured"}
       },
@@ -113,7 +113,7 @@
       "memory_gb_source": "estimate",
       "memory_by_backend": {
         "cpu": {"memory_gb": 1.9, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 1.9},
-        "cuda": {"memory_gb": 5.9, "minimum_gb": 1.97, "memory_gb_source": "measured"},
+        "cuda": {"memory_gb": 6.3, "minimum_gb": 1.97, "memory_gb_source": "measured"},
         "cuda-windows": {"memory_gb": 3.95, "minimum_gb": 1.97, "memory_gb_source": "measured"},
         "rocm": {"memory_gb": 3.67, "minimum_gb": 1.82, "memory_gb_source": "measured"}
       },
