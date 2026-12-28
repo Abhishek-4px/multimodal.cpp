@@ -178,9 +178,11 @@ RunOptions runner_launch_options(const fs::path& binary, const std::string& runn
 #if defined(_WIN32)
     use_bundled_dlls(binary, result);
 #endif
-    // CPU runners get a short OpenMP spin unless the user chose a wait setting.
+    // CPU speech runners get a short OpenMP spin unless the user chose a wait setting. Image and video keep the
+    // default: their threads meet at every step of a long graph, and sleeping there slows generation.
 #if defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__)
-    if (options.backend == "cpu" && !std::getenv("GOMP_SPINCOUNT") && !std::getenv("OMP_WAIT_POLICY")) {
+    if (options.backend == "cpu" && runner != "image" && runner != "video" && !std::getenv("GOMP_SPINCOUNT") &&
+        !std::getenv("OMP_WAIT_POLICY")) {
         result.environment.emplace("GOMP_SPINCOUNT", "1000");
     }
 #endif
