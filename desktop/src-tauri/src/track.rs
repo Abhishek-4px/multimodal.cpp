@@ -1,9 +1,8 @@
 //! Anonymous usage statistics of the desktop app, sent to PostHog: app opened, engine installed, model downloaded,
-//! requests (route, model, status, duration) and coarse hardware. Never prompts, sound, pictures, text, file names,
-//! paths or user names: whatever a request could name is checked against a fixed list before it is sent.
+//! requests (route, model, status, duration) and coarse hardware. Only what the person does in the app: see stats.js.
+//! Never prompts, sound, pictures, text, file names, paths or user names: whatever a request could name is checked
+//! against a fixed list before it is sent.
 
-use std::collections::HashSet;
-use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
@@ -40,6 +39,13 @@ impl Settings {
         };
         settings.save();
         settings
+    }
+
+    /// The first-run notice is answered. Statistics already turned off in the menu stay off.
+    pub fn answer(&mut self, allow: bool) {
+        self.notice_seen = true;
+        self.telemetry &= allow;
+        self.save();
     }
 
     pub fn save(&self) {
@@ -156,7 +162,7 @@ fn model<'a>(catalog: &Value, name: &'a str) -> &'a str {
     }
 }
 
-/// The event for one entry of GET /v1/requests. Its `error` text is never read: it can quote paths.
+/// The event for one request the page made. Nothing else of it is read.
 fn request(entry: &Value, catalog: &Value) -> Value {
     json!({
         "route": entry["path"].as_str().map(route),
@@ -166,71 +172,20 @@ fn request(entry: &Value, catalog: &Value) -> Value {
     })
 }
 
-/// The entries of GET /v1/requests that the last look did not have, made since `since_ms`.
-fn fresh<'a>(seen: &mut HashSet<String>, reply: &'a Value, since_ms: u64) -> Vec<&'a Value> {
-    let Some(list) = reply["data"].as_array() else { return Vec::new() };
-    let key = |entry: &Value| format!("{} {} {}", entry["time"], entry["path"], entry["ms"]);
-    let new = list
-        .iter()
-        .filter(|entry| entry["time"].as_u64().is_some_and(|time| time >= since_ms) && !seen.contains(&key(entry)))
-        .collect();
-    *seen = list.iter().map(key).collect();
-    new
-}
+/// Asks the server's page for what stats.js has noted since the last time.
+pub const MADE: &str = "JSON.stringify(window.multimodalMade?.() ?? [])";
 
-/// The model of an event of GET /v1/events that ends a download seen running.
-fn downloaded(active: &mut HashSet<String>, event: &Value) -> Option<String> {
-    if event["type"] != "pull" {
-        return None;
-    }
-    let model = event["model"].as_str()?.to_string();
-    match event["state"].as_str()? {
-        "queued" | "downloading" | "cancelling" => {
-            active.insert(model);
-            None
+/// Sends what the person did on the server's page. `reply` is the answer to `MADE`: a JSON string holding a list.
+pub fn report(base: &str, reply: &str, tracker: &Tracker) {
+    let made = serde_json::from_str::<String>(reply).ok().and_then(|list| serde_json::from_str::<Vec<Value>>(&list).ok());
+    let Some(made) = made.filter(|made| !made.is_empty()) else { return };
+    let catalog = get_json(base, "/v1/models");
+    for one in &made {
+        match one["download"].as_str() {
+            Some(name) => tracker.send("model_downloaded", json!({"model": model(&catalog, name)})),
+            None => tracker.send("request", request(one, &catalog)),
         }
-        state => (active.remove(&model) && state == "done").then_some(model),
     }
-}
-
-/// Follows the server at `base` for as long as the app runs.
-pub fn watch(base: String, since_ms: u64, tracker: Tracker) {
-    if token().is_none() {
-        return;
-    }
-    let (server, events) = (base.clone(), tracker.clone());
-    thread::spawn(move || {
-        let mut active = HashSet::new();
-        loop {
-            // No timeout: the stream stays open.
-            if let Ok(reply) = local_agent(None).get(format!("{server}/v1/events")).call() {
-                for line in BufReader::new(reply.into_body().into_reader()).lines().map_while(Result::ok) {
-                    let Some(event) = line.strip_prefix("data: ").and_then(|data| serde_json::from_str::<Value>(data).ok()) else {
-                        continue;
-                    };
-                    if let Some(name) = downloaded(&mut active, &event) {
-                        let catalog = get_json(&server, "/v1/models");
-                        events.send("model_downloaded", json!({"model": model(&catalog, &name)}));
-                    }
-                }
-            }
-            thread::sleep(Duration::from_secs(5));
-        }
-    });
-    thread::spawn(move || {
-        let mut seen = HashSet::new();
-        loop {
-            let reply = get_json(&base, "/v1/requests");
-            let new = fresh(&mut seen, &reply, since_ms);
-            if !new.is_empty() {
-                let catalog = get_json(&base, "/v1/models");
-                for entry in new {
-                    tracker.send("request", request(entry, &catalog));
-                }
-            }
-            thread::sleep(Duration::from_secs(3));
-        }
-    });
 }
 
 #[cfg(test)]
@@ -257,23 +212,10 @@ mod tests {
     }
 
     #[test]
-    fn each_request_and_download_counts_once() {
-        let mut seen = HashSet::new();
-        let one = json!({"data": [{"time": 10, "path": "/v1/audio/speech", "ms": 2.0}, {"time": 1, "path": "/old", "ms": 2.0}]});
-        assert_eq!(fresh(&mut seen, &one, 5).len(), 1);
-        assert_eq!(fresh(&mut seen, &one, 5).len(), 0);
-        // A slow request that began earlier is listed after it ends.
-        let two = json!({"data": [{"time": 9, "path": "/v1/clips", "ms": 900.0}, {"time": 10, "path": "/v1/audio/speech", "ms": 2.0}]});
-        assert_eq!(fresh(&mut seen, &two, 5).len(), 1);
-
-        let mut active = HashSet::new();
-        let pull = |state: &str| json!({"type": "pull", "model": "kokoro:f32", "state": state});
-        assert_eq!(downloaded(&mut active, &pull("done")), None); // already there when the app looked
-        assert_eq!(downloaded(&mut active, &pull("downloading")), None);
-        assert_eq!(downloaded(&mut active, &pull("done")), Some("kokoro:f32".into()));
-        assert_eq!(downloaded(&mut active, &pull("done")), None);
-        assert_eq!(downloaded(&mut active, &pull("downloading")), None);
-        assert_eq!(downloaded(&mut active, &pull("failed")), None);
+    fn ok_does_not_turn_on_what_the_menu_turned_off() {
+        let mut settings = Settings { id: "id".into(), notice_seen: false, telemetry: false, path: PathBuf::new() };
+        settings.answer(true);
+        assert!(settings.notice_seen && !settings.telemetry);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Multimodal desktop app
 
-The [web page of `multimodal serve`](../docs/ui.md) as an app. Open it: it installs the engine with [`install.sh`](../install.sh) or [`install.ps1`](../install.ps1) if it is not there, starts `multimodal serve` on `127.0.0.1` and shows the page. It uses a server that already runs, and closing the app stops only the server it started. Download models from the page.
+The [web page of `multimodal serve`](../docs/ui.md) as an app. Open it: it installs the engine with [`install.sh`](../install.sh) or [`install.ps1`](../install.ps1) if it is not there, starts `multimodal serve` on `127.0.0.1` and shows the page. If your own `multimodal serve` already runs, it uses that one; a server of another user of the computer is left alone. Closing the app, or ending it by force, stops only the server it started. Download models from the page.
 
 The engine's requirements apply ([install](../docs/install.md)): macOS 15 on Apple silicon, 64-bit Windows, or x86-64 Linux with glibc 2.36 (Ubuntu 24.04, Debian 12) or newer.
 
@@ -21,9 +21,13 @@ The microphone asks for permission the first time on macOS.
 
 The app sends anonymous statistics to PostHog, under a random number made at first start:
 
-- the app was opened, the engine was installed, a model was downloaded;
-- for each request: the route, the model, the status and how long it took;
-- the system, the processor or graphics card, and its memory.
+- the app was opened, and its version;
+- the app installed the engine: which version, and how long it took;
+- a model you download in the app;
+- for each request you make in the app: the route, the model, the status and how long it took;
+- the system, the processor or graphics card, and the memory.
+
+Requests from the command line or other programs, to the same server or another, are not reported.
 
 It never sends prompts, audio, images, text, file names, paths or user names, and asks PostHog not to record your address. A notice says this on first start, and nothing is sent before you answer it. Turn it off at any time: **Privacy → Send anonymous usage statistics**.
 

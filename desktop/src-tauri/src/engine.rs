@@ -1,7 +1,7 @@
 //! Finds, installs, starts and stops the Multimodal.cpp engine. It is installed by the repository's own scripts.
 
 use std::collections::VecDeque;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ const INSTALLER: (&str, &str) = ("install.sh", include_str!("../../../install.sh
 #[cfg(windows)]
 const INSTALLER: (&str, &str) = ("install.ps1", include_str!("../../../install.ps1"));
 
-/// The process this app started: the installer, then the server. Nothing starts once the app is quitting.
+/// The process this app started: the installer, then the server's watcher. Nothing starts once the app is quitting.
 #[derive(Default)]
 pub struct Owned(Mutex<(bool, Option<Child>)>);
 
@@ -57,18 +57,63 @@ impl Owned {
     fn kill(&self) {
         let mut slot = self.0.lock().unwrap();
         let Some(mut child) = slot.1.take() else { return };
-        #[cfg(unix)]
-        {
-            // The server stops its model runners itself when asked this way.
-            unsafe { libc::kill(-(child.id() as i32), libc::SIGTERM) };
-            let deadline = Instant::now() + Duration::from_secs(10);
-            while Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
-                thread::sleep(Duration::from_millis(50));
+        if child.stdin.take().is_some() {
+            wait(&mut child, Duration::from_secs(12)); // the watcher: it ends the server now that its input is closed
+        } else {
+            #[cfg(unix)]
+            {
+                // The installer and its downloads.
+                unsafe { libc::kill(-(child.id() as i32), libc::SIGTERM) };
+                wait(&mut child, Duration::from_secs(10));
             }
         }
-        // On Windows the runners are in a job object of the server and end with it.
         let _ = child.kill();
         let _ = child.wait();
+    }
+}
+
+/// Gives a process this long to end by itself.
+fn wait(child: &mut Child, most: Duration) {
+    let deadline = Instant::now() + most;
+    while Instant::now() < deadline && matches!(child.try_wait(), Ok(None)) {
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// What the app's second copy does (`--watch ENGINE ARGS…`): runs the server and ends it when its input closes, which
+/// it does when the app quits, crashes or is ended by force.
+pub fn watch(mut args: impl Iterator<Item = OsString>) -> ! {
+    let mut run = command(args.next().unwrap_or_default());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut run, 0x0800_0000); // CREATE_NO_WINDOW
+    let mut server = match run.args(args).stdin(Stdio::null()).spawn() {
+        Ok(server) => server,
+        Err(error) => {
+            eprintln!("could not start {:?}: {error}", run.get_program());
+            std::process::exit(1);
+        }
+    };
+    let (closed, app) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+        let _ = closed.send(());
+    });
+    loop {
+        if let Ok(Some(status)) = server.try_wait() {
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        if app.recv_timeout(Duration::from_millis(100)).is_ok() {
+            #[cfg(unix)]
+            {
+                // The server stops its model runners itself when asked this way.
+                unsafe { libc::kill(server.id() as i32, libc::SIGTERM) };
+                wait(&mut server, Duration::from_secs(10));
+            }
+            // On Windows the runners are in a job object of the server and end with it.
+            let _ = server.kill();
+            let _ = server.wait();
+            std::process::exit(0);
+        }
     }
 }
 
@@ -94,9 +139,12 @@ fn outside(value: &OsStr, folder: &Path) -> Option<std::ffi::OsString> {
     env::join_paths(kept).ok().filter(|kept| !kept.is_empty())
 }
 
+fn var(name: &str) -> Option<PathBuf> {
+    env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
+}
+
 /// Where the install scripts put the engine, then PATH.
 pub fn find() -> Option<PathBuf> {
-    let var = |name| env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from);
     let installed = if cfg!(windows) {
         var("LOCALAPPDATA").map(|folder| folder.join("Programs\\Multimodal.cpp\\bin"))
     } else {
@@ -240,8 +288,31 @@ fn serves_page(port: u16) -> bool {
     get(port, "/").is_some_and(|page| page.contains("<title>Multimodal.cpp"))
 }
 
+/// Whether the server on this port is this user's own. Each `multimodal serve` holds a lock in its user's folder for
+/// as long as it has the port. Anyone else on the computer can serve a page that looks the same.
+pub fn ours(port: u16) -> bool {
+    // `multimodal_home()` in tools/multimodal/download.cc.
+    let home = var("MULTIMODAL_HOME").or_else(|| {
+        if cfg!(windows) {
+            var("LOCALAPPDATA").map(|folder| folder.join("multimodal"))
+        } else {
+            var("HOME").map(|folder| folder.join(".cache/multimodal"))
+        }
+    });
+    home.is_some_and(|home| held(&home.join(format!("serve/{port}.lock"))))
+}
+
+fn held(lock: &Path) -> bool {
+    let Ok(file) = fs::File::open(lock) else { return false };
+    #[cfg(unix)]
+    if !file.metadata().is_ok_and(|about| std::os::unix::fs::MetadataExt::uid(&about) == unsafe { libc::geteuid() }) {
+        return false; // a MULTIMODAL_HOME that others write to
+    }
+    matches!(file.try_lock(), Err(fs::TryLockError::WouldBlock))
+}
+
 pub enum Port {
-    /// A server is already there: use it, and leave it running.
+    /// The user's own server is already there: use it, and leave it running.
     Running(u16),
     Free(u16),
 }
@@ -249,7 +320,7 @@ pub enum Port {
 pub fn port() -> Port {
     // The page keeps its history per port, so the same one is taken each time where possible.
     for port in 8000..8010 {
-        if serves_page(port) {
+        if ours(port) && serves_page(port) {
             return Port::Running(port);
         }
         if TcpListener::bind(("127.0.0.1", port)).is_ok() {
@@ -275,20 +346,28 @@ impl From<String> for Failure {
 pub fn serve(owned: &Owned, engine: &Path, port: u16, log: &Path) -> Result<(), Failure> {
     let file = fs::File::create(log).map_err(|error| format!("could not write {}: {error}", log.display()))?;
     let also = file.try_clone().map_err(|error| error.to_string())?;
-    let mut run = command(engine);
-    run.args(["serve", "--port", &port.to_string()]).stdin(Stdio::null()).stdout(also).stderr(file);
+    let app = env::current_exe().map_err(|error| error.to_string())?;
+    // Not `command`: the second copy of an AppImage needs its libraries. It takes them off the engine's path itself.
+    let mut run = Command::new(app);
+    run.arg("--watch").arg(engine).args(["serve", "--port", &port.to_string()]);
+    run.stdin(Stdio::piped()).stdout(also).stderr(file);
     owned.spawn(&mut run)?;
     let deadline = Instant::now() + Duration::from_secs(90);
+    let mut answered = None;
     loop {
         if get(port, "/health").is_some() {
-            if serves_page(port) {
+            let mine = ours(port);
+            if mine && serves_page(port) {
                 return Ok(());
             }
-            owned.kill();
-            return Err(Failure {
-                message: format!("{} is older than this app: it has no web page. Try again installs the latest engine.", engine.display()),
-                reinstall: true,
-            });
+            // An engine from before 0.1.4 takes no lock and has no page. One that lost the port to others ends at once.
+            if mine || answered.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(10) {
+                owned.kill();
+                return Err(Failure {
+                    message: format!("{} is older than this app: it has no web page. Try again installs the latest engine.", engine.display()),
+                    reinstall: true,
+                });
+            }
         }
         if owned.finished().is_some() || Instant::now() > deadline {
             let said = fs::read_to_string(log).unwrap_or_default();
@@ -328,6 +407,18 @@ mod tests {
         });
         assert!(serves_page(theirs), "the pretend server does not answer");
         assert!(!matches!(port(), Port::Running(used) if used == theirs), "someone else's page was taken");
+    }
+
+    #[test]
+    fn only_a_lock_that_is_held_counts() {
+        let path = env::temp_dir().join(format!("multimodal-desktop-lock-{}", std::process::id()));
+        assert!(!held(&path));
+        let server = fs::File::create(&path).unwrap();
+        assert!(!held(&path), "the file a server that has ended leaves");
+        server.lock().unwrap();
+        assert!(held(&path));
+        drop(server);
+        let _ = fs::remove_file(path);
     }
 
     #[test]

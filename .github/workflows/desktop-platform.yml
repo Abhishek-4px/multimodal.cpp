@@ -137,7 +137,7 @@ jobs:
         shell: pwsh
         run: |
           Start-Process (Get-ChildItem out\*-setup.exe).FullName -ArgumentList '/S' -Wait
-          python e2e.py installed "$env:LOCALAPPDATA\Multimodal\multimodal-desktop.exe"
+          python e2e.py installed "$env:LOCALAPPDATA\Multimodal Desktop\multimodal-desktop.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python e2e.py hooked "$PWD\hooked\multimodal-desktop.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

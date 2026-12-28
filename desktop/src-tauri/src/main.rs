@@ -6,7 +6,7 @@ mod engine;
 mod track;
 
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tauri::menu::{CheckMenuItem, CheckMenuItemBuilder, SubmenuBuilder};
@@ -43,12 +43,12 @@ fn view(shared: State<Arc<Shared>>) -> Value {
 /// The answer to the first-run notice.
 #[tauri::command]
 fn consent(app: AppHandle, shared: State<Arc<Shared>>, allow: bool) {
-    let _ = app.state::<CheckMenuItem<Wry>>().set_checked(allow);
-    {
+    let on = {
         let mut settings = shared.settings.lock().unwrap();
-        (settings.notice_seen, settings.telemetry) = (true, allow);
-        settings.save();
-    }
+        settings.answer(allow);
+        settings.telemetry
+    };
+    let _ = app.state::<CheckMenuItem<Wry>>().set_checked(on);
     shared.view.lock().unwrap().notice = false;
     let _ = shared.answers.send(Answer::Notice);
 }
@@ -93,47 +93,77 @@ fn prepare(shared: &Shared, folder: &std::path::Path, reinstall: bool) -> Result
     Ok((port, installed))
 }
 
+/// Shows the server's page for as long as its server runs, and reports what the person does there. Returns why it
+/// stopped.
+fn show(window: &WebviewWindow, port: u16, tracker: &track::Tracker) -> String {
+    let base = format!("http://127.0.0.1:{port}");
+    let shown = window.url().and_then(|loading| {
+        window.navigate(tauri::Url::parse(&base).expect("a loopback address"))?;
+        Ok(loading)
+    });
+    let loading = match shown {
+        Ok(loading) => loading,
+        Err(error) => return error.to_string(),
+    };
+    let (send, made) = mpsc::channel::<String>();
+    while engine::ours(port) {
+        std::thread::sleep(Duration::from_secs(2));
+        made.try_iter().for_each(|reply| track::report(&base, &reply, tracker));
+        if track::token().is_some() {
+            let send = send.clone();
+            let _ = window.eval_with_callback(track::MADE, move |reply| {
+                let _ = send.send(reply);
+            });
+        }
+    }
+    // Whoever takes the port next must not get what is typed in the page.
+    let _ = window.navigate(loading);
+    "The engine stopped.".to_string()
+}
+
 fn run(window: WebviewWindow, shared: Arc<Shared>, folder: std::path::PathBuf, answers: mpsc::Receiver<Answer>) {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64);
     let tracker = track::Tracker::new(shared.settings.clone());
     let (mut reinstall, mut opened) = (false, false);
-    let (base, installed) = loop {
+    loop {
         let ready = prepare(&shared, &folder, reinstall);
         let base = ready.as_ref().ok().map(|(port, _)| format!("http://127.0.0.1:{port}"));
         if !std::mem::replace(&mut opened, true) {
             let system = base.as_deref().map(|base| track::get_json(base, "/v1/system"));
             tracker.send("app_opened", system.as_ref().map_or_else(|| json!({}), track::hardware));
         }
-        match ready {
-            Ok((_, installed)) => break (base.unwrap_or_default(), installed),
-            Err(failure) => {
-                eprintln!("failed: {}", failure.message);
-                reinstall = failure.reinstall;
-                status(&shared, "Something went wrong", None);
-                shared.view.lock().unwrap().error = Some(failure.message);
-                while !matches!(answers.recv(), Ok(Answer::Retry)) {}
+        let failed = match ready {
+            Ok((port, installed)) => {
+                reinstall = false;
+                if let Some((version, seconds)) = installed {
+                    let mut properties = track::hardware(&track::get_json(&base.unwrap_or_default(), "/v1/system"));
+                    properties["engine_version"] = json!(version);
+                    properties["duration_s"] = json!(seconds);
+                    tracker.send("engine_installed", properties);
+                }
+                status(&shared, "Ready", None);
+                // The first-run notice is answered before the page replaces it.
+                while shared.view.lock().unwrap().notice {
+                    let _ = answers.recv();
+                }
+                show(&window, port, &tracker)
             }
-        }
-    };
-    if let Some((version, seconds)) = installed {
-        let mut properties = track::hardware(&track::get_json(&base, "/v1/system"));
-        properties["engine_version"] = json!(version);
-        properties["duration_s"] = json!(seconds);
-        tracker.send("engine_installed", properties);
-    }
-    status(&shared, "Ready", None);
-    // The first-run notice is answered before the page replaces it.
-    while shared.view.lock().unwrap().notice {
-        let _ = answers.recv();
-    }
-    track::watch(base.clone(), since, tracker);
-    let shown = tauri::Url::parse(&base).map_err(|error| error.to_string());
-    if let Err(error) = shown.and_then(|url| window.navigate(url).map_err(|error| error.to_string())) {
-        shared.view.lock().unwrap().error = Some(error);
+            Err(failure) => {
+                reinstall = failure.reinstall;
+                failure.message
+            }
+        };
+        eprintln!("failed: {failed}");
+        status(&shared, "Something went wrong", None);
+        shared.view.lock().unwrap().error = Some(failed);
+        while !matches!(answers.recv(), Ok(Answer::Retry)) {}
     }
 }
 
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|arg| arg == "--watch") {
+        engine::watch(args);
+    }
     let app = tauri::Builder::default()
         // A second start shows the first window: two apps would share one server, and one quitting would end it.
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -182,7 +212,6 @@ fn main() {
                 }
             });
 
-            #[allow(unused_mut)]
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("Multimodal.cpp")
                 .inner_size(1200.0, 800.0)
@@ -192,6 +221,9 @@ fn main() {
                     PermissionKind::Microphone => PermissionResponse::Allow,
                     _ => PermissionResponse::Default,
                 });
+            if track::token().is_some() {
+                window = window.initialization_script(include_str!("stats.js"));
+            }
             #[cfg(feature = "e2e")]
             {
                 let script = std::env::var("E2E_SCRIPT").ok().and_then(|path| std::fs::read_to_string(path).ok());
