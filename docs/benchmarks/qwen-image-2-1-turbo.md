@@ -38,3 +38,4 @@
 | NVIDIA RTX 4090 | 512x512 editing, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp<br>PyTorch | 1.72 s<br>**1.61 s**<br>2.10 s | **7.68 GiB**<br>15.9 GiB<br>9.52 GiB | – | 10.0 s<br>**8.5 s**<br>41.2 s |
 | NVIDIA RTX 4090 | 1024x1024, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp<br>PyTorch | 4.69 s<br>**4.59 s**<br>5.44 s | **7.12 GiB**<br>15.2 GiB<br>15.7 GiB | **8**<br>5<br>5 | 12.0 s<br>12.1 s<br>37.2 s |
 | NVIDIA RTX 4090 | 1024x1024 editing, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp<br>PyTorch | **5.17 s**<br>6.45 s<br>18.0 s | **10.2 GiB**<br>16.7 GiB<br>20.3 GiB | – | **16.3 s**<br>16.8 s<br>54.6 s |
+| Apple M6 Mac GPU | 512x512, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **35.8 s**<br>42.4 s | **12.3 GiB**<br>14.7 GiB | – | **33.5 s**<br>39.8 s |
