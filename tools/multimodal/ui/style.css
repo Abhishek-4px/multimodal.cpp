@@ -94,6 +94,8 @@ main>section{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .play #output>div:has(section:not([hidden])){padding-top:14px;border-top:1px solid var(--line)}
 .play .box{display:flex;flex:1;flex-direction:column}.play #text{flex:1 0 auto}
 .studio[data-kind=transcription]{grid-template-rows:auto 1fr}
+/* A long list of settings scrolls in its own column, and never pushes the button down the page. */
+@media(min-width:861px){.studio.play{min-height:clamp(420px,100dvh - 340px,640px)}.play #settings{contain:size;overflow:auto}}
 .studio[data-kind=transcription] .box{flex:none}
 .ph{display:flex;align-items:center;gap:10px;min-height:54px;margin:0 -18px;padding:8px 18px;border-bottom:1px solid var(--line)}
 .ph h2{margin-right:auto}
@@ -286,10 +288,11 @@ label.shot:hover{background:var(--press);color:var(--ink)}
 #player time{color:var(--dim);font-variant-numeric:tabular-nums}
 #speed{width:auto;height:30px;margin-left:-6px;padding:0 4px;font-size:13px}
 #player:not(.seen) .tools{grid-column:5;grid-row:1}
-#player .volume{grid-column:2/-1;display:flex;align-items:center;gap:8px;color:var(--dim);font-size:13px;font-weight:400}
+#player .volume{grid-row:2;grid-column:3/-1;justify-self:end;display:flex;align-items:center;gap:8px;color:var(--dim);font-size:13px;font-weight:400}
 #player .volume input{width:100px;min-height:32px}
 #player .volume span{font-size:12px}
 #player p{grid-column:2/-1;color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#player:not(.seen) p{grid-row:2;grid-column:2}
 #player.seen{grid-template-columns:minmax(0,1fr);width:100%;margin:0;padding:0;border:0;background:none;box-shadow:none}
 #player.seen b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #player.seen .tools{grid-row:1;flex-wrap:wrap;justify-content:flex-end;margin-bottom:6px}
