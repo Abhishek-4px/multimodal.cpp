@@ -93,6 +93,8 @@ main>section{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
 .io #fields .fields{padding-bottom:12px}
 .play #output>div:has(section:not([hidden])){padding-top:14px;border-top:1px solid var(--line)}
 .play .box{display:flex;flex:1;flex-direction:column}.play #text{flex:1 0 auto}
+.studio[data-kind=transcription]{grid-template-rows:auto 1fr}
+.studio[data-kind=transcription] .box{flex:none}
 .ph{display:flex;align-items:center;gap:10px;min-height:54px;margin:0 -18px;padding:8px 18px;border-bottom:1px solid var(--line)}
 .ph h2{margin-right:auto}
 #output>.ph{display:none}
