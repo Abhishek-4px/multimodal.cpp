@@ -289,7 +289,8 @@ class Instance final : public vc::ModelInstance {
         pcm.empty() || rate <= 0 || pcm.size() > static_cast<size_t>(rate) * 60)
       return invalid("reference must be a valid PCM WAV of at most 60 seconds", "reference_audio_b64");
     job.reference = vc::resample(pcm, rate, kSampleRate);
-    if (job.reference.empty()) return invalid("reference contains no audio samples", "reference_audio_b64");
+    // 1920 samples are one codec frame (80 ms); on much shorter clips the speaker encoder's padding aborts the process.
+    if (job.reference.size() < 1920) return invalid("reference must be at least 80 ms of audio", "reference_audio_b64");
     if (!embedding_only) job.transcript = text->str;
     return Status::Ok();
   }
