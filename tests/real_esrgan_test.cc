@@ -1,5 +1,6 @@
-// The Real-ESRGAN engine against a plain implementation of its two networks, on small random weights. The picture is
-// tall enough for several strips of the upsampling layers and has sides that no tile divides.
+// The Real-ESRGAN engine against a plain implementation of its two networks, on small random weights. The first picture is
+// tall enough for several strips of the upsampling layers and has sides that no tile divides; the second is narrower than a
+// kernel's tile.
 #include "real_esrgan.h"
 
 #include <ggml-backend.h>
@@ -15,6 +16,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -175,20 +177,21 @@ int main() {
   }
   if (ggml_backend_dev_by_name("CUDA0")) devices.push_back("CUDA0");
   if (ggml_backend_dev_by_name("ROCm0")) devices.push_back("ROCm0");
+  if (ggml_backend_dev_by_name("MTL0")) devices.push_back("MTL0");
   if (devices.empty()) return 77;
   const auto folder = std::filesystem::temp_directory_path() / "mm-real-esrgan-test";
   std::filesystem::create_directories(folder);
-  constexpr int width = 45, height = 75, blocks = 2, convs = 3;
-
-  std::mt19937 random(7);
-  vc::media::SrImage image;
-  image.width = width;
-  image.height = height;
-  image.bytes.resize(size_t(width) * height * 3);
-  for (auto& byte : image.bytes) byte = uint8_t(random() % 256);
+  constexpr int blocks = 2, convs = 3;
 
   int failures = 0;
-  for (const char* network : {"rrdbnet4", "rrdbnet2", "srvgg"}) {
+  for (const auto& [network, width, height] : std::initializer_list<std::tuple<const char*, int, int>>{
+           {"rrdbnet4", 45, 75}, {"rrdbnet2", 45, 75}, {"srvgg", 45, 75}, {"rrdbnet4", 9, 11}, {"srvgg", 9, 11}}) {
+    std::mt19937 random(7);
+    vc::media::SrImage image;
+    image.width = width;
+    image.height = height;
+    image.bytes.resize(size_t(width) * height * 3);
+    for (auto& byte : image.bytes) byte = uint8_t(random() % 256);
     const bool dense = network[0] == 'r';
     const int scale = std::string(network) == "rrdbnet2" ? 2 : 4;
     const int w = scale == 2 ? width - 1 : width, h = scale == 2 ? height - 1 : height;  // 2x takes even sides

@@ -129,7 +129,7 @@ struct Packed {
 };
 
 // `exact`: the values are the pack's own, not a blend, so an FP16 pack's fit in FP16.
-std::unique_ptr<Packed> pack(const Network& net, ggml_backend_t backend, bool cpu, bool exact) {
+std::unique_ptr<Packed> pack(const Network& net, ggml_backend_t backend, bool cpu, bool metal, bool exact) {
   auto out = std::make_unique<Packed>();
   const bool half = net.type == GGML_TYPE_F16 && (!cpu || exact);
   const int step = cpu ? 16 : 32;
@@ -139,6 +139,7 @@ std::unique_ptr<Packed> pack(const Network& net, ggml_backend_t backend, bool cp
     const int ic = pad_to(l.inputs, step), oc = pad_to(l.outputs, step);
     Packed::Conv conv;
     if (cpu) conv.weight = ggml_new_tensor_4d(c, half ? GGML_TYPE_F16 : GGML_TYPE_F32, 16, 9, ic, oc / 16);
+    else if (metal) conv.weight = ggml_new_tensor_3d(c, half ? GGML_TYPE_F16 : GGML_TYPE_F32, oc, ic, 9);
     else conv.weight = ggml_new_tensor_3d(c, half ? GGML_TYPE_F16 : GGML_TYPE_F32, 96, ic / 32 * 3, oc);
     conv.bias = ggml_new_tensor_1d(c, GGML_TYPE_F32, oc);
     if (!l.slope.empty()) conv.slope = ggml_new_tensor_1d(c, GGML_TYPE_F32, oc);
@@ -157,6 +158,8 @@ std::unique_ptr<Packed> pack(const Network& net, ggml_backend_t backend, bool cp
       for (int i = 0; i < l.inputs; ++i) {
         if (cpu) {
           for (int tap = 0; tap < 9; ++tap) packed[((size_t(o / 16) * ic + i) * 9 + tap) * 16 + o % 16] = w(o, i, tap);
+        } else if (metal) {  // [tap][input][output]: matrix_multiply reads a chunk's K by N in place
+          for (int tap = 0; tap < 9; ++tap) packed[(size_t(tap) * ic + i) * oc + o] = w(o, i, tap);
         } else {  // [output][chunk of 32 inputs][row of 3 taps][tap][32 inputs]
           for (int tap = 0; tap < 9; ++tap)
             packed[(size_t(o) * (ic / 32 * 3) + i / 32 * 3 + tap / 3) * 96 + (tap % 3) * 32 + i % 32] = w(o, i, tap);
@@ -288,7 +291,7 @@ struct RealEsrgan::Impl {
   bool has_denoise = false;
   std::unique_ptr<ggml_backend, decltype(&ggml_backend_free)> backend{nullptr, &ggml_backend_free};
   std::unique_ptr<ggml_gallocr, decltype(&ggml_gallocr_free)> allocator{nullptr, &ggml_gallocr_free};
-  bool cpu = false;
+  bool cpu = false, metal = false;
   std::unique_ptr<Packed> weights;
   float packed_strength = 1.0f;
   std::string device;
@@ -312,7 +315,7 @@ struct RealEsrgan::Impl {
       mix(blend.layers[n].slope, denoise.layers[n].slope);
     }
     weights.reset();
-    weights = pack(blend, backend.get(), cpu, false);
+    weights = pack(blend, backend.get(), cpu, metal, false);
     packed_strength = strength;
   }
 
@@ -428,12 +431,14 @@ RealEsrgan::RealEsrgan(const std::string& model, const std::string& denoise_mode
   if (!impl_->backend) throw std::runtime_error("Real-ESRGAN device is unavailable: " + device);
   impl_->device = device;
   impl_->cpu = is_cpu_backend(impl_->backend.get());
+  const auto registry = ggml_backend_dev_backend_reg(ggml_backend_get_device(impl_->backend.get()));
+  impl_->metal = std::string(ggml_backend_reg_name(registry)) == "MTL";
   if (impl_->cpu) {
     if (!sr::cpu_supported()) throw std::runtime_error("Real-ESRGAN needs a CPU with AVX2 and FMA");
     set_cpu_threads(impl_->backend.get(), threads);
   }
   impl_->allocator.reset(ggml_gallocr_new(ggml_backend_get_default_buffer_type(impl_->backend.get())));
-  impl_->weights = pack(impl_->net, impl_->backend.get(), impl_->cpu, !impl_->has_denoise);
+  impl_->weights = pack(impl_->net, impl_->backend.get(), impl_->cpu, impl_->metal, !impl_->has_denoise);
   if (!impl_->has_denoise)  // only a new denoise strength reads the FP32 copy again (67 MB for x4plus)
     for (auto& layer : impl_->net.layers) layer.weight = {}, layer.bias = {}, layer.slope = {};
 }

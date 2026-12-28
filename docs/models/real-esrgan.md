@@ -1,6 +1,6 @@
 # Real-ESRGAN
 
-Upscales pictures and videos with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD-3-Clause). The release packages include it for x86-64 Linux (CPUs, NVIDIA and AMD GPUs), ARM64 Linux, Windows and macOS (CPUs).
+Upscales pictures and videos with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD-3-Clause). The release packages include it for x86-64 Linux (CPUs, NVIDIA and AMD GPUs), ARM64 Linux, Windows (CPUs) and macOS (Apple silicon GPUs and CPUs).
 
 ## Run it
 

@@ -109,12 +109,14 @@
       "backends": [
         "cpu",
         "cuda",
-        "rocm"
+        "rocm",
+        "metal"
       ],
       "default_on": [
         "cpu",
         "cuda",
-        "rocm"
+        "rocm",
+        "metal"
       ],
       "cpu_platforms": [
         "linux-x86_64",
@@ -123,6 +125,9 @@
         "windows"
       ],
       "backend_platforms": {
+        "metal": [
+          "darwin-arm64"
+        ],
         "cuda": [
           "linux-x86_64"
         ],
@@ -169,6 +174,11 @@
           }
         },
         "$backend": {
+          "metal": {
+            "options": {
+              "device": "MTL0"
+            }
+          },
           "cpu": {
             "queue_timeout_ms": 600000,
             "options": {
@@ -188,7 +198,8 @@
       "backends": [
         "cpu",
         "cuda",
-        "rocm"
+        "rocm",
+        "metal"
       ],
       "default_on": [],
       "cpu_platforms": [
@@ -198,6 +209,9 @@
         "windows"
       ],
       "backend_platforms": {
+        "metal": [
+          "darwin-arm64"
+        ],
         "cuda": [
           "linux-x86_64"
         ],
@@ -244,6 +258,11 @@
           }
         },
         "$backend": {
+          "metal": {
+            "options": {
+              "device": "MTL0"
+            }
+          },
           "cpu": {
             "queue_timeout_ms": 600000,
             "options": {
