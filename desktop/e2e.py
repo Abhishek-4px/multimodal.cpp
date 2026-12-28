@@ -3,9 +3,11 @@
 .github/workflows/desktop.yml.
 
   python3 e2e.py installed APP  an installed app where the engine is not: it installs it and shows the page, quitting
-                                stops the server, and the second start is timed
+                                stops the server, the second start is timed, and ending the app by force stops the
+                                server too
   python3 e2e.py hooked APP     a build with the e2e feature, a test token and POSTHOG_HOST=http://127.0.0.1:8765:
-                                what is sent, the off switch, the microphone, saving a file, reusing a running server
+                                what is sent and that other programs' requests are not, the off switch, the
+                                microphone, saving a file, reusing a running server, a server that stops
 """
 import atexit
 import getpass
@@ -17,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -165,7 +168,18 @@ def memory(app):
     return {**{key: round(value) for key, value in totals.items()}, "processes": each}
 
 
+def force_quit(app):
+    """As a crash or the task manager would: the app gets no say."""
+    root = psutil.Process(app.process.pid)
+    if not root.name().startswith("multimodal-desk"):  # an AppImage's launcher
+        root = next(p for p in root.children() if p.name().startswith("multimodal-desk"))
+    root.kill()
+
+
 def installed(path):
+    if WINDOWS:  # the engine's own folder, the same whatever the case: clearing its models must not take the app
+        home = os.path.normcase(os.path.join(os.environ["LOCALAPPDATA"], "multimodal")) + os.sep
+        assert not os.path.normcase(path).startswith(home), f"the app is installed in the engine's folder: {path}"
     fresh()
     app = App(path, "first-run")
 
@@ -187,6 +201,10 @@ def installed(path):
     second = time.time() - app.started
     app.quit()
     wait("the server gone after quitting", 30, lambda: not server_up() and not engine_processes())
+    app = App(path, "forced")
+    wait("the page before the app is ended by force", 120, app.page_loaded)
+    force_quit(app)
+    wait("the server gone after the app was ended by force", 30, lambda: not server_up() and not engine_processes())
     return {"first_start_s": round(first, 1), "second_start_s": round(second, 1), "memory": used}
 
 
@@ -210,6 +228,23 @@ def mock_posthog():
     return events
 
 
+def another_program():
+    """Uses the app's server as a terminal or another app would: none of it is the person's use of this app."""
+    def post(path, body):
+        request = urllib.request.Request("http://127.0.0.1:8000" + path, json.dumps(body).encode(),
+                                         {"Content-Type": "application/json"})
+        try:
+            urllib.request.urlopen(request, timeout=60).read()
+        except urllib.error.HTTPError:
+            pass  # a refused request is listed by the server too
+
+    post("/v1/audio/translations", {})
+    post("/v1/models/pull", {"model": "kitten-tts-nano-0.8:int8"})
+    wait("the other program's download", 600, lambda: "int8" in next(
+        model for model in json.loads(get("http://127.0.0.1:8000/v1/models") or b'{"data": []}')["data"]
+        if model["id"] == "kitten-tts-nano-0.8").get("pulled_precisions", []))
+
+
 def check_events(events):
     for raw in events:
         for private in ("xyzzyplugh", "secret", str(HOME), "/home/", "/Users/", "Users\\", getpass.getuser() + "/"):
@@ -223,10 +258,13 @@ def check_events(events):
         by_name.setdefault(body["event"], []).append({k: v for k, v in body["properties"].items() if not k.startswith("$")})
     assert set(by_name) == {"app_opened", "engine_installed", "model_downloaded", "request"}, by_name
     requests = by_name["request"]
+    assert all(r["route"] != "/v1/audio/translations" for r in requests), f"another program's request was counted: {requests}"
+    downloads = [d["model"] for d in by_name["model_downloaded"]]
+    assert downloads == ["kitten-tts-nano-0.8:f32"], f"another program's download was counted: {downloads}"
     assert all(set(r) == {"route", "model", "status", "duration_ms", "app_version", "os", "arch"} for r in requests)
     assert {(r["route"], r["model"], r["status"] < 400) for r in requests} >= {
-        ("/v1/audio/speech", "kitten-tts-nano-0.8:f32", True), ("/v1/audio/speech", "other", False)}, requests
-    assert by_name["model_downloaded"][0]["model"] == "kitten-tts-nano-0.8:f32", by_name
+        ("/v1/audio/speech", "kitten-tts-nano-0.8:f32", True), ("/v1/audio/speech", "other", False),
+        ("/v1/audio/transcriptions/stream", "other", True)}, requests
     assert by_name["app_opened"][0]["ram_gb"] > 0, by_name
     return by_name
 
@@ -252,7 +290,8 @@ def hooked(path):
     done = wait("the requests", 600, lambda: app.said("TITLE E2E done") or app.said("TITLE E2E error"))
     assert done == "TITLE E2E done", done
     wait("the events", 30, lambda: len(events) >= 5)
-    time.sleep(5)
+    another_program()
+    time.sleep(8)
     screenshot("after-requests")
     sent = check_events(events)
     heard = json.loads(probe.removeprefix("TITLE E2E probe "))
@@ -282,8 +321,14 @@ def hooked(path):
     time.sleep(3)
     assert server_up() and server.poll() is None, "quitting stopped a server the app did not start"
     assert (DATA / "server.log").stat().st_mtime == before, "the app started a second server"
+    # A server that stops under the app: its page must not go on talking to whoever takes the port next.
+    app = App(path, "server-gone", env)
+    wait("the requests", 600, lambda: app.said("TITLE E2E done"))
     server.terminate()
     server.wait(timeout=30)
+    wait("the app saying that the engine stopped", 30,
+         lambda: any(line.startswith("failed: The engine stopped") for line in app.lines))
+    app.quit()
     return {"probe": heard, "saved": saved, "events": sent}
 
 

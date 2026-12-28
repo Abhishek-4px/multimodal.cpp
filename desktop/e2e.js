@@ -50,6 +50,11 @@
     const sound = await speech.blob();
     say(`speech ${speech.status} ${sound.size} bytes`);
     await post("/v1/audio/speech", {model: "/home/xyzzyplugh/secret.gguf", input: "xyzzyplugh"});
+    // The page's other way of asking: live transcription.
+    const socket = new WebSocket("ws://" + location.host + "/v1/audio/transcriptions/stream");
+    socket.onopen = () => socket.send(JSON.stringify({type: "session.config", session: {model: "xyzzyplugh"}}));
+    setTimeout(() => socket.close(), 5000);
+    await new Promise(done => socket.addEventListener("close", done));
     const link = document.createElement("a");
     link.href = URL.createObjectURL(sound);
     link.download = "multimodal-e2e.wav";
