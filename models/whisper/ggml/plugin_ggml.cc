@@ -382,10 +382,6 @@ Context open_model(const ModelSource& load, const Options& options, std::shared_
   config.use_gpu = gpu != nullptr;
   config.gpu_device = load.device;
   config.flash_attn = options.flash_attention;
-#ifdef WHISPER_HAS_ENCODER_FLASH  // whisper.cpp built with tools/whisper_encoder_flash.patch
-  // The decoder keeps its explicit attention, so the same context still aligns words.
-  config.encoder_flash_attn = load.device_kind == MM_DEVICE_METAL && options.encoder_flash;
-#endif
   const auto align = [&config](bool on) {
     config.dtw_token_timestamps = on;
     if (on) config.dtw_aheads_preset = WHISPER_AHEADS_LARGE_V3_TURBO;
@@ -394,8 +390,15 @@ Context open_model(const ModelSource& load, const Options& options, std::shared_
   *aligns = align(options.word_timestamps);
   if (gpu) {
     const std::string name = gpu + std::to_string(load.device);
-    if (!ggml_backend_dev_by_name(name.c_str()))
-      throw std::runtime_error("whisper.cpp could not find " + name);
+    const auto device = ggml_backend_dev_by_name(name.c_str());
+    if (!device) throw std::runtime_error("whisper.cpp could not find " + name);
+#ifdef WHISPER_HAS_ENCODER_FLASH  // whisper.cpp built with tools/whisper_encoder_flash.patch
+    // The decoder keeps its explicit attention, so the same context still aligns words.
+    // shortcut: on only for the chip generation timed (M6). M1-M4 run another Metal kernel and M5 was not timed; add a
+    // chip here once it is.
+    config.encoder_flash_attn = load.device_kind == MM_DEVICE_METAL && options.encoder_flash &&
+                                std::string_view(ggml_backend_dev_description(device)).starts_with("Apple M6");
+#endif
   }
   Context context(nullptr, whisper_free);
   if (model.extension() == ".gguf") {
