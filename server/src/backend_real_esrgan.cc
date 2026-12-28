@@ -8,6 +8,7 @@
 #include "video_upscale.h"
 
 #include <atomic>
+#include <optional>
 #include <stdexcept>
 #ifdef __GLIBC__
 #include <malloc.h>
@@ -40,7 +41,7 @@ class RealEsrganBackend final : public Backend {
     if (!model_.denoises()) defaults_.erase("denoise_strength");
     if (auto error = validate(defaults_)) throw std::invalid_argument(error.message);
     return_freed_memory();
-    queue_.start();
+    queue_.start(true);
   }
 
   ~RealEsrganBackend() override { shutdown(); }
@@ -89,11 +90,20 @@ class RealEsrganBackend final : public Backend {
     if (!decode_image(request.reference, *image, &why)) return invalid("image", why);
     if ((format == "jpg" || format == "jpeg") && image->channels == 4)
       return invalid("output_format", "a picture with transparency is not saved as jpg; use png");
+    // On a card, the PNG of one picture is made on the CPU: the next queued picture is upscaled during that time. It takes a
+    // second seat (max_inflight 2), which the catalog gives CUDA.
+    auto ahead = std::make_shared<std::optional<media::SrImage>>();
+    BufferedMediaQueue::Prepare prepare = [this, image, ahead, options = engine_options(settings)](const std::atomic<bool>& cancelled) {
+      try {
+        *ahead = model_.upscale(*image, options, [&] { return cancelled.load(); });
+      } catch (...) {  // run() upscales it again and reports the error
+      }
+    };
     return queue_.submit(request.deadline_ns, std::move(sink),
-                         [this, image = std::move(image), ffmpeg = std::move(request.ffmpeg), settings = std::move(settings)] {
-                           return upscale(*image, ffmpeg, settings);
+                         [this, image = std::move(image), ahead, ffmpeg = std::move(request.ffmpeg), settings = std::move(settings)] {
+                           return upscale(*image, ffmpeg, settings, std::move(*ahead));
                          },
-                         handle);
+                         handle, std::move(prepare));
   }
 
   void cancel(uint64_t handle, int reason) override { queue_.cancel(handle, reason); }
@@ -146,10 +156,11 @@ class RealEsrganBackend final : public Backend {
     return out;
   }
 
-  json upscale(const media::SrImage& image, const std::string& ffmpeg, const json& settings) {
+  json upscale(const media::SrImage& image, const std::string& ffmpeg, const json& settings, std::optional<media::SrImage> ahead) {
     cancelled_.store(false);
     queue_.interrupt_if_cancelled();
-    const auto result = model_.upscale(image, engine_options(settings), [this] { return cancelled_.load(); });
+    const auto result = ahead ? std::move(*ahead)
+                              : model_.upscale(image, engine_options(settings), [this] { return cancelled_.load(); });
     auto info = effective(settings, result.width, result.height);
     info.erase("fps");
     const auto format = settings.at("output_format").get<std::string>();

@@ -188,6 +188,9 @@
               "device": "MTL0"
             }
           },
+          "cuda": {
+            "max_inflight": 2
+          },
           "cpu": {
             "queue_timeout_ms": 600000,
             "options": {
@@ -273,6 +276,9 @@
             "options": {
               "device": "MTL0"
             }
+          },
+          "cuda": {
+            "max_inflight": 2
           },
           "cpu": {
             "queue_timeout_ms": 600000,
