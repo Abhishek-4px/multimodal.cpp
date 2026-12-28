@@ -1150,7 +1150,7 @@ static void realtime_test() {
   CHECK(told("A dog") == "" && told("A dog ran") == "");     // what was sent cannot be taken back
 }
 
-#if defined(MM_TEST_EDGE_MP4) && defined(__linux__)
+#if defined(MM_TEST_EDGE_MP4) && defined(__linux__) && !defined(__ANDROID__)
 static size_t open_files() {
   size_t count = 0;
   for ([[maybe_unused]] const auto& entry : std::filesystem::directory_iterator("/proc/self/fd")) ++count;
@@ -1186,6 +1186,18 @@ static void video_input_child_test() {
   vc::SourceVideo source;
   CHECK(vc::decode_source_video_isolated("not a video at all", {}, source) == "provide an MP4, MOV, MKV or WebM video");
   CHECK(nothing_left());
+
+  // A stop signals the server's whole process group, the decoding child with it, at any time from its first moment on.
+  // The decode goes on: the server decides when it ends.
+  int signalled = 0;
+  const auto stop_signals = [&] {
+    std::ifstream children("/proc/thread-self/children");
+    for (pid_t child = 0; children >> child; ++signalled)
+      for (const int stop : {SIGINT, SIGTERM, SIGHUP}) kill(child, stop);
+    return false;
+  };
+  CHECK(vc::decode_source_video_isolated(mp4, {}, source, stop_signals).empty() && source.frames == 21);
+  CHECK(signalled > 0 && nothing_left());
 
   vc::VideoRequest tight;  // 165 MB of frames: none of these is enough, whether it runs out at the start or partway
   for (const int mib : {1, 16, 32, 64, 96}) {
@@ -1269,7 +1281,7 @@ int main([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
   video_input_shape_test();
   video_input_memory_test();
   video_input_header_test();
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
   video_input_child_test();
 #endif
 #endif

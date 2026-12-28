@@ -3,6 +3,7 @@
 #include "video_input.h"
 
 #if defined(__linux__) && !defined(__ANDROID__)
+#include "util.h"
 #include "vc/posix_process.h"
 
 #include <poll.h>
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -49,8 +51,8 @@ constexpr uint64_t max_error = 4096;
 constexpr size_t chunk = 32 << 20;  // the frames and sound cross in these pieces
 constexpr uint64_t max_samples = uint64_t{127} * 192000 * 2;  // 120 s of sound, and the padded frames after them
 
-// Frames collect in a vector that doubles, so for a moment three times their size is held, beside the upload, the sound
-// and FFmpeg's buffers.
+// Frames collect in a vector that doubles, so for a moment three times their size is held, beside the sound and FFmpeg's
+// buffers. The child adds twice the upload, which it holds.
 uint64_t decode_memory(int64_t max_pixels) {
   return (uint64_t{2} << 30) + 9 * std::min<uint64_t>(uint64_t(max_pixels), uint64_t{4096} * 4096 * 625);
 }
@@ -130,7 +132,13 @@ struct Child {
     posix_spawn_file_actions_adddup2(&actions, ends[1], STDIN_FILENO);
     posix_spawn_file_actions_adddup2(&actions, ends[1], STDOUT_FILENO);
     char* argv[] = {const_cast<char*>(program), const_cast<char*>(video_decoder_flag), nullptr};
+    // The child inherits these as blocked, so a stop that reaches it before it has ignored them waits instead of ending it.
+    sigset_t stops, before;
+    sigemptyset(&stops);
+    for (const int stop : {SIGINT, SIGTERM, SIGHUP}) sigaddset(&stops, stop);
+    pthread_sigmask(SIG_BLOCK, &stops, &before);
     const int why = spawn_with_pipes(&pid, program, &actions, argv, environ);
+    pthread_sigmask(SIG_SETMASK, &before, nullptr);
     posix_spawn_file_actions_destroy(&actions);
     shut(ends[1]);
     if (why != 0) {
@@ -172,6 +180,9 @@ std::string decode_source_video_isolated(std::string_view bytes, VideoRequest re
   const auto failed = [&]() -> std::string {
     child.end();
     if (cancelled && cancelled()) return "cancelled";  // the queue answers for a cancelled request
+    const bool killed = WIFSIGNALED(child.status);  // by us, at the time limit; else a crash or the system out of memory
+    log_json({{"level", "warn"}, {"event", "video_decoder_failed"}, {"time_limit", late},
+              {killed ? "signal" : "exit_status", killed ? WTERMSIG(child.status) : WEXITSTATUS(child.status)}});
     if (late) return "the video takes too long to decode: use a shorter or smaller one";
     if (WIFEXITED(child.status) && WEXITSTATUS(child.status) != 0)  // it reports the video's faults and exits with 0
       throw std::runtime_error("the video decoder could not run: exit status " + std::to_string(WEXITSTATUS(child.status)));
@@ -219,7 +230,10 @@ std::string decode_source_video_isolated(std::string_view bytes, VideoRequest re
 }
 
 int video_decoder_child() {
+  // A stop signals the server's whole process group. The server ends this process itself, when its request is over.
+  for (const int stop : {SIGINT, SIGTERM, SIGHUP}) std::signal(stop, SIG_IGN);
   prctl(PR_SET_PDEATHSIG, SIGKILL);  // ends with the server
+  std::ofstream("/proc/self/oom_score_adj") << 1000;  // with the machine out of memory, the system ends this one first
   // The server's sockets and files came along; this process uses only its own.
   std::vector<int> inherited;
   for (const auto& entry : std::filesystem::directory_iterator("/proc/self/fd"))
@@ -234,7 +248,8 @@ int video_decoder_child() {
   std::ifstream("/proc/self/statm") >> pages;
   rlimit limit{};
   if (!pages || getrlimit(RLIMIT_AS, &limit) != 0) return 3;
-  limit.rlim_cur = std::min<uint64_t>(limit.rlim_max, pages * uint64_t(sysconf(_SC_PAGESIZE)) + ask.request.max_decode_memory);
+  limit.rlim_cur = std::min<uint64_t>(
+      limit.rlim_max, pages * uint64_t(sysconf(_SC_PAGESIZE)) + ask.request.max_decode_memory + 2 * ask.bytes);
   if (setrlimit(RLIMIT_AS, &limit) != 0) return 3;
 
   std::string bytes(ask.bytes, '\0');

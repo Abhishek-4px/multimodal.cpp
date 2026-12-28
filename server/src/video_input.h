@@ -33,7 +33,7 @@ struct VideoRequest {
   int frames = 0;             // 0: the whole video
   int64_t max_pixels = max_video_pixels;
   double max_decode_seconds = 60;
-  uint64_t max_decode_memory = 0;  // of the decoding child, over what it starts with; 0: enough for max_pixels
+  uint64_t max_decode_memory = 0;  // of the decoding child, over what it starts with and twice the upload; 0: by max_pixels
 };
 
 struct SourceVideo {
