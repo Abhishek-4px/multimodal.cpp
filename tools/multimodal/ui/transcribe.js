@@ -257,7 +257,7 @@ export function transcriptMatches(lines, query) {
   if (!text) return [];
   const pattern = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
   // Lines are joined with a space, except where Chinese or Japanese runs from one into the next.
-  const unspaced = /[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}\u3000-\u303f\uff00-\uff65]/u;
+  const unspaced = /[\p{sc=Han}\p{scx=Hira}\p{scx=Kana}\u3000-\u303f\uff00-\uff65]/u;
   const starts = [];
   let joined = "", line = 0;
   for (const each of lines) {

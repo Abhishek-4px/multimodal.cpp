@@ -35,6 +35,7 @@ assert.deepEqual(transcriptMatches(["text"], "missing"), []);
 assert.deepEqual(transcriptMatches(["the quick brown", "fox", "jumps, brown fox"], "Brown fox jumps"), [{line: 0, start: 10, end: 5, endLine: 2}]);
 assert.deepEqual(transcriptMatches(["the quick brown", "fox brown"], "brown"), [{line: 0, start: 10, end: 15}, {line: 1, start: 4, end: 9}]);
 assert.deepEqual(transcriptMatches(["今日は良い", "天気です"], "良い天気"), [{line: 0, start: 3, end: 2, endLine: 1}]);
+assert.deepEqual(transcriptMatches(["コーヒー", "を飲む"], "コーヒーを"), [{line: 0, start: 0, end: 1, endLine: 1}]);
 // The join is chosen at each break, and an empty line does not break a phrase.
 assert.deepEqual(transcriptMatches(["OK 今日は良い", "天気です"], "良い天気"), [{line: 0, start: 6, end: 2, endLine: 1}]);
 assert.deepEqual(transcriptMatches(["fox", "", "jumps"], "fox jumps"), [{line: 0, start: 0, end: 5, endLine: 2}]);
