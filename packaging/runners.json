@@ -1304,19 +1304,18 @@
           ["git", "init", "-q", "${downloads}/speech.cpp"],
           ["git", "-C", "${downloads}/speech.cpp", "fetch", "--depth", "1", "https://github.com/nyosegawa/speech.cpp.git", "d4b53e6091d28e0f127e718aec06eaa433f407dd"],
           ["git", "-C", "${downloads}/speech.cpp", "-c", "core.autocrlf=false", "checkout", "--detach", "FETCH_HEAD"],
-          ["git", "-C", "${downloads}/speech.cpp", "submodule", "update", "--init", "--recursive", "--depth", "1"],
-          ["git", "-C", "${downloads}/speech.cpp/ggml", "apply", "--ignore-whitespace", "--whitespace=nowarn", "${root}/tools/ggml_cuda_report_failure.patch", "${root}/tools/ggml_cuda_report_failure_cublas.patch"],
-          ["cmake", "-S", "${downloads}/speech.cpp", "-B", "${build}-dep", "-G", "Visual Studio 17 2022", "-A", "x64", "-DGGML_NATIVE=OFF", "-DGGML_CUDA=ON", "-DCMAKE_CUDA_ARCHITECTURES=${arch}"],
+          ["git", "-C", "${downloads}/speech.cpp", "apply", "--ignore-whitespace", "--whitespace=nowarn", "${root}/tools/speech_shared_ggml.patch"],
+          ["cmake", "-S", "${downloads}/speech.cpp", "-B", "${build}-dep", "-G", "Visual Studio 17 2022", "-A", "x64", "-DSPEECH_INSTALLED_GGML=ON", "-DCMAKE_PREFIX_PATH=${ggml}"],
           ["cmake", "--build", "${build}-dep", "--config", "Release", "--parallel", "${jobs}", "--target", "speech"],
           ["cmake", "-E", "make_directory", "${sdk}/include", "${sdk}/lib", "${sdk}/bin"],
           ["cmake", "-E", "copy", "${downloads}/speech.cpp/include/speech.h", "${sdk}/include/"],
           ["cmake", "-E", "copy", "${build}-dep/Release/speech.lib", "${sdk}/lib/"],
           ["cmake", "-E", "copy", "${build}-dep/Release/speech.dll", "${sdk}/bin/"],
           ["cmake", "-E", "make_directory", "${sdk}/share/licenses/speech.cpp"],
-          ["cmake", "-E", "copy", "${downloads}/speech.cpp/LICENSE", "${sdk}/share/licenses/speech.cpp"],
-          ["cmake", "-E", "make_directory", "${sdk}/share/licenses/ggml"],
-          ["cmake", "-E", "copy", "${downloads}/speech.cpp/ggml/LICENSE", "${sdk}/share/licenses/ggml"]
-        ]
+          ["cmake", "-E", "copy", "${downloads}/speech.cpp/LICENSE", "${sdk}/share/licenses/speech.cpp"]
+        ],
+        "shared_ggml": true,
+        "sdk_dirs": ["${sdk}", "${ggml}"]
       },
       "qwen-tts": {
         "models": ["qwen3-tts-base", "qwen3-tts-custom"],
