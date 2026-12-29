@@ -302,9 +302,10 @@ int main(int argc, char** argv) {
     require(mm::default_precision(qwen_image, "cuda") == "bf16" && mm::default_precision(qwen_image, "rocm") == "bf16",
             "Qwen Image should default to BF16 on CUDA and ROCm");
     require(mm::default_precision(qwen_image, "metal") == "q8_0", "Qwen Image should default to Q8_0 on Metal");
-    // Cohere and OmniVoice on a Linux x86-64 CPU: one thread per physical core, at most 8. Elsewhere the runner chooses.
+    // Only Linux x86-64 CPUs use these thread limits. Elsewhere the runner chooses.
     for (const auto* id : {"cohere-transcribe-2.0", "cohere-transcribe-2.0-nano", "omnivoice"}) {
       const auto& model = find(catalog, id);
+      const int limit = model.id == "omnivoice" ? 20 : 8;
       for (const auto& [tag, precision] : model.precisions) {
         const auto config = [&](const char* platform, unsigned cpus, const char* backend) {
           mm::set_target_platform(platform, cpus);
@@ -313,8 +314,8 @@ int main(int argc, char** argv) {
           return entry;
         };
         require(config("linux-x86_64", 4, "cpu").at("options").at("threads") == 4 &&
-                    config("linux-x86_64", 20, "cpu").at("options").at("threads") == 8,
-                "expected one thread per core, at most 8");
+                    config("linux-x86_64", 64, "cpu").at("options").at("threads") == limit,
+                model.id + " should use one thread per core up to its limit");
         require(!config("linux-x86_64", 20, "cuda").contains("options") &&
                     !config("linux-arm64", 20, "cpu").contains("options"),
                 "only the Linux x86-64 CPU should get a thread count");
