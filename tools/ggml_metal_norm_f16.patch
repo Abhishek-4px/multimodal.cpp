@@ -3,7 +3,7 @@ ggml_metal_fa_sg.patch): the norm kernel writes the F16 copy that follows NORM +
 over the whole result. Same values: the F16 output is bit for bit that of the separate passes, and the optimizer's fused
 group still ends at the copy, so no later layer norm is split at the 16-node fusion cap (two kernels round it
 differently from one). Graphs that do not opt in are optimized, allocated and encoded as before. The fused output may
-not overlap the norm's input, which threads still read. For the shared ggml 4b326040, after
+not overlap anything the threads still read: the norm's input, weight or bias. For the shared ggml 4b326040, after
 ggml_metal_mul_mat_tail.patch. Test: test-metal-encoder-kernels.
 
 diff --git a/src/ggml-metal/ggml-metal-device.cpp b/src/ggml-metal/ggml-metal-device.cpp
@@ -19,10 +19,10 @@ index 9df6598..96acfc7 100644
              } break;
          case GGML_OP_RMS_NORM:
 diff --git a/src/ggml-metal/ggml-metal-fusion.cpp b/src/ggml-metal/ggml-metal-fusion.cpp
-index bdd5242..e68ff9d 100644
+index bdd5242..73a6671 100644
 --- a/src/ggml-metal/ggml-metal-fusion.cpp
 +++ b/src/ggml-metal/ggml-metal-fusion.cpp
-@@ -164,6 +164,39 @@ static bool ggml_metal_fusion_check_norm(
+@@ -164,6 +164,44 @@ static bool ggml_metal_fusion_check_norm(
      return true;
  }
  
@@ -52,6 +52,11 @@ index bdd5242..e68ff9d 100644
 +        if (src->ne[0] != norm->ne[0] || !ggml_is_contiguous_rows(src) || nodes[j]->type != GGML_TYPE_F32) {
 +            return false;
 +        }
++
++        // rows still read the weight and bias while others store their output (compared as below)
++        if (mode == GGML_METAL_FUSION_FULL && ggml_metal_fusion_overlap(cpy, src)) {
++            return false;
++        }
 +    }
 +
 +    // the kernel reads its input after other threads have written their F16 output, so the two may not share memory, not
@@ -62,7 +67,7 @@ index bdd5242..e68ff9d 100644
  // SSM_CONV + UNARY (silu)
  static bool ggml_metal_fusion_check_ssm_conv_silu(
          const ggml_metal_fusion       * fusion,
-@@ -907,6 +940,7 @@ static bool ggml_metal_fusion_check_mul_mat_tail(
+@@ -907,6 +945,7 @@ static bool ggml_metal_fusion_check_mul_mat_tail(
  static const std::vector<ggml_op> ops_norm_mul         = { GGML_OP_NORM, GGML_OP_MUL };
  static const std::vector<ggml_op> ops_norm_mul_add     = { GGML_OP_NORM, GGML_OP_MUL, GGML_OP_ADD };
  static const std::vector<ggml_op> ops_norm_scale       = { GGML_OP_NORM, GGML_OP_SCALE };
@@ -70,7 +75,7 @@ index bdd5242..e68ff9d 100644
  static const std::vector<ggml_op> ops_rms_norm_mul     = { GGML_OP_RMS_NORM, GGML_OP_MUL };
  static const std::vector<ggml_op> ops_rms_norm_mul_add = { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ADD };
  static const std::vector<ggml_op> ops_rms_norm_scale   = { GGML_OP_RMS_NORM, GGML_OP_SCALE };
-@@ -962,6 +996,7 @@ static const std::vector<ggml_metal_fusion> ggml_metal_fusions = {
+@@ -962,6 +1001,7 @@ static const std::vector<ggml_metal_fusion> ggml_metal_fusions = {
      { GGML_METAL_FUSION_NORM_MUL,     ops_norm_mul,         {}, false, ggml_metal_fusion_check_norm },
      { GGML_METAL_FUSION_NORM_MUL_ADD, ops_norm_mul_add,     {}, false, ggml_metal_fusion_check_norm },
      { GGML_METAL_FUSION_NORM_SCALE,   ops_norm_scale,       {}, false, ggml_metal_fusion_check_norm },
@@ -78,7 +83,7 @@ index bdd5242..e68ff9d 100644
      { GGML_METAL_FUSION_NORM_MUL,     ops_rms_norm_mul,     {}, false, ggml_metal_fusion_check_norm },
      { GGML_METAL_FUSION_NORM_MUL_ADD, ops_rms_norm_mul_add, {}, false, ggml_metal_fusion_check_norm },
      { GGML_METAL_FUSION_NORM_SCALE,   ops_rms_norm_scale,   {}, false, ggml_metal_fusion_check_norm },
-@@ -1067,7 +1102,8 @@ void ggml_metal_fusion_add_alloc_deps(
+@@ -1067,7 +1107,8 @@ void ggml_metal_fusion_add_alloc_deps(
                  continue;
              }
              // graphs that did not opt in keep the allocator's choices
@@ -88,7 +93,7 @@ index bdd5242..e68ff9d 100644
                  continue;
              }
              if (ggml_metal_fusion_match_raw_pattern(gf, i, fusion.ops_all)) {
-@@ -1430,6 +1466,12 @@ int ggml_metal_fusion_max(const ggml_cgraph * gf, int idx) {
+@@ -1430,6 +1471,12 @@ int ggml_metal_fusion_max(const ggml_cgraph * gf, int idx) {
  
          total += len;
          i_f += len;
@@ -217,7 +222,7 @@ index 983d9b5..6177dee 100644
  // F == 1 : rms_norm (no fuse)
  // F == 2 : rms_norm + mul
 diff --git a/tests/test-metal-encoder-kernels.cpp b/tests/test-metal-encoder-kernels.cpp
-index e5d4be0..9d2b8e9 100644
+index e5d4be0..88d4ea0 100644
 --- a/tests/test-metal-encoder-kernels.cpp
 +++ b/tests/test-metal-encoder-kernels.cpp
 @@ -1,6 +1,7 @@
@@ -349,7 +354,7 @@ index e5d4be0..9d2b8e9 100644
              double diff = 0.0, norm = 0.0;
              for (size_t i = 0; i < ref.out.size(); ++i) {
                  diff += ((double) got.out[i] - ref.out[i]) * ((double) got.out[i] - ref.out[i]);
-@@ -169,8 +202,21 @@ int main() {
+@@ -169,8 +202,22 @@ int main() {
          // the residual sum fuses only where the node opts in and the kernels were run
          const bool fused_ok = t.c != BIAS_RESIDUAL || !kernels || (got.n_tail > 0) == t.opt_in;
          // a cast case whose output is not on the input tests nothing: fail, so that someone looks
@@ -361,7 +366,8 @@ index e5d4be0..9d2b8e9 100644
 +        bool norm_ok = true;
 +        if (t.c == NORM_CAST) {
 +            const bool fused = got.fused.find("NORM+MUL+ADD+CPY") != std::string::npos;
-+            norm_ok = fused == (t.opt_in && kernels) && got.fused.find("NORM+MUL,") == std::string::npos &&
++            // the pattern is counted on every chip, though only an M6 folds the copy into the norm
++            norm_ok = fused == t.opt_in && got.fused.find("NORM+MUL,") == std::string::npos &&
 +                got.out == run(t.c, false, true, t.width).out;
 +            placed_ok = !fused || !got.on_input;
 +        }
