@@ -39,6 +39,7 @@ mm_add_test(mm_kitten_text_numbers_test SOURCES kitten_text_numbers_test.cc ${_k
 set_source_files_properties(${_kitten_frontend}/tts08_text.cpp ${_kitten_frontend}/cephonemizer/phonemizer.cpp
   PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>")
 mm_add_test(mm_ggml_tts_clone_test SOURCES ggml_tts_clone_test.cc LABELS cpu)
+mm_add_test(mm_ggml_tts_stream_limits_test SOURCES ggml_tts_stream_limits_test.cc LABELS cpu)
 mm_add_test(mm_qwen_reference_cache_test SOURCES qwen_reference_cache_test.cc LIBS Threads::Threads LABELS cpu)
 mm_add_test(mm_words_test SOURCES words_test.cc LIBS mm_core_iface LABELS cpu)
 mm_add_test(mm_mic_list_test SOURCES mic_list_test.cc LABELS cpu)
@@ -146,6 +147,11 @@ if(APPLE AND TARGET mm_model_cohere_asr)
     ENVIRONMENT "GGML_METAL_SHARED_BUFFERS_DISABLE=1")
   set_tests_properties(mm_ggml_metal_kernel_test mm_ggml_metal_failure_test mm_ggml_metal_failure_private_test
     PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+if(NOT APPLE AND TARGET mm_model_cohere_asr)
+  # Needs ggml with tools/ggml_cuda_report_failure.patch and its two companions, and a CUDA or ROCm card with nothing else on it.
+  mm_add_test(mm_ggml_cuda_failure_test SOURCES ggml_cuda_failure_test.cc LIBS ggml::ggml ggml::ggml-base mm_core_iface LABELS gpu)
+  set_tests_properties(mm_ggml_cuda_failure_test PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE)
 endif()
 if(APPLE AND TARGET mm_model_ast_audioset)
   mm_add_test(mm_ast_apple_sgemm_test SOURCES apple_sgemm_test.cc LIBS ggml::ggml mm_core_iface "-framework Accelerate" LABELS cpu)

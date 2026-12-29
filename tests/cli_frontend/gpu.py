@@ -49,10 +49,10 @@ def cpu_for_missing_precisions(root, catalog, env, check, gpu, binary):
     """With no --device, the CPU takes what the first GPU cannot run, if main memory holds it. It says so before the download."""
     old, missing = "runs on the CPU: this GPU cannot run it", f"runs on the CPU: it has no {gpu} version"
     started = "could not download '"
-    for command in (["pull"], ["run", "Hello"]):
+    for verb in (["pull"], ["run", "Hello"]):  # not `command`, the stand-in writer used below
         for model, note in (("vieneu", f"vieneu-v3-turbo:int8 {old}"), ("vieneu:bf16", f"vieneu-v3-turbo:bf16 {old}"),
                             ("vieneu:int8", f"vieneu-v3-turbo:int8 {missing}")):
-            check([command[0], model, *command[1:]], 3, started, note=note)
+            check([verb[0], model, *verb[1:]], 3, started, note=note)
     # Every GPU can run Parakeet, in its other precisions. Naming the GPU still refuses.
     check(["pull", "parakeet:bf16"], 3, started, note=f"parakeet:bf16 {missing}")
     check(["pull", "parakeet:q8_0"], 3, started)
