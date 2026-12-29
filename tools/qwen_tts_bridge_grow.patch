@@ -1,0 +1,146 @@
+diff --git a/src/pipeline-tts.cpp b/src/pipeline-tts.cpp
+index c2e7b8c..4bfaee5 100644
+--- a/src/pipeline-tts.cpp
++++ b/src/pipeline-tts.cpp
+@@ -137,6 +137,47 @@ static bool pipeline_tts_cp_graphs_ensure(PipelineTTS * pt, int N, enum SamplerT
+                                             pt->use_flash_attn, pt->clamp_fp16, &frame);
+ }
+ 
++// [talker_hidden, cols] f32 on the backend, the last hidden state of each running request: the talker graphs write it, the
++// code predictor graphs read it. One column until requests run together, since a wider buffer made a request running
++// alone 6 % slower on one RTX 5090 host.
++static bool pipeline_tts_bridge_fit(PipelineTTS * pt, int cols) {
++    if (pt->hidden_bridge && pt->hidden_bridge->ne[1] == cols) {
++        return true;
++    }
++    struct ggml_init_params gp     = { ggml_tensor_overhead() * 2, NULL, true };
++    struct ggml_context *   ctx    = ggml_init(gp);
++    struct ggml_tensor *    bridge = ctx ? ggml_new_tensor_2d(ctx, GGML_TYPE_F32, pt->talker.hidden_size, cols) : NULL;
++    ggml_backend_buffer_t   buf    = bridge ? ggml_backend_alloc_ctx_tensors(ctx, pt->backend) : NULL;
++    if (!buf) {
++        qt_log(QT_LOG_ERROR, "[Pipeline] hidden bridge allocation failed");
++        if (ctx) {
++            ggml_free(ctx);
++        }
++        return false;
++    }
++    ggml_set_name(bridge, "talker_hidden_bridge");
++    ggml_backend_buffer_clear(buf, 0);  // debug dumps never see stale bytes before the first talker forward
++    if (pt->hidden_bridge) {
++        // the running requests' states move over, and the graphs that view the old tensor are built again
++        std::vector<uint8_t> state(std::min(ggml_nbytes(pt->hidden_bridge), ggml_nbytes(bridge)));
++        ggml_backend_tensor_get(pt->hidden_bridge, state.data(), 0, state.size());
++        ggml_backend_tensor_set(bridge, state.data(), 0, state.size());
++        for (CodePredGraphSet & s : pt->cp_graphs) {
++            code_predictor_graph_free(&s.frame);
++            code_predictor_graph_free(&s.frame_full);
++        }
++        for (TalkerDecodeGraph & tg : pt->talker_decode_graphs) {
++            talker_decode_graph_free(&tg);
++        }
++        ggml_backend_buffer_free(pt->bridge_buf);
++        ggml_free(pt->bridge_ctx);
++    }
++    pt->bridge_ctx    = ctx;
++    pt->bridge_buf    = buf;
++    pt->hidden_bridge = bridge;
++    return true;
++}
++
+ bool pipeline_tts_load(PipelineTTS * pt,
+                        const char *  talker_gguf_path,
+                        const char *  codec_gguf_path,
+@@ -290,38 +331,16 @@ bool pipeline_tts_load(PipelineTTS * pt,
+         return false;
+     }
+ 
+-    // Hidden bridge: one [talker_hidden, max_batch] f32 tensor resident
+-    // on the backend, columns written by the talker graphs and read by
+-    // the code predictor prefill graph. Cleared once so debug dumps
+-    // never see stale bytes before the first talker forward.
+-    {
+-        struct ggml_init_params gp = { ggml_tensor_overhead() * 2, NULL, true };
+-        pt->bridge_ctx             = ggml_init(gp);
+-        pt->hidden_bridge =
+-            pt->bridge_ctx ? ggml_new_tensor_2d(pt->bridge_ctx, GGML_TYPE_F32, pt->talker.hidden_size, pt->max_batch) :
+-                             NULL;
+-        if (pt->hidden_bridge) {
+-            ggml_set_name(pt->hidden_bridge, "talker_hidden_bridge");
+-            pt->bridge_buf = ggml_backend_alloc_ctx_tensors(pt->bridge_ctx, pt->backend);
+-        }
+-        if (!pt->hidden_bridge || !pt->bridge_buf) {
+-            qt_log(QT_LOG_ERROR, "[Pipeline] hidden bridge allocation failed");
+-            if (pt->bridge_ctx) {
+-                ggml_free(pt->bridge_ctx);
+-                pt->bridge_ctx = NULL;
+-            }
+-            pt->hidden_bridge = NULL;
+-            kv_cache_free(&pt->code_predictor_kv);
+-            kv_cache_free(&pt->talker_kv);
+-            ggml_backend_sched_free(pt->sched);
+-            pt->sched = NULL;
+-            pipeline_codec_free(&pt->codec);
+-            code_predictor_weights_free(&pt->code_predictor);
+-            talker_weights_free(&pt->talker);
+-            gf_close(&pt->gguf_talker);
+-            return false;
+-        }
+-        ggml_backend_buffer_clear(pt->bridge_buf, 0);
++    if (!pipeline_tts_bridge_fit(pt, 1)) {
++        kv_cache_free(&pt->code_predictor_kv);
++        kv_cache_free(&pt->talker_kv);
++        ggml_backend_sched_free(pt->sched);
++        pt->sched = NULL;
++        pipeline_codec_free(&pt->codec);
++        code_predictor_weights_free(&pt->code_predictor);
++        talker_weights_free(&pt->talker);
++        gf_close(&pt->gguf_talker);
++        return false;
+     }
+ 
+     // Talker graph arena plus the batch width 1 predictor graph set:
+@@ -621,6 +640,17 @@ static void tts_engine_drop_recordings(PipelineTTS * pt) {
+     }
+ }
+ 
++static bool tts_engine_bridge_widen(PipelineTTS * pt) {
++    if (pt->hidden_bridge->ne[1] >= pt->max_batch) {
++        return true;
++    }
++    if (!pipeline_tts_bridge_fit(pt, pt->max_batch)) {
++        return false;
++    }
++    tts_engine_drop_recordings(pt);  // recorded CUDA graphs hold the old address
++    return true;
++}
++
+ bool tts_engine_trim(TtsEngine * e) {
+     PipelineTTS * pt = e->pt;
+     if (pt->cp_graphs.size() <= 1) {
+@@ -643,6 +673,7 @@ bool tts_engine_trim(TtsEngine * e) {
+         kv_cache_free(&kv);
+         kv = std::move(one);
+     }
++    pipeline_tts_bridge_fit(pt, 1);
+     tts_engine_drop_recordings(pt);  // the backend's own share
+     return true;
+ }
+@@ -1056,7 +1087,8 @@ bool tts_engine_admit(TtsEngine * e, TtsJob * job) {
+     TalkerForwardOutput fw;
+     Timer               t_prefill;
+     // The predictor graph of this batch width is built now: a later step, at this width or narrower, finds it.
+-    if (!pipeline_tts_cp_graphs_ensure(pt, slot_idx + 1, SAMPLER_TAIL_FIXED) ||
++    if ((slot_idx > 0 && !tts_engine_bridge_widen(pt)) ||
++        !pipeline_tts_cp_graphs_ensure(pt, slot_idx + 1, SAMPLER_TAIL_FIXED) ||
+         !talker_forward_prefill(&pt->talker, &pt->talker_kv, slot_idx, pt->sched, &pt->talker_arena, pt->hidden_bridge,
+                                 s.prompt.input_embed.data(), s.prompt.T_ctx, pt->use_flash_attn, pt->clamp_fp16,
+                                 params->dump_dir, &fw)) {
+@@ -1349,7 +1381,7 @@ static bool tts_engine_resume(TtsEngine * e) {
+         tts_engine_codec_fail(e);
+         return false;
+     }
+-    if (!tts_engine_kv_take(e, p.len, i + 1)) {
++    if (!tts_engine_kv_take(e, p.len, i + 1) || (i > 0 && !tts_engine_bridge_widen(e->pt))) {
+         return false;
+     }
+     if (!p.lane.empty()) {
