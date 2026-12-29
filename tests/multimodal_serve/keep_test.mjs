@@ -80,3 +80,27 @@ assert.deepEqual(db.get(2), {id: 2, text: "new"});
 await amend({id: 3}, {star: true});
 assert.deepEqual(notes, ["This result is no longer stored in the browser."]);
 console.log("PASS a changed result keeps its pictures, in the store and on screen");
+
+// Private WebKit refuses Blob writes. If another request went first, the next transaction can hang.
+{
+  const S = {takes: []}, unsaved = new Map(), first = [], warnings = [];
+  const unavailable = async (mode, work) => {
+    const requests = [];
+    work({put: () => requests.push("take"), get: () => { requests.push("read"); return {}; }},
+      {put: () => requests.push("sound")});
+    first.push(requests[0]);
+    throw new DOMException("Cannot store Blob", "UnknownError");
+  };
+  const keep = new Function("records", "S", "unsaved", "note", "row", "KEEP",
+    app.slice(app.indexOf("async function erase("), app.indexOf("const soundOf =")) + "return keep;")(
+    unavailable, S, unsaved, text => warnings.push(text), () => null, 1);
+  for (const id of [1, 2]) {
+    const result = {id, done: true}, sound = new Blob([String(id)]);
+    S.takes.push(result);
+    await keep(result, sound);
+    assert.equal(unsaved.get(id), sound);
+  }
+  assert.deepEqual(first, ["sound", "sound"]); // including when the oldest take needs to be removed
+  assert.equal(warnings.length, 2);
+}
+console.log("PASS a refused recording stays usable without blocking the next save");
