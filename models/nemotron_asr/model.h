@@ -93,7 +93,7 @@ class Model {
   ggml_backend_t backend_ = nullptr;
   bool gpu_ = false, exact_ = false;  // exact_: Q8_0, F16 and BF16 on CUDA, see product() in model.cc
   bool f16_activations_ = false;      // an F16 pack on the CPU, see allow_f16_activations() in model.cc
-  bool sums16_ = false;               // an F16 pack on a GeForce GPU, see product() in model.cc
+  bool sums16_ = false;               // an F16 or BF16 pack on a GeForce GPU, see product() in model.cc
   bool sums32_ = false;               // an F16 or BF16 pack on ROCm, see product() in model.cc
   bool in_place_ = false;             // attention windows are views, not copies: see build_encoder
   ggml_backend_buffer_t weights_buffer_ = nullptr;

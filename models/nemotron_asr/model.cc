@@ -5,6 +5,7 @@
 #include <gguf.h>
 
 #include "../apple_sgemm.h"
+#include "../media/fast_f16_sums.h"
 
 #include <algorithm>
 #include <atomic>
@@ -46,9 +47,10 @@ struct Linear { ggml_tensor *w, *b; };
 // weights go 16 columns at a time, zeros filling the last group, to ggml's own tensor-core kernel: cuBLAS adds in an
 // order that depends on the column count, and writes F16 products in 16 bits.
 //
-// With sums16, for the encoder of an F16 pack on a GeForce GPU: the kernel of tools/ggml_cuda_f16_sums.patch also adds a column up in one
-// order at every width, and is faster there. Asking for Q8 activations keeps ggml from running such a product together
-// with its neighbours, which it decides by where their memory lies. It takes rows of whole 64s.
+// With sums16, for the encoder of an F16 pack on a GeForce GPU (a BF16 pack is held as F16 there): the kernel of
+// tools/ggml_cuda_f16_sums.patch also adds a column up in one order at every width, and is faster there. Asking for Q8
+// activations keeps ggml from running such a product together with its neighbours, which it decides by where their
+// memory lies. It takes rows of whole 64s.
 //
 // With sums32, for F16 and BF16 packs on ROCm: rocBLAS adds such a product in 16 bits, and which of its kernels runs
 // depends on the column count, so a request could hear other words in a batch than alone. The flag, in the unused
@@ -387,6 +389,17 @@ Model::Model(const std::filesystem::path& pack, int threads, ggml_backend_t back
       }
       ggml_backend_synchronize(backend_);
       mapping_.reset();
+      // GeForce GPUs have a faster exact kernel for F16 weights (see product()): hold a BF16 pack's values as F16, which
+      // has every one of them down to 6e-5 and fewer bits below.
+      if (vc::media::has_fast_f16_sums(backend_)) {
+        std::vector<ggml_tensor*> bf16;
+        for (const auto& [t, at] : placed) {
+          if (t->type != GGML_TYPE_BF16) continue;
+          t->type = GGML_TYPE_F16;
+          bf16.push_back(t);
+        }
+        vc::media::bfloat16_to_float16_in_place(backend_, bf16);
+      }
     }
     ggml_backend_buffer_set_usage(weights_buffer_, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
 
@@ -397,10 +410,7 @@ Model::Model(const std::filesystem::path& pack, int threads, ggml_backend_t back
     const bool bits16 = w_->linear.w->type == GGML_TYPE_F16 || w_->linear.w->type == GGML_TYPE_BF16;
     exact_ = (ggml_is_quantized(w_->linear.w->type) || bits16) && cuda;
     sums32_ = bits16 && rocm;
-    auto* fast_sums = cuda ? reinterpret_cast<bool (*)(ggml_backend_dev_t)>(ggml_backend_reg_get_proc_address(
-                                 ggml_backend_dev_backend_reg(device), "ggml_backend_dev_fast_f16_sums"))
-                           : nullptr;
-    sums16_ = w_->linear.w->type == GGML_TYPE_F16 && fast_sums && fast_sums(device);
+    sums16_ = cuda && w_->linear.w->type == GGML_TYPE_F16 && vc::media::has_fast_f16_sums(backend_);
     in_place_ = cuda || rocm;
 
     derived_.context = new_context(1);
