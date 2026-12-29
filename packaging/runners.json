@@ -222,8 +222,10 @@
         "configure": ["cmake", "--preset", "cuda", "-B", "${build}", "-DMM_MODELS=stub;qwen_native", "-DMM_QWEN_NATIVE_SDK=${sdk}", "-DCMAKE_CUDA_ARCHITECTURES=${arch}"],
         "build": ["cmake", "--build", "${build}", "--parallel", "${jobs}", "--target", "multimodal-server"],
         "sdk": [
-          ["bash", "tools/build_qwen_tts_sdk.sh", "${sdk}", "cuda", "${arch}"]
-        ]
+          ["bash", "tools/build_qwen_tts_sdk.sh", "${sdk}", "cuda", "${ggml}"]
+        ],
+        "shared_ggml": true,
+        "sdk_dirs": ["${sdk}", "${ggml}"]
       },
       "ggml-tts": {
         "models": ["omnivoice", "breeze", "drama", "kitten-tts-2-gguf"],
