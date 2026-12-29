@@ -14,7 +14,7 @@ Open http://127.0.0.1:8000. The sidebar has **Playground** (text to speech and s
 
 ## Speech
 
-Pick a model and a voice, type the text and press **Generate**. With models that can stream, speech starts to play while it is made. Turn that off with **Play while it is made** in the settings.
+Pick a model and a voice, type the text and press **Generate**. With models that can stream, choose WAV to hear speech while it is made.
 
 While a request is running, type the next text and choose **Queue speech**. Requests run in the order you add them. Use **Cancel** beside a waiting request to remove it, or **Stop** to end the current request.
 
@@ -33,9 +33,9 @@ In a model's settings, **Run on** chooses the graphics card or the processor. Tu
 
 ![The Transcribe screen with a finished transcript, a time beside each line](ui/transcribe.png)
 
-Drop sound or video files of up to 250 MB each, or press **Record** and speak. Several files are transcribed one after another, and **Stop** ends them all. With models that support live transcription, words appear as you speak. **Show words as they come**, in the settings, turns the live words off. Download the result as text, and with models that give times also as subtitles (SRT or WebVTT) or JSON. If a long video is refused, save its sound as MP3 and use that.
+Drop sound or video files of up to 250 MB each, or press **Record** and speak. Several files are transcribed one after another, and **Stop** ends them all. With models that support live transcription, words appear as you speak. To hide live words, clear **Show words as they come** in Settings. Download the result as text, and with models that give times also as subtitles (SRT or WebVTT) or JSON. If a long video is refused, save its sound as MP3 and use that.
 
-For models that offer **Speaker labels** in Settings, choose a diarization model and download it from **Models** if needed. Labels appear when the recording is finished and are included when you copy or export the transcript.
+For models that offer **Speaker labels** in Settings, choose a diarization model and download it from **Models** if needed. With labels on, words appear when the recording is finished. The labels are included when you copy or export the transcript.
 
 The player, here and on the Speech screen, has a **Playback speed** from 0.75× to 2×, to read along faster or to check a word slowly. It changes only what you hear, not the saved file.
 
@@ -66,9 +66,9 @@ Download and delete models, choose a precision, and see the memory and disk spac
 
 With a Cloud address set (below), press the cloud icon beside **Generate**, **Record** or **Run** for one job in KittenML Cloud. **Your input leaves this computer.** The first time, paste your KittenML API key from [platform.kittenml.com](https://platform.kittenml.com) and choose **Run in Cloud**. The main button still runs locally. To keep using Cloud, choose a Cloud model in the model menu.
 
-The first week is free, then use is billed to your KittenML account per second of GPU time. The key is saved in your browser, and **Remove key** deletes it. Live words while you speak, translation, speaker labels and saved voices work only on your computer.
+The first week is free, then use is billed to your KittenML account per second of GPU time. The key is saved in your browser, and **Remove key** deletes it. Live words while you speak, speaker labels and saved voices work only on your computer.
 
-Cloud is off until it is live. To offer it, start the server with `MULTIMODAL_CLOUD_URL=https://cloud.kittenml.com`. Opening the page still sends nothing there: it is first contacted when you choose Cloud with a saved key or submit a key.
+Cloud is off until it is live. To offer it, start the server with `MULTIMODAL_CLOUD_URL=https://cloud.kittenml.com`. Opening the page sends nothing there. The page contacts Cloud when you save a key or choose Cloud with a saved key.
 
 ## Good to know
 
