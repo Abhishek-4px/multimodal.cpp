@@ -79,11 +79,11 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | Cohere Transcribe 2.0 | Apple M6 Mac GPU | 16-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **400 ms**<br>473 ms<br>580 ms |
 | Cohere Transcribe 2.0 Nano | Apple M6 Mac CPU | 16-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **741 ms**<br>5.94 s<br>4.29 s |
 | Cohere Transcribe 2.0 Nano | Apple M6 Mac GPU | 16-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **178 ms**<br>225 ms<br>288 ms |
-| Moonshine Streaming Tiny | Apple M6 Mac CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | 109 ms<br>**105 ms**<br>135 ms |
+| Moonshine Streaming Tiny | Apple M6 Mac CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **74.3 ms**<br>99.5 ms<br>134 ms |
 | Moonshine Streaming Tiny | Apple M6 Mac GPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **85.7 ms**<br>101 ms<br>102 ms |
-| Moonshine Streaming Small | Apple M6 Mac CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | 394 ms<br>**300 ms**<br>348 ms |
+| Moonshine Streaming Small | Apple M6 Mac CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **222 ms**<br>300 ms<br>355 ms |
 | Moonshine Streaming Small | Apple M6 Mac GPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **195 ms**<br>221 ms<br>235 ms |
-| Moonshine Streaming Medium | Apple M6 Mac CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | 759 ms<br>**561 ms**<br>614 ms |
+| Moonshine Streaming Medium | Apple M6 Mac CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **433 ms**<br>560 ms<br>610 ms |
 | Moonshine Streaming Medium | Apple M6 Mac GPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **336 ms**<br>385 ms<br>403 ms |
 | AST AudioSet | Apple M6 Mac CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | 178 ms<br>567 ms<br>**172 ms** |
 | AST AudioSet | Apple M6 Mac CPU | 16-bit, F16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | **487 ms**<br>584 ms<br>– |
