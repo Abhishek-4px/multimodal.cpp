@@ -44,7 +44,19 @@ struct Linear { ggml_tensor *w, *b; };
 // order that depends on the shape. For int8 and F32 left operands, asking for Q8 activations and F32 sums selects an
 // order-fixed path (tools/ggml_cuda_exact_q.patch: whole-tile MMQ, and cuBLAS in FP32 instead of TF32). F16 weights go
 // 16 columns at a time, zeros filling the last group, to ggml's own tensor-core kernel.
-ggml_tensor* product(ggml_context* c, bool exact, ggml_tensor* weight, ggml_tensor* x) {
+//
+// With sums32, for F16 and BF16 packs on ROCm: rocBLAS adds such a product in 16 bits, and which of its kernels runs
+// depends on the column count, so a request could hear other words in a batch than alone. The flag, in the unused
+// weights' precision slot, sends the product to the kernel of tools/image_ggml_hip_wmma.patch, which adds in F32 and
+// takes 16 columns or more: fewer are padded.
+ggml_tensor* product(ggml_context* c, bool exact, bool sums32, ggml_tensor* weight, ggml_tensor* x) {
+  if (sums32) {
+    const int64_t n = x->ne[1];
+    if (n < 16) x = ggml_pad(c, x, 0, static_cast<int>(16 - n), 0, 0);
+    auto* y = ggml_mul_mat(c, weight, x);
+    y->op_params[2] = GGML_PREC_F32;  // and in one order, whatever the columns
+    return n < 16 ? ggml_view_2d(c, y, y->ne[0], n, y->nb[1], 0) : y;
+  }
   if (!exact) return ggml_mul_mat(c, weight, x);
   if (weight->type != GGML_TYPE_F16) {
     auto* y = ggml_mul_mat(c, weight, x);
@@ -371,7 +383,9 @@ Model::Model(const std::filesystem::path& pack, int threads, ggml_backend_t back
     const bool cuda = std::strcmp(backend_name, "CUDA") == 0;
     // CUDA only: the kernels that give reproducible products are in a CUDA patch.
     exact_ = ggml_is_quantized(w_->linear.w->type) && cuda;
-    in_place_ = cuda || std::strcmp(backend_name, "ROCm") == 0;
+    const bool rocm = std::strcmp(backend_name, "ROCm") == 0;
+    sums32_ = rocm && (w_->linear.w->type == GGML_TYPE_F16 || w_->linear.w->type == GGML_TYPE_BF16);
+    in_place_ = cuda || rocm;
 
     derived_.context = new_context(1);
     w_->prompt1 = ggml_new_tensor_2d(derived_.context, prompt1->type, kDim, kPromptHidden);
@@ -555,7 +569,9 @@ void Model::build_encoder(int streams, int chunk, int chunks) {
   ggml_cgraph* graph = ggml_new_graph_custom(c, kNodes, false);
   e->graph = graph;
   const auto times = [&](ggml_tensor* weight, ggml_tensor* x) {
-    return exact_ ? product(c, exact_, weight, x) : mm::mul_mat(c, weight, x, !gpu_);
+    // conv_in's product is of two F32 tensors.
+    const bool sums32 = sums32_ && weight->type != GGML_TYPE_F32;
+    return exact_ || sums32 ? product(c, exact_, sums32, weight, x) : mm::mul_mat(c, weight, x, !gpu_);
   };
   const auto linear = [&](const Linear& l, ggml_tensor* x) { return ggml_add(c, times(l.w, x), l.b); };
   const auto norm = [&](const Norm& n, ggml_tensor* x) {
@@ -650,11 +666,12 @@ void Model::build_encoder(int streams, int chunk, int chunks) {
     // [head dim, frames, heads, streams]: heads stay their own dimension so that each one is multiplied by its own
     // position keys (mul_mat repeats a smaller left operand in runs, not cyclically).
     ggml_tensor* relative = ggml_reshape_4d(c, qv, kHeadDim, frames, kHeads, streams);
-    if (!exact_) {
+    if (!exact_ && !sums32_) {
       relative = ggml_mul_mat(c, positions[i], relative);
     } else {
-      // cuBLAS in FP32 also adds in an order that depends on the column count, so this is one product per chunk and head.
-      // Heads go last, where mul_mat can share their keys. Fewer than four columns still changed with the batch count.
+      // cuBLAS and rocBLAS in FP32 also add in an order that depends on the column count, so this is one product per chunk
+      // and head. Heads go last, where mul_mat can share their keys. Fewer than four columns still changed with the batch
+      // count.
       const int64_t each = static_cast<int64_t>(chunks) * streams, columns = std::max(chunk, 4);
       relative = ggml_cont(c, ggml_permute(c, relative, 0, 1, 3, 2));
       relative = ggml_reshape_4d(c, relative, kHeadDim, chunk, each, kHeads);
@@ -805,7 +822,7 @@ void Model::build_decoder(int streams, int window) {
   const auto keep = [&](ggml_tensor* old, ggml_tensor* next) {
     return ggml_add(c, old, ggml_mul(c, ggml_sub(c, next, old), d->update));
   };
-  const auto times = [&](ggml_tensor* weight, ggml_tensor* x) { return product(c, exact_, weight, x); };
+  const auto times = [&](ggml_tensor* weight, ggml_tensor* x) { return product(c, exact_, sums32_, weight, x); };
   ggml_tensor* x = ggml_get_rows(c, w_->embedding, d->tokens);
   ggml_tensor* state = nullptr;
   for (int i = 0; i < 2; ++i) {
