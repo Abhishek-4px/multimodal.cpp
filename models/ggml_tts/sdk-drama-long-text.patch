@@ -125,7 +125,7 @@ index 5a5c17f..a1f665e 100644
      runtime::TaskResult result;
      runtime::AudioBuffer merged;
 diff --git a/src/framework/text/chunking.cpp b/src/framework/text/chunking.cpp
-index 5b85fb4..c5c539d 100644
+index 5b85fb4..62ada50 100644
 --- a/src/framework/text/chunking.cpp
 +++ b/src/framework/text/chunking.cpp
 @@ -354,11 +354,70 @@ void append_piece_chunks(
@@ -201,23 +201,47 @@ index 5b85fb4..c5c539d 100644
          return {text};
      }
      const auto units = split_tag_aware_units(spans);
-@@ -369,7 +428,11 @@ std::vector<std::string> split_tag_aware_body(
-     std::vector<std::pair<size_t, size_t>> sentences;
-     size_t sentence_start = 0;
-     for (size_t i = 0; i < units.size(); ++i) {
--        if (units[i].sentence_break) {
-+        // Sentence mode cuts here even within the budget, so skip stops with no space or tag after them ("3.14");
-+        // CJK stops need none.
-+        const bool spaced = i + 1 == units.size() || units[i + 1].tag || units[i + 1].byte_start > units[i].byte_end ||
-+            static_cast<unsigned char>(text[units[i].byte_end - 1]) >= 0x80;
-+        if (units[i].sentence_break && (!sentence_mode || (spaced && !stop_inside_sentence(text, units[i].byte_end)))) {
-             sentences.emplace_back(sentence_start, i + 1);
-             sentence_start = i + 1;
-         }
-@@ -378,6 +441,16 @@ std::vector<std::string> split_tag_aware_body(
-         sentences.emplace_back(sentence_start, units.size());
+@@ -366,16 +425,47 @@ std::vector<std::string> split_tag_aware_body(
+         return {};
      }
  
++    // A stop with a space or a tag after it, so not the one in "3.14"; CJK stops need neither.
++    const auto spaced_stop = [&](size_t i) {
++        return units[i].sentence_break &&
++            (i + 1 == units.size() || units[i + 1].tag || units[i + 1].byte_start > units[i].byte_end ||
++             static_cast<unsigned char>(text[units[i].byte_end - 1]) >= 0x80);
++    };
++
+     std::vector<std::pair<size_t, size_t>> sentences;
+     size_t sentence_start = 0;
++    // A sentence over the budget may hold real sentence ends that were passed over ("at 10. The next"), so it is cut
++    // at all its stops rather than in the middle of a sentence.
++    const auto end_sentence = [&](size_t end) {
++        if (sentence_mode && unit_range_codepoints(units, sentence_start, end) > codepoint_budget) {
++            for (size_t i = sentence_start; i + 1 < end; ++i) {
++                if (spaced_stop(i)) {
++                    sentences.emplace_back(sentence_start, i + 1);
++                    sentence_start = i + 1;
++                }
++            }
++        }
++        sentences.emplace_back(sentence_start, end);
++        sentence_start = end;
++    };
+     for (size_t i = 0; i < units.size(); ++i) {
+-        if (units[i].sentence_break) {
+-            sentences.emplace_back(sentence_start, i + 1);
+-            sentence_start = i + 1;
++        // Sentence mode cuts here even within the budget, so it passes over stops that do not look like an end.
++        if (sentence_mode ? spaced_stop(i) && !stop_inside_sentence(text, units[i].byte_end) : units[i].sentence_break) {
++            end_sentence(i + 1);
+         }
+     }
+     if (sentence_start < units.size()) {
+-        sentences.emplace_back(sentence_start, units.size());
++        end_sentence(units.size());
++    }
++
 +    // A last take of only a tag can end before any audio, which fails the request, so the tag joins the take before,
 +    // over the budget if need be. In sentence mode a short last sentence does too.
 +    const auto weak_tail = [&](size_t start) {
@@ -226,12 +250,10 @@ index 5b85fb4..c5c539d 100644
 +    };
 +    while (sentences.size() > 1 && weak_tail(sentences.back().first)) {
 +        sentences.pop_back();
-+    }
-+
+     }
+ 
      std::vector<std::string> chunks;
-     size_t sentence_index = 0;
-     while (sentence_index < sentences.size()) {
-@@ -396,6 +469,10 @@ std::vector<std::string> split_tag_aware_body(
+@@ -396,6 +486,10 @@ std::vector<std::string> split_tag_aware_body(
                  break;
              }
              ++chunk_sentence_end;
@@ -242,7 +264,7 @@ index 5b85fb4..c5c539d 100644
          }
          if (chunk_sentence_end == sentence_index) {
              chunk_sentence_end = sentence_index + 1;
-@@ -410,6 +487,9 @@ std::vector<std::string> split_tag_aware_body(
+@@ -410,6 +504,9 @@ std::vector<std::string> split_tag_aware_body(
          }
          sentence_index = chunk_sentence_end;
      }
@@ -252,7 +274,7 @@ index 5b85fb4..c5c539d 100644
      return chunks;
  }
  
-@@ -498,7 +578,8 @@ std::vector<std::string> split_text_chunks_default(
+@@ -498,7 +595,8 @@ std::vector<std::string> split_text_chunks_default(
  
  std::vector<std::string> split_text_chunks_tag_aware(
      std::string_view text,
@@ -262,7 +284,7 @@ index 5b85fb4..c5c539d 100644
      if (codepoint_budget <= 0) {
          throw std::runtime_error("text chunk budget must be positive");
      }
-@@ -508,13 +589,13 @@ std::vector<std::string> split_text_chunks_tag_aware(
+@@ -508,13 +606,13 @@ std::vector<std::string> split_text_chunks_tag_aware(
      }
      const auto parenthetical = split_leading_parenthetical_control(trimmed);
      if (!parenthetical.has_value()) {
@@ -278,7 +300,7 @@ index 5b85fb4..c5c539d 100644
      for (auto & chunk : chunks) {
          chunk = parenthetical->first + " " + chunk;
      }
-@@ -650,6 +731,8 @@ std::string_view text_chunk_mode_name(TextChunkMode mode) {
+@@ -650,6 +748,8 @@ std::string_view text_chunk_mode_name(TextChunkMode mode) {
          return "japanese";
      case TextChunkMode::Endline:
          return "endline";
@@ -287,7 +309,7 @@ index 5b85fb4..c5c539d 100644
      }
      return "unknown";
  }
-@@ -670,6 +753,9 @@ std::vector<std::string> split_text_chunks(
+@@ -670,6 +770,9 @@ std::vector<std::string> split_text_chunks(
      if (mode == TextChunkMode::Japanese) {
          return split_text_chunks_japanese(text, codepoint_budget);
      }
@@ -297,7 +319,7 @@ index 5b85fb4..c5c539d 100644
      if (mode == TextChunkMode::Endline) {
          return split_text_chunks_endline(text, codepoint_budget);
      }
-@@ -712,9 +798,12 @@ std::optional<TextChunkMode> parse_text_chunk_mode_override(
+@@ -712,9 +815,12 @@ std::optional<TextChunkMode> parse_text_chunk_mode_override(
      if (value == "endline") {
          return TextChunkMode::Endline;
      }
@@ -355,10 +377,10 @@ index 223afaf..1dd15d0 100644
          std::normal_distribution<float> normal(0, 3);
          size_t draws = 0;
 diff --git a/tests/unittests/test_text_chunking.cpp b/tests/unittests/test_text_chunking.cpp
-index 3f19e22..8799b2e 100644
+index 3f19e22..4d608df 100644
 --- a/tests/unittests/test_text_chunking.cpp
 +++ b/tests/unittests/test_text_chunking.cpp
-@@ -158,6 +158,61 @@ int main() {
+@@ -158,6 +158,75 @@ int main() {
             {"\u300e\u4e00\u4e8c\u4e09\u3002\u300f", "\u56db\u4e94\u3002"});
      expect("\uff08\u4e00\u4e8c\u4e09\u3002\uff09\u56db\u4e94\u3002", 6,
             {"\uff08\u4e00\u4e8c\u4e09\u3002\uff09", "\u56db\u4e94\u3002"});
@@ -413,6 +435,20 @@ index 3f19e22..8799b2e 100644
 +                    Chunks{"alpha beta", "gamma delta", "epsilon. [laughs]"},
 +                "a tag-only tail after a sentence over the budget");
 +    }
++    // A stop that looks like part of a sentence may still end one. Over the budget, such a run is cut at its stops,
++    // not in the middle of a sentence.
++    require(sentences("The first train to the coast leaves at 10. The second one follows at 11. "
++                      "The third one is not due until 12. The last one of the day leaves at 23.") ==
++                Chunks{"The first train to the coast leaves at 10.",
++                       "The second one follows at 11. The third one is not due until 12.",
++                       "The last one of the day leaves at 23."},
++            "sentence mode: sentences that end in a small number");
++    require(sentences("the weather is nice today, so we will walk along the river. please bring the chairs and a small "
++                      "table into the garden. my brother keeps his old bicycle in the shed.") ==
++                Chunks{"the weather is nice today, so we will walk along the river.",
++                       "please bring the chairs and a small table into the garden.",
++                       "my brother keeps his old bicycle in the shed."},
++            "sentence mode: lowercase text");
 +    const std::string first = "\u4eca\u5929\u5929\u6c14\u5f88\u597d\uff0c\u6211\u4eec\u4e00\u8d77\u53bb\u6cb3\u8fb9\u8d70\u4e00\u8d70\u5427\uff0c\u987a\u4fbf\u5e26\u4e0a\u51e0\u628a\u6905\u5b50\u548c\u4e00\u5f20\u5c0f\u684c\u5b50\u3002";
 +    const std::string second = "\u8bf7\u4f60\u628a\u5b83\u4eec\u642c\u5230\u82b1\u56ed\u91cc\u53bb\u3002\u8bf7\u4f60\u628a\u5b83\u4eec\u642c\u5230\u82b1\u56ed\u91cc\u53bb\u3002\u8bf7\u4f60\u628a\u5b83\u4eec\u642c\u5230\u82b1\u56ed\u91cc\u53bb\u3002";
 +    require(sentences(first + second) == Chunks{first, second}, "sentence mode: CJK without spaces");
