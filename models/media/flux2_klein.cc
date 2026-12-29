@@ -286,6 +286,7 @@ struct Checkpoint {
       set(scales, values.data());
     }
     fill(slices, backend, true);
+    if (!lendable) file_.reset();  // only lend_source() reads it again: unmap it, as before, on CPU, Metal and AMD
     if (!is_cpu_backend(backend)) return;
     // x86 CPUs: BF16 block matrices in the order the kernels of cpu_gemm.h read them, so cpu_packed_mul_mat takes them.
     std::vector<ggml_tensor*> matrices;
