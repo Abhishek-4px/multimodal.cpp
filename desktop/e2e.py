@@ -10,6 +10,7 @@
                                 problem, the microphone, saving a file, reusing a running server, a server that stops
 """
 import atexit
+import ctypes
 import getpass
 import json
 import os
@@ -144,8 +145,10 @@ class App:
 
     def quit(self):
         """As the user closes it, so that the app gets to stop what it started."""
-        if WINDOWS:
-            subprocess.run(["taskkill", "/PID", str(self.process.pid)], check=True)
+        if WINDOWS:  # the main window, as its close button does: taskkill may close the report window instead
+            window = ctypes.windll.user32.FindWindowW(None, "Multimodal.cpp")
+            assert window, "no main window to close"
+            ctypes.windll.user32.PostMessageW(window, 0x10, 0, 0)  # WM_CLOSE
         elif MAC:
             swift = f"import AppKit; NSRunningApplication(processIdentifier: {self.process.pid})!.terminate()"
             subprocess.run(["swift", "-e", swift], check=True)
