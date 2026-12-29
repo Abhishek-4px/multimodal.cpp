@@ -1350,7 +1350,12 @@ cloud.changed = () => {
   // A model that Cloud does not list runs here.
   for (const kind in FIRST_MODEL) if (S[kind].cloud && cloud.models.size && !cloud.models.has(S[kind].model)) S[kind].cloud = false;
   if (S.page === "models") drawRows();
-  else if (S.manifests[S.model]) { drawDock(); drawSettings(); drawEmpty(); }
+  else if (S.manifests[S.model]) {
+    drawDock();
+    if (S.kind in PICTURES) swap($("#voices"), drawShapes(S.manifests[S.model])); // previews run only here
+    drawSettings();
+    drawEmpty();
+  }
   if (S.menu === "model") openMenu("model", true);
   if (S.kind === "transcription" && S.files.cloud && S.files.length && !S.job && inCloud(S.model) && cloudReady()) useFiles(S.files);
 };

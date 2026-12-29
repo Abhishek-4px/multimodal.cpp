@@ -2989,7 +2989,7 @@ def page_cloud_stop(router):
     browser = shutil.which("google-chrome") or shutil.which("chromium")
     if not browser:
         return print("no browser here: the page was not opened")
-    Cloud.status["deployed"], Cloud.models = True, [VOICE, "flux", "whisper"]
+    Cloud.status["deployed"], Cloud.models = True, [VOICE, "flux", "flux-2-klein-4b", "whisper"]
     sent = lambda: [(path, key) for method, path, key in Cloud.seen if method == "POST"]
     wrong = []
     with in_browser(browser, f"http://127.0.0.1:{router.port}/") as until:
@@ -3046,6 +3046,11 @@ def page_cloud_stop(router):
             wait(sent, "speech was not sent")
             write("speech behind it", "#queue-speech")
             show("images")
+            # Returning before a picture starts must restore the local preview control, even without a result to redraw it.
+            cloud("flux-2-klein-4b")
+            assert until("String(!!document.querySelector('#image-preview'))") == "false"
+            click("#cloud-here")
+            assert until("String(!!document.querySelector('#image-preview'))") == "true"
             cloud("flux")
             write("a picture that waits", '#go[data-act="create"]')
             time.sleep(0.5)
@@ -3385,7 +3390,7 @@ def main():
         "page_off": (page_off, ["--no-ui"], {}),
         "page_quiet": (page_quiet, [], {}),
         "page_quiet_cloud": (page_quiet, [], {}),
-        "page_cloud_stop": (page_cloud_stop, [], {"mirror": True, "missing": {VOICE, "whisper"}, "sized": True}),
+        "page_cloud_stop": (page_cloud_stop, [], {"preview_fixture": True, "mirror": True, "missing": {VOICE, "whisper"}, "sized": True}),
         "page_destination": (page_destination, [], {"sized": True}),
         "default_budget": (default_budget, [], {}),
         # Two 12 GiB cards: 24 GB together, and one of them alone for the server that only uses that one.
