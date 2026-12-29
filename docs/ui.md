@@ -52,7 +52,7 @@ Describe what you want and press **Run**. The page shows each step while it work
 - To share a picture without its prompt, clear **Keep these settings in the picture** in the settings before you make it. Videos and recordings do not keep their settings.
 - A video can start from a first frame, and LTX-2.5 also takes a last frame. **Continue from the last frame** makes the next clip.
 
-![The Video screen with a finished clip and the one before it](ui/video.png)
+![The Video screen with a finished clip and the picture it continues from](ui/video.png)
 
 ## Models
 
