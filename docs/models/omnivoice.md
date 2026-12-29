@@ -9,22 +9,24 @@ multimodal pull omnivoice
 multimodal serve
 ```
 
-On Linux x86-64, CPU runs use up to 8 threads, one per available physical core. Other CPUs use 2. Changing `--threads` can change the voice even with the same seed. The CPU [benchmarks](../benchmarks.md) use `multimodal serve --threads 8`.
+On Linux x86-64, CPU runs use up to 8 threads, one per available physical core. Other CPUs use 2. The CPU [benchmarks](../benchmarks.md) use `multimodal serve --threads 8`.
 
 ### Text to speech
 
 Use a full sentence for speech without a voice reference or description. For a short phrase, try [describing a voice](#voice-design) or [adding a reference recording](#voice-cloning).
 
 ```sh
-multimodal run omnivoice 'Hello there. Welcome aboard, and thank you for travelling with us today.' -o speech.wav
+multimodal run omnivoice 'Hello there. Welcome aboard, and thank you for travelling with us today.' --seed 42 -o speech.wav
 ```
 
 ```sh
 curl -fsS http://127.0.0.1:8000/v1/audio/speech \
   -H 'Content-Type: application/json' \
-  -d '{"model":"omnivoice","input":"Hello there. Welcome aboard, and thank you for travelling with us today.","response_format":"wav"}' \
+  -d '{"model":"omnivoice","input":"Hello there. Welcome aboard, and thank you for travelling with us today.","seed":42,"response_format":"wav"}' \
   -o speech.wav
 ```
+
+The seed is optional. To repeat a voice on the same CPU, keep both `--seed` and `--threads` the same.
 
 ### Languages
 
