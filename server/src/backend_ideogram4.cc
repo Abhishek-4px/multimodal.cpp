@@ -79,8 +79,8 @@ class Ideogram4Backend final : public Backend {
       const auto& value = settings.at(field);
       if (!value.is_number_integer()) return invalid(field, "expected an integer dimension");
       const auto side = value.get<int64_t>();
-      if (side != 0 && (side < 256 || side > 8192 || side % 16))
-        return invalid(field, "sides must be from 256 to 8192 and divisible by 16");
+      if (side != 0 && (side < 256 || side > 4096 || side % 16))
+        return invalid(field, "sides must be from 256 to 4096 and divisible by 16");
     }
     const auto& steps = settings.at("steps");
     if (!steps.is_number_integer() || steps.get<int64_t>() < 1 || steps.get<int64_t>() > 100)
@@ -120,12 +120,19 @@ class Ideogram4Backend final : public Backend {
         throw std::runtime_error("could not read the Ideogram benchmark noise");
     }
     const int steps = request.steps;
-    const auto output = runtime_.generate(
-        request,
-        [this] {
-          if (cancelled_.load()) throw std::runtime_error("Ideogram generation cancelled");
-        },
-        [this, steps](int step) { queue_.progress(step, steps); });
+    media::Ideogram4Output output;
+    try {
+      output = runtime_.generate(
+          request,
+          [this] {
+            if (cancelled_.load()) throw std::runtime_error("Ideogram generation cancelled");
+          },
+          [this, steps](int step) { queue_.progress(step, steps); });
+    } catch (const std::invalid_argument& error) {  // only the pipeline can count the tokens and size the pictures
+      const std::string_view what = error.what();
+      const char* field = what.find("prompt") != what.npos ? "prompt" : what.find("reference") != what.npos ? "image" : "size";
+      throw MediaRejected(invalid(field, error.what()));
+    }
     if (const auto path = options_.value("benchmark_latent", ""); !path.empty())
       std::ofstream(path, std::ios::binary)
           .write(reinterpret_cast<const char*>(output.latent.data()), std::streamsize(output.latent.size() * sizeof(float)));

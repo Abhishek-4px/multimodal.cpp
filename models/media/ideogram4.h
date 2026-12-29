@@ -32,6 +32,9 @@ struct Ideogram4Output {
   int width, height, steps;
 };
 
+// The size an edit without one keeps: the first picture's, at most 4096 on a side, the most a request may ask for.
+QwenImage21Extent ideogram4_edit_size(QwenImage21Extent picture);
+
 // The publisher's diff_snapback: `output` keeps its changed regions, everything else comes from `reference` (RGB, same size).
 std::vector<uint8_t> ideogram4_snapback(std::span<const uint8_t> output, std::span<const uint8_t> reference, int width,
                                         int height);

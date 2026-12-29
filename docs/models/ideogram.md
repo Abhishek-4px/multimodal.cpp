@@ -41,8 +41,12 @@ curl -fsS http://127.0.0.1:8000/v1/images/edits \
   | jq -er .image_b64 | base64 -d > red-hat.png
 ```
 
-Without a size the result keeps the first picture's, as the publisher does. When the result has the size of the first
-picture, the parts the edit did not change are restored from it (`snapback`, the publisher's default).
+Without a size the result keeps the first picture's, as the publisher does; a picture over 4096 on a side is scaled down
+to fit. When the result has the size of the first picture, the parts the edit did not change are restored from it
+(`snapback`, the publisher's default).
+
+With `bf16` on a 24 GB card, 2048x1536 works for a new picture and for an edit. A 2048x2048 picture, or editing a
+3072x2048 one at any size, runs out of graphics memory: scale large photos down first.
 
 ## Differences from the publisher's script
 
@@ -59,7 +63,7 @@ picture, the parts the edit did not change are restored from it (`snapback`, the
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `size`, `width`, `height` | 1024, or the first picture's | 256 to 8192, multiples of 16 |
+| `size`, `width`, `height` | 1024, or the first picture's | 256 to 4096, multiples of 16 |
 | `steps` | 12 | denoising steps |
 | `seed` | 42 | same seed, same picture; -1 draws one |
 | `n` (`-n`) | 1 | up to ten pictures of one prompt, each with the next seed |

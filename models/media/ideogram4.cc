@@ -239,6 +239,11 @@ std::array<float, 3> from_lab(const std::array<float, 3>& lab) {
 
 }  // namespace
 
+QwenImage21Extent ideogram4_edit_size(QwenImage21Extent picture) {
+  const double fit = std::min(1.0, 4096.0 / std::max(picture.width, picture.height));
+  return {int(std::lround(picture.width * fit)), int(std::lround(picture.height * fit))};
+}
+
 std::vector<uint8_t> ideogram4_snapback(std::span<const uint8_t> output, std::span<const uint8_t> reference, int width,
                                         int height) {
   const size_t pixels = size_t(width) * height;
@@ -436,7 +441,7 @@ struct Ideogram4::Impl {
   template <class Fill>
   void run(ggml_cgraph* graph, ggml_gallocr_t allocator, const Fill& fill) {
     if (!ggml_gallocr_alloc_graph(allocator, graph) || !scratch.fits(graph))
-      throw std::runtime_error("Ideogram: not enough device memory for this picture size");
+      throw std::runtime_error("Ideogram: not enough device memory for this: use a smaller size or a smaller picture to edit");
     fill();
     if (ggml_backend_graph_compute(backend, graph) != GGML_STATUS_SUCCESS)
       throw std::runtime_error("Ideogram graph execution failed");
@@ -513,7 +518,7 @@ struct Ideogram4::Impl {
     QwenImage21Extent resize_to{0, 0};
     if (width == 0 && height == 0) {
       if (r.references.empty()) throw std::invalid_argument("width and height are required without a picture to edit");
-      resize_to = r.references.front().extent;
+      resize_to = ideogram4_edit_size(r.references.front().extent);
       const auto size = snapped(resize_to);
       width = size.width, height = size.height;
     }

@@ -15,8 +15,8 @@
     "image": {"types": ["png", "jpg", "jpeg"], "tasks": ["i2i"], "required": true, "server": "image", "max_items": 10}
   },
   "params": {
-    "width": {"type": "int", "server": "width", "min": 256, "max": 8192, "step": 16},
-    "height": {"type": "int", "server": "height", "min": 256, "max": 8192, "step": 16},
+    "width": {"type": "int", "server": "width", "min": 256, "max": 4096, "step": 16},
+    "height": {"type": "int", "server": "height", "min": 256, "max": 4096, "step": 16},
     "size": {"type": "size", "server": "size", "min": 256, "max": 4096, "step": 16, "values": ["auto"], "flag": "--size"},
     "steps": {"type": "int", "server": "steps", "default": 12, "min": 1, "max": 100, "flag": "--steps"},
     "embed_settings": {"type": "bool", "server": "embed_settings", "default": true},

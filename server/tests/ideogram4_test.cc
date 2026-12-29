@@ -24,6 +24,9 @@ int main() {
     close &= std::abs(vc::media::ideogram4_time(i / 12.0, 1.25 + 0.25 * std::log(4.0), 2.25) - times[i]) < 1e-6f;
   check(close, "schedule");
 
+  const auto wide = vc::media::ideogram4_edit_size({8192, 2048}), small = vc::media::ideogram4_edit_size({1023, 769});
+  check(wide.width == 4096 && wide.height == 1024 && small.width == 1023 && small.height == 769, "edit size");
+
   // A gradient, and the same gradient shaded by 4 with a red rectangle: the edit.
   constexpr int width = 192, height = 128;
   std::vector<uint8_t> reference(width * height * 3), output(reference.size());
