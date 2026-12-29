@@ -113,9 +113,10 @@
     link.click();
     await sleep(3000);
     say("done");
-    // Linux opens the report from the menu itself (e2e.py).
+    // Linux opens the report from the menu itself (e2e.py). Late enough that in the runs which end or lose their
+    // server right after "done", this page is gone first.
     if (!navigator.userAgent.includes("Linux")) {
-      await sleep(2000);
+      await sleep(5000);
       say("open report");
     }
   })().catch(error => say("error " + error));
