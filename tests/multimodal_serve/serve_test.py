@@ -2889,6 +2889,8 @@ class Cloud(BaseHTTPRequestHandler):
             return self.answer(400, json.dumps({"error": error}).encode())
         if self.path == "/v1/audio/speech":
             return self.answer(200, short_sound(), "audio/wav")
+        if self.path == "/v1/audio/transcriptions":
+            return self.answer(200, b'data: {"type":"transcript.text.done","text":"Hello"}\n\n', "text/event-stream")
         picture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
         event = {"type": "image_generation.completed", "b64_json": picture}
         self.answer(200, f"data: {json.dumps(event)}\n\n".encode(), "text/event-stream")
@@ -2960,11 +2962,17 @@ def page_quiet(router):
         until("""!document.querySelector('#cloud-dialog').open && !!document.querySelector('#takes li') && !!document.querySelector('#cloud-run')""")
         posts = lambda: [path for method, path, _ in Cloud.seen if method == "POST"]
         assert posts() == ["/v1/deploy", "/v1/audio/speech"], Cloud.seen
+        until("""(document.querySelector('#tool-again').click(), true)""")
+        until("""document.querySelectorAll('#takes li').length === 2 && !!document.querySelector('#cloud-run')""")
+        until("""(document.querySelector('#tool-edit').click(), true)""")
+        until("""document.querySelector('#text').value === 'first' && !!document.querySelector('#cloud-run')""")
+        assert posts() == ["/v1/deploy", "/v1/audio/speech", "/v1/audio/speech"], Cloud.seen
+        Cloud.seen.clear()
         until("""(document.querySelector('#stream').click(), true)""")  # the local fixture offers WAV only
         for text, button in (("second", "#cloud-run"), ("local", "#go")):
             until(f"""(document.querySelector('#text').value = '{text}', document.querySelector('{button}').click(), true)""")
             until("""!document.querySelector('#text').value && !!document.querySelector('#cloud-run')""")
-        assert posts() == ["/v1/deploy", "/v1/audio/speech", "/v1/audio/speech"], Cloud.seen
+        assert posts() == ["/v1/audio/speech"], Cloud.seen
         assert len(router.starts(VOICE)) == 1
         until("""(location.hash = 'video', document.querySelector('#c-model').innerText.includes('ltx'))""")
         assert until("String(!!document.querySelector('#cloud-run'))") == "false"
@@ -3157,6 +3165,14 @@ def page_destination(router):
         elif "not sent to Cloud" not in until("document.querySelector('main').innerText"):
             wrong.append("the recording does not say that it was not sent")
 
+        # A single recording shows its destination until Stop, then leaves the next recording local.
+        click("#cloud-run")
+        until("document.querySelector('#go').textContent.includes('Stop and send to Cloud')")
+        assert until("document.querySelector('#c-model .tag').textContent") == "Cloud"
+        time.sleep(1)
+        goes('#go[data-act="stop"]', "one Cloud recording")
+        until("!!document.querySelector('#cloud-run')")
+        assert sent() == ["/v1/audio/transcriptions"] and until("document.querySelector('#c-model .tag').textContent") == "Runs here"
         Cloud.seen.clear()
         before = here()
         until(f"""(input => input && (files => ([1, 2, 3].forEach(n => files.items.add(new File([new Uint8Array({list(short_sound())})], n + ".wav"))),

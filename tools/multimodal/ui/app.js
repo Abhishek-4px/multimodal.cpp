@@ -701,7 +701,7 @@ function speechTake(m, key, text, lines, format, there) {
 // The split button gives just this job permission, never the screen. The symbol is not saved with history.
 const once = Symbol();
 export const placed = (m, set, there = inCloud(m.id)) => there
-  ? {cloud: true, name: m.name + " (Cloud)", set: cloudSet(m, set), ...typeof there === "symbol" && {[once]: there}}
+  ? {cloud: true, name: m.name + " (Cloud)", set: cloudSet(m, set), ...typeof there === "symbol" && {singleCloud: true, [once]: there}}
   : {name: m.name, set, ...deviceField(m.id)};
 async function speechInputs(m, reference, words) {
   const role = refRole(m);
@@ -1202,7 +1202,7 @@ function drawPlayer() {
   swap(el, (seen ? `<b>${esc(take.text)}</b>` : `<button type="button" class="round" id="tool-play" data-tool="play" ${noLines}></button><div class="wave" id="seek" role="slider" tabindex="${noLines ? -1 : 0}" aria-label="Position" aria-valuemin="0" aria-valuemax="${take.seconds.toFixed(1)}">${line}${line}</div><time></time>${take.done ? `<select id="speed" aria-label="Playback speed" title="Playback speed">${SPEEDS.map(speed => `<option value="${speed}"${speed === audio.defaultPlaybackRate ? " selected" : ""}>${speed}×</option>`).join("")}</select>` : "<span></span>"}`)
     + (seen ? "" : `<label class="volume">Volume <input id="volume" type="range" min="0" max="100" value="${Math.round(volume * 100)}" aria-label="${nativeVolume ? "Playback volume" : "Live playback volume; use device controls for saved sound"}">${nativeVolume ? "" : "<span>Use device controls for saved sound</span>"}</label>`)
     + (!take.done ? `<div class="tools"></div>` : S.asking === take.id ? `<div class="tools"><span>Delete it?</span><button type="button" class="chip danger" data-tool="delete">Delete</button><button type="button" class="chip" id="tool-keep" data-tool="keep">Keep</button></div>`
-      : `<div class="tools">${seen ? pictureTools(take) : take.kind === "speech" ? tool("again", "Say it again", noLines) + tool("edit", "Edit the text", noLines) + tool("save", `Save ${take.format.toUpperCase()}`, noLines)
+      : `<div class="tools">${seen ? pictureTools(take) : take.kind === "speech" ? tool("again", take.singleCloud ? "Say it again in Cloud" : "Say it again", noLines) + tool("edit", "Edit the text", noLines) + tool("save", `Save ${take.format.toUpperCase()}`, noLines)
         : tool("again", "Transcribe again") + (take.lines.length ? tool("edit", "Correct the text", `aria-pressed="${S.editing === take.id}"`) + tool("copy", "Copy the text") : "") + tool("save", "Save", menuOf("save"))}${tool("star", take.star ? "Remove from favourites" : "Keep in favourites", `aria-pressed="${!!take.star}"`)}${tool("code", "Command and API request", menuOf("code"))}${tool("bin", "Delete")}</div>`)
     + `<p${vietnamese(who(take))}>${seen ? esc(pictureFacts(take)) : `${esc(who(take))}<span>${facts(take) && ", " + facts(take)}</span>`}</p>`);
   if (!seen) mark(take);
@@ -1275,9 +1275,9 @@ function stopCloud(kind) {
   cancelCloud(kind);
 }
 
-// A Cloud result is run again from a screen that says so: nothing goes to Cloud from one that says "Runs here".
+// Repeat a single Cloud job without moving the next job to Cloud. Only the choice is stored, never the permission.
 export function moveToCloud(take) {
-  delete take[once];
+  if (take.singleCloud) { take[once] = S[take.kind].once ??= Symbol(); return; }
   if (!take.cloud || S[take.kind].cloud) return;
   where(take.model, true);
   choose(take.model).then(drawBox);
@@ -1302,18 +1302,19 @@ function drawDock() {
   if (!m) { $("#alert").innerHTML = S.problem ? problem(S.problem) : ""; return; }
   const key = keyOf(m.id), p = precisionOf(m.id), job = S.pulls[key], bar = $("#bar"), focus = document.activeElement;
   const remote = inCloud(m.id);
+  const cloudRecording = S.kind === "transcription" && cloud.allows(S.job?.take);
   const inside = bar.contains(focus);
   const queue = S.kind === "speech" && S.job && ready(m.id), verb = (S.kind === "speech" ? "Generate" : "Run") + (remote ? " in cloud" : "");
   const voice = S.kind === "speech" && (voices(m).length || refRole(m))
     ? `<button type="button" class="chip" id="c-voice" popovertarget="voice-sheet" data-tone="${voices(m).indexOf(value(m, "voice")) % TONES}" aria-label="Voice: ${esc(voiceLabel(m))}">${glyph(voiceLabel(m))}<span>${esc(voiceLabel(m))}</span>${icon("down")}</button>` : "";
   const split = !S.job && !remote && !active(job) && !(S.kind === "transcription" && S.files.length) && cloud.url && (!cloud.status || cloud.models.has(m.id));
-  const run = S.job ? `<button type="button" class="get end" id="go" data-act="stop">${icon("stop")}Stop</button>`
+  const run = S.job ? `<button type="button" class="get end" id="go" data-act="stop">${icon("stop")}${cloudRecording && S.job.doing === "Listening" ? "Stop and send to Cloud" : "Stop"}</button>`
       : remote && !cloudReady() ? `<button type="button" class="get end" id="go" disabled>${S.kind === "transcription" ? "Record" : verb}</button>`
       : !remote && active(job) ? `<div class="load end">${pulling(key, job)}<button type="button" class="chip" id="go" data-cancel="${esc(key)}">Cancel</button></div>`
       : ready(m.id) ? S.kind !== "transcription" ? `<button type="button" class="get end" id="go" data-act="${S.kind === "speech" ? "speak" : "create"}">${icon("send")}${verb}${matchMedia("(pointer:fine)").matches ? ' <kbd aria-hidden="true">Enter</kbd>' : ""}</button>` : `<button type="button" class="get end" id="go" data-act="record">${icon("record")}Record</button>`
       : p.available && !p.needs_conversion ? `<button type="button" class="get end" id="go" data-act="pull-go">${icon("save")}${load(p)}</button>` : "";
   const cloudRun = `<button type="button" class="get" id="cloud-run" data-act="cloud-run" aria-label="Run in KittenML Cloud" title="Run in KittenML Cloud">${icon("cloud")}${run ? "" : "Run in Cloud"}</button>`;
-  swap(bar, chip("model", `<span>${esc(m.name)}</span>${cloud.opened ? `<em class="tag">${remote ? "Cloud" : "Runs here"}</em>` : ""}${icon("down")}`) + voice
+  swap(bar, chip("model", `<span>${esc(m.name)}</span>${cloud.opened ? `<em class="tag">${remote || cloudRecording ? "Cloud" : "Runs here"}</em>` : ""}${icon("down")}`) + voice
     + (queue ? '<button type="button" class="chip" id="queue-speech" data-act="speak">Queue speech</button>' : "")
     + (split ? `<div class="split end">${run}${cloudRun}</div>` : run));
   if (inside && document.activeElement === document.body) {
@@ -1337,7 +1338,11 @@ function runOnce() {
   else create(ticket);
 }
 function offerCloud(local = "") {
-  const {model} = S, input = box.value;
+  const {model} = S, input = box.value, m = S.manifests[model];
+  if (S.kind === "transcription" && (translates(m) && S.values[model]?.translate || value(m, "diarizer"))) {
+    S.problem = {message: "Translation and speaker labels work only on this computer.", hint: "Turn them off in Settings to record in Cloud."};
+    return drawDock();
+  }
   if (S.kind !== "transcription" && !input.trim()) return box.focus();
   if (!local && cloudReady() && cloud.models.has(model)) return runOnce();
   const form = $("form", cloudDialog), field = $("#cloud-once-key"), submit = $("[type=submit]", form), message = $("#cloud-message");
@@ -1418,7 +1423,7 @@ function waited() {
   if (el && cloud.since) el.textContent = clock((Date.now() - cloud.since) / 1000);
 }
 setInterval(waited, 1000);
-cloud.allows = take => !!take?.cloud && (take[once] ? take[once] === S[take.kind].once : S[take.kind].cloud);
+cloud.allows = take => !!take?.cloud && (take.singleCloud ? !!take[once] && take[once] === S[take.kind].once : S[take.kind].cloud);
 cloud.changed = () => {
   if (!cloud.key) for (const kind in FIRST_MODEL) delete S[kind].once;
   // A model that Cloud does not list runs here.
@@ -1699,14 +1704,14 @@ const only = (query, button) => { for (const el of $$(query)) el.setAttribute("a
 async function restore(take, edit) { // the model and settings a result was made with
   const {voice} = take.values;
   if (!S.models.has(take.model)) return note("That model is not in this version.");
-  if (take.cloud && !cloud.opened) return note("Open KittenML Cloud from the model list first.");
+  if (take.cloud && !cloud.opened && !(edit && take.singleCloud)) return note("Open KittenML Cloud from the model list first.");
   if (micOpen()) return note("Stop the recording first.");
   if (!edit && take.ref && !sameSound(take)) return note(lostSound(take));
   if (S.ref && S.saved.includes(voice)) return note("Save the new recording first, or remove it.");
   S.picked[take.model] = take.key.slice(take.model.length + 1);
   S.values[take.model] = {...take.values};
   if (take.kind === "speech" && !take.cast) S.format = take.format; // a play is always WAV
-  where(take.model, !!take.cloud);
+  where(take.model, !!take.cloud && !take.singleCloud);
   const moved = !take.cloud && await useDevice(take.model, take.device);
   await choose(take.model);
   if (S.manifests[take.model]) tidy(S.manifests[take.model]);
@@ -1731,8 +1736,12 @@ async function useTool(take, tool) {
   else if (take.kind === "transcription" && tool === "edit") { S.editing = S.editing ? null : take.id; drawPaper(); drawPlayer(); if (S.editing) $("#paper [data-line]").focus({preventScroll: true}); }
   else if (tool === "copy") navigator.clipboard.writeText(take.lines.map(transcriptLine).join("\n")).then(() => note("Copied."), () => note("The browser did not allow copying."));
   else if (take.kind === "transcription" && tool === "save") { if (S.menu === "save") closeMenu("save"); else openMenu("save"); }
-  else if (tool === "again" && !S.job && await restore(take) && inCloud(take.model) === !!take.cloud) { // unless moved meanwhile
-    if (!has(S.model, tagOf(S.model))) { box.value = take.text; grow(); $("#go")?.focus(); }
+  else if (tool === "again" && !S.job && await restore(take) && S.model === take.model && inCloud(take.model) === (!!take.cloud && !take.singleCloud)) { // unless moved meanwhile
+    if (take.singleCloud) {
+      if (!cloudReady() || !cloud.models.has(take.model)) return note("Open KittenML Cloud from the model list first.");
+      speak(take.text, S.speech.once ??= Symbol());
+    }
+    else if (!ready(S.model, !!take.cloud)) { box.value = take.text; grow(); $("#go")?.focus(); }
     else if (take.lineEdit) speakEditable(take.text, {lines: take.cast, tail: take.lineEdit.tail});
     else speak(take.text);
   }
