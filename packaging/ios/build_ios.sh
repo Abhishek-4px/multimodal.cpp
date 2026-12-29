@@ -15,7 +15,8 @@
 #   kitten-asr   KittenASR Tiny, Small Enhanced and Medium Enhanced  (native KittenASR SDK)
 # Runner frameworks use the desktop runner names (packaging/runners.json) and these routes:
 #   kokoro, turbo, ggml-tts -> ggml-tts; qwen-tts -> qwen-native; gguf-asr -> speech; whisper; indic; kitten-asr;
-#   cohere-asr (Cohere Transcribe 2.0 and Nano, Nemotron 3.5 ASR, AST AudioSet; runner on ggml 4b32604);
+#   cohere-asr (Cohere Transcribe 2.0 and Nano, Nemotron 3.5 ASR, AST AudioSet, Moonshine Streaming, WeSpeaker and
+#   Nemotron 3 Diarization; runner on ggml 4b32604);
 #   kitten2 (KittenTTS 2 ternary; runner on ggml 4b32604)
 # Needs: cmake >= 3.28, ninja, git, an iPhoneOS SDK (IOS_SDK), clang (Linux: LLVM 19 + lld; macOS: Xcode), rcodesign or codesign.
 # The runner frameworks also need header-only Boost >= 1.74 and nlohmann/json in their own prefixes (IOS_BOOST_INCLUDE,
@@ -134,7 +135,7 @@ ggml-tts)
   # kokoro-f16-vectors kokoro-ios kokoro-numbers" is the Chatterbox iPhone setup (weights used in place).
   git -C "$S/audio" reset -q --hard; git -C "$S/audio" clean -qfd  # stacked patches cannot be re-checked one by one, so re-runs start clean
   audio_callback=OFF
-  for p in ${MM_IOS_GGML_TTS_PATCHES:-apple-cpu-sgemm apple-cpu-chatterbox turbo-metal turbo-clone streaming breeze-cpu-memory breeze-empty-speech-cache breeze-ios-option-cache breeze-metal-mmap breeze-ios-borrow-cpu-weights breeze-mmap-upload kokoro-f16-vectors kokoro-ios kokoro-numbers kitten2-shared-assets mmap-failure-message bf16-chunked-upload breeze-ios-copy-failure read-files-in-blocks read-gguf-header-once}; do
+  for p in ${MM_IOS_GGML_TTS_PATCHES:-apple-cpu-sgemm apple-cpu-chatterbox turbo-metal turbo-clone streaming breeze-cpu-memory breeze-empty-speech-cache breeze-ios-option-cache breeze-metal-mmap breeze-ios-borrow-cpu-weights breeze-mmap-upload kokoro-f16-vectors kokoro-ios kokoro-numbers kitten2-shared-assets mmap-failure-message bf16-chunked-upload breeze-ios-copy-failure read-files-in-blocks read-gguf-header-once omnivoice-short-text}; do
     git -C "$S/audio" apply "$repo/models/ggml_tts/sdk-$p.patch"
     if [[ $p == streaming ]]; then audio_callback=ON; fi
   done
@@ -340,7 +341,7 @@ cohere-asr|kitten2)
   # Metal, the Arm CPU backend and Accelerate. The plugins link them through find_package(ggml).
   [[ -n $framework ]] || { echo "$route is a runner framework: use $0 app OUT $route" >&2; exit 2; }
   clone https://github.com/ggml-org/ggml.git 4b326040f9303c302abf1ab9703261be2286b167 "$S/cohere-ggml" nosub
-  for patch in ggml_arm_f16_f32 ggml_arm_bf16 ggml_cpu_repack ggml_cpu_attention_tiles; do
+  for patch in ggml_arm_f16_f32 ggml_arm_bf16 ggml_cpu_repack ggml_cpu_attention_tiles ggml_alloc_topology; do
     git -C "$S/cohere-ggml" apply --reverse --check "$repo/tools/$patch.patch" 2>/dev/null ||
       git -C "$S/cohere-ggml" apply "$repo/tools/$patch.patch"
   done
@@ -349,7 +350,7 @@ cohere-asr|kitten2)
   cmake -S "$S/cohere-ggml" -B "$out/b-cohere-ggml" -G Ninja "$TC" -DCMAKE_BUILD_TYPE=Release "${CPU[@]}" \
     -DBUILD_SHARED_LIBS=OFF -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF "-DCMAKE_INSTALL_PREFIX=$out/sdk/cohere-ggml"
   cmake --build "$out/b-cohere-ggml" --target install --parallel "$J"
-  models='stub;cohere_asr;moonshine_asr;nemotron_asr;ast_audioset'; args=("-DCMAKE_PREFIX_PATH=$out/sdk/cohere-ggml"); libs=()
+  models='stub;cohere_asr;moonshine_asr;nemotron_asr;ast_audioset;wespeaker;nemotron_diar'; args=("-DCMAKE_PREFIX_PATH=$out/sdk/cohere-ggml"); libs=()
   if [[ $route == kitten2 ]]; then
     cmake -S "$repo/models/kitten_tts/kt2n/text_deps" -B "$out/b-kt2n-text" -G Ninja "$TC" -DCMAKE_BUILD_TYPE=Release \
       "-DCMAKE_INSTALL_PREFIX=$out/sdk/kt2n-text"
@@ -361,8 +362,10 @@ image)
   # Qwen Image 2.1, FLUX.3 Image Klein and MiniMax-H3-Image (server-side GGML media backends): ggml 4b32604 with Metal,
   # libpng and ICU (tokenizer) as static iOS libraries.
   clone https://github.com/ggml-org/ggml.git 4b326040f9303c302abf1ab9703261be2286b167 "$S/media-ggml" nosub
-  git -C "$S/media-ggml" apply --reverse --check "$repo/tools/ggml_arm_bf16.patch" 2>/dev/null ||
-    git -C "$S/media-ggml" apply "$repo/tools/ggml_arm_bf16.patch"
+  for patch in ggml_arm_bf16 ggml_alloc_topology; do
+    git -C "$S/media-ggml" apply --reverse --check "$repo/tools/$patch.patch" 2>/dev/null ||
+      git -C "$S/media-ggml" apply "$repo/tools/$patch.patch"
+  done
   on_demand_kernels "$S/media-ggml"
   report_failures "$S/media-ggml"
   P="$out/sdk/media"

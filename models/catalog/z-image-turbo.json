@@ -89,6 +89,11 @@
       "max": 100,
       "flag": "--steps"
     },
+    "embed_settings": {
+      "type": "bool",
+      "server": "embed_settings",
+      "default": true
+    },
     "seed": {
       "type": "int",
       "server": "seed",
@@ -146,6 +151,11 @@
     "stream": false
   },
   "route": "/v1/images/generations",
+  "text_encoders": {
+    "bf16": {"file": "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-bf16.gguf", "memory_gb": 7.5},
+    "q8_0": {"file": "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-q8_0.gguf", "memory_gb": 4.3},
+    "q4_k": {"file": "Z-Image-Turbo-GGUF/z-image-turbo-text-encoder-q4_k.gguf", "memory_gb": 2.6}
+  },
   "precisions": {
     "bf16": {
       "backends": [
@@ -355,6 +365,7 @@
       "default_on": [
         "metal"
       ],
+      "fallback_on": ["cuda", "rocm"],
       "cpu_default_platforms": ["darwin-arm64"],
       "cpu_platforms": ["linux-x86_64", "linux-arm64", "darwin-arm64", "windows"],
       "backend_platforms": {"metal": ["darwin-arm64"], "cuda": ["linux-x86_64", "linux-arm64", "windows"], "rocm": ["linux-x86_64", "linux-arm64"]},

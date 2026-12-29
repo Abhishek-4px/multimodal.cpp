@@ -1,4 +1,4 @@
-# Parakeet TDT 0.6B v3
+# Parakeet TDT 0.6B v3 speech-to-text
 
 ## Run it
 

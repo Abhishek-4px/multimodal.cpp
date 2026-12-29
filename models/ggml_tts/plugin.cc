@@ -34,6 +34,7 @@
 #include "../kokoro/spoken_text.h"
 #include "clone.h"
 #include "perth.h"
+#include "stream_limits.h"
 #include "vc/audio.h"
 #include "vc/model.h"
 #include "vc/platform.h"
@@ -296,7 +297,7 @@ struct Job {
 };
 
 struct Worker {
-  Session offline{nullptr, audiocpp_session_free};
+  Session offline{nullptr, audiocpp_session_free};  // BreezeTTS with streaming on: one streaming session for both modes
 #if defined(MM_GGML_TTS_STREAMING)
   Session streaming{nullptr, audiocpp_session_free};
 #endif
@@ -320,6 +321,11 @@ class Instance final : public vc::ModelInstance {
       if (!streaming->is_bool()) throw std::invalid_argument("streaming must be a boolean");
       streaming_ = options.bool_or("streaming", false);
     }
+#if defined(MM_GGML_TTS_STREAMING)
+    // A build with the audio callback streams BreezeTTS on NVIDIA unless the options say otherwise.
+    else
+      streaming_ = std::string_view(family_.runtime_id) == "breeze_tts" && ctx.device_kind == MM_DEVICE_CUDA;
+#endif
 #if !defined(MM_GGML_TTS_STREAMING)
     if (streaming_) throw std::invalid_argument("this GGML TTS build lacks the audio callback extension");
 #endif
@@ -507,9 +513,12 @@ class Instance final : public vc::ModelInstance {
     }
     device_ = {backend(ctx.device_kind), ctx.device, static_cast<int>(threads)};
     workers_.resize(worker_count);
+    // A second BreezeTTS session would load the weights again (Q8_0: +4.4 GiB), so its streaming session also runs
+    // buffered requests (sdk-streaming.patch allows that).
+    const char* mode = streaming_ && breeze_ ? "streaming" : "offline";
     for (auto& worker : workers_) {
       audiocpp_session* session = nullptr;
-      check(audiocpp_session_create(model_.get(), "tts", "offline", &device_, session_options.get(), &session));
+      check(audiocpp_session_create(model_.get(), "tts", mode, &device_, session_options.get(), &session));
       worker.offline.reset(session);
     }
     if (streaming_ && runtime == "fish_drama3") drama_session_options_ = std::move(session_options);
@@ -588,6 +597,16 @@ class Instance final : public vc::ModelInstance {
     if (params.marking == MM_MARKING_WATERMARK && !watermark_) return unsupported("watermark without the Perth tensors");
     if (speed && !(params.speed >= 0.5 && params.speed <= 2.0))
       return Status::Error(MM_ERR_INVALID_REQUEST, "speed must be between 0.5 and 2", "speed");
+    // BreezeTTS sizes its KV cache by max_tokens before it generates (about 0.1 MiB of GPU and 0.2 MiB of host memory
+    // each, twice that with cfg_scale). 16384 frames are twice the 600 s of audio a request may return.
+    const int64_t token_limit = breeze_ ? 16384 : 100000;
+    const auto token_error = [token_limit] {
+      return Status::Error(MM_ERR_INVALID_REQUEST, "max_tokens must be a whole number from 1 to " + std::to_string(token_limit),
+                           "max_tokens");
+    };
+    if ((params.sampler.present & MM_SAMPLER_HAS_MAX_NEW_TOKENS) &&
+        !(params.sampler.max_new_tokens > 0 && params.sampler.max_new_tokens <= token_limit))
+      return token_error();
     // BreezeTTS maps the OpenAI-style sampler fields itself (cfg_scale is the publisher's name for guidance_scale).
     constexpr uint32_t breeze_sampler = MM_SAMPLER_HAS_TEMPERATURE | MM_SAMPLER_HAS_TOP_P | MM_SAMPLER_HAS_TOP_K |
                                         MM_SAMPLER_HAS_MAX_NEW_TOKENS | MM_SAMPLER_HAS_CFG_SCALE;
@@ -611,8 +630,6 @@ class Instance final : public vc::ModelInstance {
         return Status::Error(MM_ERR_INVALID_REQUEST, "invalid top_k", "top_k");
       if ((sp.present & MM_SAMPLER_HAS_REPETITION_PENALTY) && !(sp.repetition_penalty > 0 && sp.repetition_penalty <= 5))
         return Status::Error(MM_ERR_INVALID_REQUEST, "invalid repetition_penalty", "repetition_penalty");
-      if ((sp.present & MM_SAMPLER_HAS_MAX_NEW_TOKENS) && !(sp.max_new_tokens > 0 && sp.max_new_tokens <= 100000))
-        return Status::Error(MM_ERR_INVALID_REQUEST, "invalid max_new_tokens", "max_new_tokens");
       if (!want(MM_SAMPLER_HAS_TEMPERATURE, "temperature", real(sp.temperature)) ||
           !want(MM_SAMPLER_HAS_TOP_P, "top_p", real(sp.top_p)) ||
           !want(MM_SAMPLER_HAS_TOP_K, "top_k", std::to_string(sp.top_k)) ||
@@ -786,6 +803,8 @@ class Instance final : public vc::ModelInstance {
           if (field.first == "reference_audio_b64" || field.first == "reference_text" ||
               field.first == "x_vector_only_mode" || field.first == "norm_loudness") continue;
           if (!request_options_.contains(field.first)) return unsupported(field.first.c_str());
+          if (const char* why = vc::ggml_tts::stream_control_error(field.first, field.second.is_number(), field.second.num))
+            return Status::Error(MM_ERR_INVALID_REQUEST, why, field.first);
           if (kokoro() && field.first == "phonemes") {
             if (!field.second.is_array() || field.second.arr.empty())
               return Status::Error(MM_ERR_INVALID_REQUEST, "phonemes must contain at least one chunk", "phonemes");
@@ -805,8 +824,10 @@ class Instance final : public vc::ModelInstance {
           } else if (omni && field.first == "duration_sec" && field.second.is_number() &&
                      field.second.num > 0 && field.second.num <= 600) {
             value = std::to_string(field.second.num);
-          } else if (field.first == "max_tokens" && field.second.is_number() && field.second.num > 0 &&
-                     field.second.num <= 100000 && field.second.num == std::floor(field.second.num)) {
+          } else if (field.first == "max_tokens") {  // never through to the Breeze branches below, which take any value
+            if (!field.second.is_number() || !(field.second.num > 0 && field.second.num <= token_limit) ||
+                field.second.num != std::floor(field.second.num))
+              return token_error();
             value = std::to_string(static_cast<int>(field.second.num));
           } else if (breeze_ && field.second.is_string()) {  // instruct, text_chunk_mode, stream_chunk_policy
             value = field.second.str;
@@ -1038,16 +1059,12 @@ class Instance final : public vc::ModelInstance {
   }
 #if defined(MM_GGML_TTS_STREAMING)
   void synthesize_stream(const Job& job, Worker& worker) {
-    if (!worker.streaming) {
+    if (!breeze_ && !worker.streaming) {
       const std::unique_ptr<audiocpp_options, decltype(&audiocpp_options_free)>
           options(audiocpp_options_create(), audiocpp_options_free);
       if (!options) throw std::bad_alloc();
       const auto runtime = std::string_view(family_.runtime_id);
       if (runtime == "qwen3_tts") check(audiocpp_options_set(options.get(), "qwen3_tts.stream_decoder", "stateful"));
-      else if (breeze_ && (std::string_view(device_.backend) == "cuda" || std::string_view(device_.backend) == "hip"))
-        check(audiocpp_options_set(options.get(), "breeze_tts.round_bf16_fusion", "true"));  // bit-identical, fewer launches
-      else if (breeze_ && std::string_view(device_.backend) == "metal")
-        check(audiocpp_options_set(options.get(), "breeze_tts.batched_cfg", "true"));  // one backbone weight read per frame
       const auto* configured = runtime == "fish_drama3" ? drama_session_options_.get() : options.get();
       audiocpp_session* session = nullptr;
       check(audiocpp_session_create(model_.get(), "tts", "streaming", &device_, configured, &session));
@@ -1079,7 +1096,8 @@ class Instance final : public vc::ModelInstance {
         return 1;
       }
     };
-    const auto status = audiocpp_stream_run_audio(worker.streaming.get(), job.request.get(), publish, &state);
+    auto* session = breeze_ ? worker.offline.get() : worker.streaming.get();
+    const auto status = audiocpp_stream_run_audio(session, job.request.get(), publish, &state);
     if (state.error) std::rethrow_exception(state.error);
     check(status);
     if (state.offset == 0) throw std::runtime_error("streaming synthesis produced no audio chunks");

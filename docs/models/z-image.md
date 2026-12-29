@@ -1,4 +1,4 @@
-# Z-Image Turbo
+# Z-Image Turbo image generation
 
 Text to image, image to image and inpainting with [Tongyi-MAI/Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache-2.0). Text to image is verified
 on NVIDIA GPUs with 24 GB, AMD GPUs with 16 and 24 GB, x86-64 and ARM64 CPUs and an Apple M6 Mac with 16 GB. Image to image and
@@ -99,6 +99,13 @@ By default the whole model stays on the card. Peak at 1024x1024:
 
 Image to image and inpainting take 0.6 GiB more on an RX 7900 XTX, with and without offload.
 
+The text encoder is `bf16` whatever the transformer's precision. `--text-encoder q8_0` or `q4_k` loads a smaller one
+(`run`, `pull` and `serve`; over HTTP, the `text_encoder` field of a picture request or a download). This is supported but
+not the optimal path: it is a lower precision, and pictures differ from those of the `bf16` encoder in layout and detail.
+Use it when `bf16` does not fit. With the `q4_k` transformer, the `q4_k` encoder peaks at about 7 GiB on an RTX 3070
+instead of the 11.7 above, so an 8 GB card runs it without offload, and needs about 8 GiB of memory on an x86-64 CPU
+instead of 13. The download is 6.5 GB instead of 11.7.
+
 `--offload auto` (with `multimodal serve` or `run`) turns offload on when the model does not fit in the card's free memory; a
 size such as `--offload 16GB` turns it on when the model does not fit in that size. The text encoder then stays in system
 memory and passes through the card one layer at a time. The last layers of the transformer are copied in for each picture; on
@@ -141,6 +148,8 @@ multimodal run z-image 'A red fox in fresh snow at sunrise' --size 512x512 -o fo
 - 2048x2048 does not fit a 24 GB card: the request fails with "graph does not fit on the device" (the publisher's
   pipeline with everything on the card runs out of memory there too).
 - `bf16` and `f16` do not fit a 16 GB AMD card by default; with `--offload auto` they do.
+- On an NVIDIA or AMD GPU with too little free memory for `bf16` (about 21 GB) and enough for `q8_0`, a model named
+  without a precision takes `q8_0`, unless `bf16` is already downloaded.
 - On 8 cores of an AMD EPYC 9V74 a 256x256 picture takes about 22 seconds and 20 GB of RAM (`bf16`), 18 seconds with `q4_k`.
 - On an ARM64 Linux CPU the default is `q4_k`, so that it fits a 16 GB machine: a 1024x1024 picture takes about 13 GiB of
   memory (`q8_0` 16 GiB, `bf16` 21 GiB) and about 54 minutes on 8 Neoverse V3 cores.

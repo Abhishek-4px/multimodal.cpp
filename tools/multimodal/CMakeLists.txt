@@ -42,6 +42,7 @@ mm_embed("${CMAKE_CURRENT_SOURCE_DIR}/ui/pictures.js" MM_UI_PICTURES)
 mm_embed("${CMAKE_CURRENT_SOURCE_DIR}/ui/library.js" MM_UI_LIBRARY)
 mm_embed("${CMAKE_CURRENT_SOURCE_DIR}/ui/cast.js" MM_UI_CAST)
 mm_embed("${CMAKE_CURRENT_SOURCE_DIR}/ui/stream.js" MM_UI_STREAM)
+mm_embed("${CMAKE_CURRENT_SOURCE_DIR}/ui/cloud.js" MM_UI_CLOUD)
 mm_embed("${CMAKE_CURRENT_SOURCE_DIR}/ui/mic.js" MM_UI_MIC)
 mm_embed("${CMAKE_CURRENT_SOURCE_DIR}/ui/microphone.js" MM_UI_MICROPHONE)
 mm_embed("${CMAKE_CURRENT_SOURCE_DIR}/ui/figtree.woff2" MM_UI_FONT)
@@ -82,9 +83,24 @@ if(MM_PACKAGE_VERSION)
   set(mm_version "${MM_PACKAGE_VERSION}")
 endif()
 
+# The oldest GPU this package has CUDA code for; an older one gets the CPU (cli_options.cc). "75-real;100-virtual" gives
+# 75, "native" or "all" give 0 (no floor). Without a list, MultimodalToolchain.cmake's default starts at 75.
+set(mm_cuda_archs 75)
+if(DEFINED CMAKE_CUDA_ARCHITECTURES)
+  set(mm_cuda_archs ${CMAKE_CUDA_ARCHITECTURES})
+  list(FILTER mm_cuda_archs INCLUDE REGEX "^[0-9]+")
+endif()
+set(mm_cuda_floor 0)
+if(mm_cuda_archs)
+  list(SORT mm_cuda_archs COMPARE NATURAL)
+  list(GET mm_cuda_archs 0 mm_cuda_floor)
+  string(REGEX MATCH "^[0-9]+" mm_cuda_floor "${mm_cuda_floor}")
+endif()
+
 file(RELATIVE_PATH mm_prefix_from_bin "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_PREFIX}")
 target_compile_definitions(multimodal PRIVATE
   MM_BUILD_BACKEND="${MM_MULTIMODAL_DEFAULT_BACKEND}"
+  MM_CUDA_MIN_CAPABILITY=${mm_cuda_floor}
   MM_VERSION="${mm_version}"
   MM_INSTALL_PREFIX_RELATIVE_DIR="${mm_prefix_from_bin}"
   MM_INSTALL_LIBEXEC_DIR="${CMAKE_INSTALL_LIBEXECDIR}"

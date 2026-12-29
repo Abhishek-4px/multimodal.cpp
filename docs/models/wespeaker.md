@@ -1,4 +1,4 @@
-# WeSpeaker ResNet34-LM
+# WeSpeaker ResNet34-LM speaker embedding and diarization
 
 WeSpeaker turns a recording of one speaker into a speaker embedding: 256 numbers that are close for the same voice and far apart for different voices. It can also [say who speaks when](#diarization) in a recording of several people. The server refuses `stream` and live sessions for this model.
 
@@ -110,7 +110,7 @@ The results are close to the publisher's program but not the same: the clusterin
 | `f16` | 13 MB | FP16 weights, FP32 arithmetic | FP16 weights and products, FP32 feature maps | the same |
 | `bf16` | 13 MB | BF16 weights; BF16 products in most convolutions with AVX-512 BF16 (AMD Zen 4, Intel Cooper Lake or newer), else FP32 arithmetic | BF16 weights and products, FP32 feature maps; needs an Ampere or newer GPU | BF16 weights held as FP16, FP16 products, FP32 feature maps |
 
-Choose one with `multimodal pull wespeaker-resnet34-lm:bf16`. It runs on Linux x86-64, on Linux ARM64 CPUs, on the CPU of Android phones, and on Apple silicon Macs, on the CPU or with Metal (which holds `bf16` weights in FP16), and on Windows on a CPU or with CUDA. On a CPU it uses one thread per physical core; set the load option `threads` in the model's server `options`, or `--threads` with the CLI, to change that.
+Choose one with `multimodal pull wespeaker-resnet34-lm:bf16`. It runs on Linux x86-64, on Linux ARM64 CPUs, on the CPU of Android phones, and on Apple silicon Macs, on the CPU or with Metal (which holds `bf16` weights in FP16), and on Windows on a CPU or with CUDA. On an iPhone it runs with Metal: add `--device iphone`. On a CPU it uses one thread per physical core; set the load option `threads` in the model's server `options`, or `--threads` with the CLI, to change that.
 
 The weights are [CC BY 4.0](https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/tree/f0c48c298fd835726c27956a5d617bad7115627e), by the WeSpeaker authors. [Licences](../licences.md)
 

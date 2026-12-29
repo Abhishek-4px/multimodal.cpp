@@ -1,11 +1,13 @@
 #include "catalog.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <tuple>
 
@@ -320,6 +322,15 @@ int main(int argc, char** argv) {
     for (const auto* tag : {"bf16", "f16", "f32", "q8_0", "q4_k"})
       require(image_threads(tag, "cpu") == 20, "Qwen Image should use every CPU core on Linux");
     require(image_threads("bf16", "cuda") == 4, "Qwen Image should keep four host threads on CUDA");
+    const auto& h3 = find(catalog, "minimax-h3-image");
+    for (const auto* tag : {"bf16", "f16", "f32", "q8_0", "q4_k"}) {
+      auto entry = mm::runner_config(h3, h3.precisions.at(tag), "cpu", path).at("models").at(0);
+      require(entry.at("options").at("threads") == 20, "MiniMax-H3 should use every CPU core on Linux");
+      mm::set_threads(entry, 3);
+      require(entry.at("options").at("threads") == 3, "--threads should win over the catalog");
+      require(!mm::runner_config(h3, h3.precisions.at(tag), "cuda", path).at("models").at(0).at("options").contains("threads"),
+              "MiniMax-H3 on CUDA should keep the runner's own thread count");
+    }
     mm::set_target_platform("", 0);
 #endif
     {
@@ -495,6 +506,19 @@ int main(int argc, char** argv) {
     require(mm::render_show(kitten2).find("ggml-tts, kitten2") != std::string::npos,
             "KittenTTS 2 show should list both runners");
 
+    // Diarization takes 8 requests at once on a Mac's processor only where the chip has SME2: without it 4 live streams
+    // at once fall behind.
+    for (const auto& [platform, sme2, seats] :
+         {std::tuple{"darwin-arm64", true, 8}, std::tuple{"darwin-arm64", false, 0}, std::tuple{"ios-arm64", true, 0},
+          std::tuple{"linux-x86_64", false, 8}}) {
+      mm::override_cpu_platform(platform, sme2);
+      const auto& diar = find(catalog, "nemotron-3-diarization");
+      for (const auto& [tag, precision] : diar.precisions)
+        require(mm::runner_config(diar, precision, "cpu", ".").at("models").at(0).value("cpu_max_inflight", 0) == seats,
+                "Wrong diarization CPU seats for " + tag + " on " + platform + (sme2 ? " with SME2" : " without SME2"));
+      mm::override_cpu_platform("");
+    }
+
     // Kyutai and Mithi runners ship only in some packages. A package without one refuses the model before any
     // download: the iPhone app has neither.
     const auto cpu_here = [&](const char* platform, const char* id, const char* tag) {
@@ -540,6 +564,10 @@ int main(int argc, char** argv) {
       mm::override_cpu_platform("");
       require(mm::default_precision(find(there, "chatterbox-turbo-clone"), "cpu") == tag,
               std::string("Wrong CPU default for Turbo cloning on ") + platform);
+      // NVIDIA cloning ships in the Linux x86-64 package only, at the same F32 default as its CPU.
+      require(mm::default_precision(find(there, "chatterbox-turbo-clone"), "cuda") ==
+                  (std::string(platform) == "linux-x86_64" ? "f32" : ""),
+              std::string("Wrong NVIDIA default for Turbo cloning on ") + platform);
     }
     // The image models' BF16 needs more than a 16 GB Arm board has at 1024x1024, so Arm64 Linux defaults lower.
     for (const auto& [id, arm] : {std::pair{"z-image-turbo", "q4_k"}, std::pair{"flux-2-klein-4b", "q8_0"},
@@ -593,9 +621,86 @@ int main(int argc, char** argv) {
           require(mm::memory_gb(precision, "cpu") == generic_peak, "Z-Image generic CPU memory figure for " + tag);
         }
       }
+      // Each alternate text encoder inherits the platform-selected CPU record and adjusts both peak and minimum.
+      if (platform == "linux-x86_64" || platform == "darwin-arm64") {
+        const auto& base = z_image.precisions.at("bf16");
+        require(mm::with_text_encoder(base, "bf16") == &base, "explicit BF16 text must retain the default");
+        for (const auto& [name, delta] : {std::pair{"q8_0", -3.2}, std::pair{"q4_k", -4.9}}) {
+          const auto* selected = mm::with_text_encoder(base, name);
+          require(selected != nullptr, "alternate text encoder must exist");
+          require(std::abs(mm::memory_gb(*selected, "cpu") - (mm::memory_gb(base, "cpu") + delta)) < 1e-9,
+                  "alternate text must adjust the selected CPU peak");
+          require(std::abs(mm::minimum_memory_gb(*selected, "cpu") -
+                           (mm::minimum_memory_gb(base, "cpu") + delta)) < 1e-9,
+                  "alternate text must adjust the selected CPU minimum");
+          require(selected->memory_by_backend.at("cpu").source == "estimate",
+                  "substituted CPU memory must be an estimate");
+          require(mm::memory_gb(*selected, "metal") == mm::memory_gb(base, "metal") &&
+                      selected->memory_by_backend.at("metal").source == "estimate",
+                  "mapped Metal footprint must remain nonnegative and be estimated");
+          const auto& assets = selected->server_config.at("assets");
+          require(assets.at("text") == assets.at("tokenizer") &&
+                  assets.at("text").get<std::string>().find(std::string("text-encoder-") + name + ".gguf") != std::string::npos,
+                  "selected text and tokenizer assets must agree");
+        }
+      }
       if (platform == "darwin-arm64")
         require(mm::default_precision(z_image, "cpu") == "q8_0",
                 "Z-Image should still default to q8_0 on a Mac's CPU");
+    }
+    // Simulate iPhone manifest entries without opening a device or reading any weights.
+    {
+      mm::override_cpu_platform("ios-arm64");
+      const auto phone = mm::Catalog::load(argv[1]);
+      mm::override_cpu_platform("");
+      const auto& model = find(phone, "z-image-turbo");
+      const auto& q4 = model.precisions.at("q4_k");
+      const auto& q8 = model.precisions.at("q8_0");
+      const auto* q4_text = mm::with_text_encoder(q4, "q4_k");
+      const auto* q8_transformer = mm::with_text_encoder(q8, "q4_k");
+      require(q4_text && q8_transformer, "iPhone cache fixture needs both alternate packs");
+      std::set<std::string> cached(q4_text->files.begin(), q4_text->files.end());
+      require(mm::phone_precision_cached(q4, cached) && !mm::phone_precision_cached(q8, cached),
+              "a complete alternate encoder must mark its own precision cached");
+      require(!mm::phone_precision_cached(mm::Precision{}, cached), "an empty precision is not cached");
+      require(mm::unshared_phone_files(phone, model, q4, cached) ==
+                  std::vector<std::string>(cached.begin(), cached.end()),
+              "removing an alternate-only precision must reclaim the whole unshared pack");
+
+      cached.insert(q8_transformer->files.begin(), q8_transformer->files.end());
+      std::vector<std::string> unique_q4;
+      for (const auto& file : q4_text->files)
+        if (std::ranges::find(q8_transformer->files, file) == q8_transformer->files.end()) unique_q4.push_back(file);
+      require(unique_q4.size() == 1 && mm::phone_precision_cached(q8, cached) &&
+                  mm::unshared_phone_files(phone, model, q4, cached) == unique_q4,
+              "a remaining alternate pack keeps its shared encoder and VAE without the default encoder");
+
+      const auto missing = unique_q4.front();
+      cached.erase(missing);
+      require(!mm::phone_precision_cached(q4, cached) && mm::unshared_phone_files(phone, model, q4, cached).empty(),
+              "partial files of an absent tag must not make it cached or remove a complete pack's files");
+      cached = std::set<std::string>(q4.files.begin(), q4.files.end());
+      cached.insert(q4_text->files.begin(), q4_text->files.end());
+      require(mm::unshared_phone_files(phone, model, q4, cached) ==
+                  std::vector<std::string>(cached.begin(), cached.end()),
+              "one removal plan must include the base and alternate encoder once each");
+    }
+    {
+      const auto root = std::filesystem::temp_directory_path() / "mm_catalog_test_text_encoder_estimate";
+      std::filesystem::create_directories(root);
+      auto manifest = find(catalog, "z-image-turbo").manifest;
+      auto& precision = manifest["precisions"]["q4_k"];
+      precision["memory_gb"] = 2.0;
+      precision["memory_by_backend"]["cpu"]["memory_gb"] = 5.0;
+      precision["memory_by_backend"]["cpu"]["minimum_gb"] = 1.0;
+      std::ofstream(root / "z-image-turbo.json") << manifest.dump();
+      const auto small = mm::Catalog::load(root);
+      std::filesystem::remove_all(root);
+      const auto& low = find(small, "z-image-turbo").precisions.at("q4_k");
+      const auto* selected = mm::with_text_encoder(low, "q4_k");
+      require(selected && selected->memory_gb == 2.0 && mm::memory_gb(*selected, "cpu") == 5.0 &&
+                  mm::minimum_memory_gb(*selected, "cpu") == 1.0,
+              "Keep the original memory figures when the text encoder delta yields an invalid estimate");
     }
     // On a phone, the image models offer the precisions that ran on a 16 GB one, and default to the largest that ran
     // every time. Qwen Turbo's bf16 and f16 peak at more than a 12 GB phone has, so q8_0 stays its default.
@@ -658,6 +763,12 @@ int main(int argc, char** argv) {
             "VieNeu BF16 should run on the x86-64 CPU and NVIDIA GPUs of Linux and Windows, on AMD GPUs of Linux and, "
             "on the CPU only, on Linux Arm64 and Android");
 
+    // The Linux package's CUDA libraries start at compute capability 7.5: an older card clones on the CPU.
+    for (const auto& [tag, precision] : find(catalog, "chatterbox-turbo-clone").precisions) {
+      require(precision.cuda_min_compute_capability == std::pair{7, 5},
+              "chatterbox-turbo-clone:" + tag + " lacks its CUDA floor");
+    }
+
     // Every platform-specific CUDA floor must become the effective requirement on that package.
     for (const auto* platform : {"linux-x86_64", "windows"}) {
       mm::override_cpu_platform(platform);
@@ -716,7 +827,7 @@ int main(int argc, char** argv) {
     for (const auto* id : {"kitten-tts-nano-0.8", "kitten-tts-micro-0.8", "kitten-tts-mini-0.8"})
       require(find(catalog, id).precisions.contains("int8") && mm::default_precision(find(catalog, id), "cpu") == "f32",
               std::string(id) + " should offer int8 and default to f32");
-    // Each backend's Mithi runner reads its own pack and Python environment, so the printed command must build that one.
+    // Each backend's Mithi runner reads its own pack, so the printed command must build that one.
     {
       const auto& mithi = find(catalog, "mithi").precisions.at("f32");
 #ifdef _WIN32
@@ -725,24 +836,36 @@ int main(int argc, char** argv) {
       for (const std::string backend : {"cpu", "cuda", "rocm"}) {
         const auto hint = mm::conversion_hint(mithi, backend, "converted");
         require(hint.find("get_model.py mithi --backend " + backend + ";") != std::string::npos &&
-                    hint.find(backend == "cpu" ? "mithi-cpu-runtime" : "mithi-" + backend) != std::string::npos,
+                    hint.find(".setup") == std::string::npos,  // nothing but the pack: it runs without Python
                 "Mithi's setup command does not match " + backend);
       }
       require(mm::render_show(find(catalog, "mithi")).find("$backend") == std::string::npos,
               "Mithi show printed a placeholder");
     }
-    // Android's Mithi reads its own pack: the printed command builds that one, with no Python environment to copy.
+    // Android's Mithi reads its own pack: the printed command builds that one.
     {
       mm::override_cpu_platform("android-arm64");
       const auto there = mm::Catalog::load(argv[1]);
       const auto hint = mm::conversion_hint(find(there, "mithi").precisions.at("f32"), "cpu", "converted");
       mm::override_cpu_platform("");
-      require(hint.find("get_model.py mithi --backend android;") != std::string::npos &&
-                  hint.find("mithi-cpu-runtime") == std::string::npos,
+      require(hint.find("get_model.py mithi --backend android;") != std::string::npos,
               "Mithi's setup command does not match Android");
     }
-    // Mithi starts its Python front end from "$file:../../.setup/mithi-cpu-runtime/bin/python". A Windows environment
-    // keeps the interpreter at Scripts/python.exe, so the config must point there when bin/python is missing.
+    // A pack from before the native text front end (a Python helper under frontend/) is not converted: pull prints the
+    // preparation command and the folder the CLI reads.
+    {
+      const auto root = std::filesystem::temp_directory_path() / "mm_catalog_test_mithi_pack";
+      std::filesystem::remove_all(root);
+      std::filesystem::create_directories(root / "frontend" / "assets");
+      const auto& mithi = find(catalog, "mithi").precisions.at("f32");
+      require(!mm::converted(mithi, "cpu", root), "an old Mithi pack should not count as converted");
+      std::filesystem::create_directories(root / "fe_assets");
+      require(mm::converted(mithi, "cpu", root), "a Mithi pack with its front-end data should count as converted");
+      std::filesystem::remove_all(root);
+    }
+    // An entry may start a program from "$file:../../.setup/NAME/bin/python" (no shipped one does since Mithi's
+    // front end is native). A Windows environment keeps the interpreter at Scripts/python.exe, so the config must point
+    // there when bin/python is missing.
     {
       const auto root = std::filesystem::temp_directory_path() / "mm_catalog_test_mithi_python";
       const auto pack = root / "models" / "mithi";
@@ -750,8 +873,11 @@ int main(int argc, char** argv) {
       std::filesystem::remove_all(root);
       std::filesystem::create_directories(pack);
       const auto& mithi = find(catalog, "mithi");
+      auto with_environment = mithi.precisions.at("f32");
+      with_environment.server_config["options"] = {
+          {"helper_python", "$file:../../.setup/mithi-cpu-runtime/bin/python"}};
       const auto helper = [&] {
-        return std::filesystem::path(mm::runner_config(mithi, mithi.precisions.at("f32"), "cpu", pack)
+        return std::filesystem::path(mm::runner_config(mithi, with_environment, "cpu", pack)
                                          .at("models").at(0).at("options").at("helper_python").get<std::string>());
       };
       require(helper() == (environment / "bin" / "python").lexically_normal(), "Mithi without an environment");

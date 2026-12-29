@@ -239,8 +239,9 @@ def fixtures(root):
              ["text", "srt"], True)
     whisper = json.loads((catalog / "whisper.json").read_text())
     whisper.update(id="whisper-turbo", aliases=["whisper-local-test"], server_model="fake-whisper")
-    whisper["precisions"]["f32"]["files"] = ["not-cached/whisper.gguf"]
-    whisper["precisions"]["f32"]["server_config"] = {"backend": "multimodal", "pack": "$file:not-cached/whisper.gguf",
+    pinned = "Whisper-Large-v3-Turbo-GGUF/whisper-large-v3-turbo-f32.gguf"  # pinned, so its download size is known
+    whisper["precisions"]["f32"]["files"] = [pinned]
+    whisper["precisions"]["f32"]["server_config"] = {"backend": "multimodal", "pack": "$file:" + pinned,
                                                      "revision": "pinned", "dtype": "fp32", "quant": "none"}
     (catalog / "whisper-turbo.json").write_text(json.dumps(whisper))
     manifest(catalog, "diar", "transcription", "/v1/audio/transcriptions", ["transcribe"],
@@ -461,7 +462,7 @@ def test(executable, root):
         del env["TMPDIR"]
     else:
         env["TMPDIR"] = old_tmp
-    assert not list((root / "cache" / "models").rglob("whisper.gguf"))
+    assert not list((root / "cache" / "models").rglob("*.gguf"))
     assert b"cannot read local Whisper weights" in cli("whisper-turbo", "ref.wav", "--set", "weights=missing", code=1).stderr
     assert b"only supported" in cli("voice", "hello", "--set", "weights=" + str(weights), code=1).stderr
     assert b"more than once" in cli("whisper-turbo", "ref.wav", "--set", "weights=" + str(weights),
@@ -575,20 +576,29 @@ def test(executable, root):
     print("PASS several images with consecutive seeds in numbered files")
     if os.name != "nt":
         import pty
-        ours, theirs = pty.openpty()
-        result = subprocess.run([executable, "run", "video", "a kite", "-o", "steps.mp4", "--device", "cpu"],
-                                timeout=15, **dict(options, stderr=theirs))
-        shown = b""
-        while select.select([ours], [], [], 0)[0]:  # read first: macOS blocks the close until the output is read
-            try:
-                shown += os.read(ours, 65536)
-            except OSError:
-                break
-        os.close(theirs)
-        os.close(ours)
-        assert result.returncode == 0 and (root / "steps.mp4").read_bytes() == MP4, shown
+
+        def on_a_terminal(*args):
+            ours, theirs = pty.openpty()
+            result = subprocess.run([executable, "run", *args, "--device", "cpu"], timeout=15,
+                                    **dict(options, stderr=theirs))
+            shown = b""
+            while select.select([ours], [], [], 0)[0]:  # read first: macOS blocks the close until the output is read
+                try:
+                    shown += os.read(ours, 65536)
+                except OSError:
+                    break
+            os.close(theirs)
+            os.close(ours)
+            assert result.returncode == 0, shown
+            return shown
+
+        shown = on_a_terminal("video", "a kite", "-o", "steps.mp4")
+        assert (root / "steps.mp4").read_bytes() == MP4, shown
         assert b"[========--------]" in shown and b"step 2 of 4" in shown, shown
         print("PASS a terminal shows the steps of a video")
+        shown = on_a_terminal("whisper-turbo:f32", "ref.wav", "--set", "weights=" + str(weights), "-o", "given.txt")
+        assert b"download " not in shown, shown
+        print("PASS a given weights file is not announced as a download")
 
 
 def test_split_upload(executable, root):
@@ -806,6 +816,15 @@ def test_installed(executable, root, backend="cpu"):
         result = subprocess.run([installed, "run", "voice", "installed", "--device", "cpu", "--stream", "-o", "-", "-q"],
                                 cwd=root, env=dict(env, TEST_SPINCOUNT=spin, **setting), capture_output=True, timeout=15)
         assert (result.returncode, result.stdout, result.stderr) == (0, PCM, b""), result
+    voice_path = bundle / "share" / "multimodal" / "catalog" / "voice.json"
+    speech = voice_path.read_text(encoding="utf-8")
+    for media in ("image", "video"):  # not speech: no spin of ours
+        shutil.copytree(runner_dir, runner_dir.with_name(media + "-cpu"))
+        voice_path.write_text(json.dumps(dict(json.loads(speech), runner=media)), encoding="utf-8")
+        result = subprocess.run([installed, "run", "voice", "installed", "--device", "cpu", "--stream", "-o", "-", "-q"],
+                                cwd=root, env=dict(env, TEST_SPINCOUNT=""), capture_output=True, timeout=15)
+        assert (result.returncode, result.stdout, result.stderr) == (0, PCM, b""), result
+    voice_path.write_text(speech, encoding="utf-8")
     print("PASS CPU runner spin setting")
 
     # Without one in the package, the first FFmpeg on PATH that can run is used.
@@ -872,6 +891,8 @@ if __name__ == "__main__":
                 "mode": info.st_mode & 0o777, "owner": info.st_uid,
             }))
         runner_dir = Path(sys.argv[0]).parent
+        if runner_dir.name in ("image-cpu", "video-cpu"):
+            assert os.environ.get("GOMP_SPINCOUNT", "") == os.environ.get("TEST_SPINCOUNT", "")
         if runner_dir.name == "fake-cpu":
             runtime = runner_dir.with_name("runtime")
             assert args.ffmpeg == Path(os.environ.get("TEST_FFMPEG", runner_dir.parents[2] / "bin" / "ffmpeg"))

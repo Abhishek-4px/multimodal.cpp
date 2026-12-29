@@ -1,4 +1,4 @@
-# Whisper large-v3-turbo
+# Whisper large-v3-turbo speech-to-text
 
 ## Run it
 

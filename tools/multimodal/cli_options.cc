@@ -46,6 +46,9 @@ extern char** environ;
 
 #ifdef __linux__
 #include <dlfcn.h>
+#if defined(__GLIBC__)
+#include <gnu/libc-version.h>
+#endif
 #if defined(MM_HAVE_HIP_HEADERS)
 #define __HIP_PLATFORM_AMD__ 1
 #include <hip/hip_runtime_api.h>
@@ -581,6 +584,16 @@ std::optional<GpuMemory> gpu_memory(const Device& device) {
          : device.backend == "rocm" ? rocm_memory(device.index) : std::nullopt;
 }
 
+// The card's memory as this process first saw it: `serve` asks at startup, before its own models take some.
+std::optional<GpuMemory> first_memory(const Device& device) {
+  static std::mutex mutex;
+  static std::map<std::pair<std::string, int>, std::optional<GpuMemory>> seen;
+  const std::lock_guard lock(mutex);
+  auto& memory = seen[{device.backend, device.index}];
+  if (!memory) memory = gpu_memory(device);  // a driver that did not answer is asked again
+  return memory;
+}
+
 // Main memory in bytes, or 0. On Apple Silicon the GPU shares it.
 std::uint64_t total_ram() {
 #if defined(_WIN32)
@@ -604,6 +617,36 @@ std::uint64_t total_ram() {
 #endif
 #endif
 }
+
+#ifdef __linux__
+// The computer's /sys, /dev and /etc, as install.sh reads them: MULTIMODAL_SYSTEM_ROOT stands in for / in the tests.
+fs::path system_path(const char* path) {
+  const char* root = std::getenv("MULTIMODAL_SYSTEM_ROOT");
+  return fs::path(std::string(root ? root : "") + path);
+}
+
+// Whether a GPU of this PCI vendor is in the computer, with or without a driver (AMD's Instinct cards are class 0x12).
+bool pci_gpu(std::string_view vendor) {
+  std::error_code error;
+  for (const auto& device : fs::directory_iterator(system_path("/sys/bus/pci/devices"), error)) {
+    std::string made_by, kind;
+    std::ifstream(device.path() / "vendor") >> made_by;
+    std::ifstream(device.path() / "class") >> kind;
+    if (made_by == vendor && (kind.starts_with("0x03") || (vendor == "0x1002" && kind.starts_with("0x12")))) return true;
+  }
+  return false;
+}
+
+bool on_path(const char* program) {
+  const char* path = std::getenv("PATH");
+  std::istringstream folders(path ? path : "");
+  std::error_code error;
+  for (std::string folder; std::getline(folders, folder, ':');) {
+    if (fs::exists(fs::path(folder) / program, error)) return true;
+  }
+  return false;
+}
+#endif
 
 // What runs the models: the graphics card, or the processor. Falls back to the backend's name.
 std::string hardware_name(const Device& device) {
@@ -672,6 +715,8 @@ CliOptions parse_cli(int argc, char** argv) {
       if (list && !iphone::requested(options.device)) usage("list accepts only --device iphone[:UDID]");
     }
     else if (!literal && (run || listen || serve) && arg == "--offload") options.offload = next();
+    else if (!literal && (run || options.command == "pull") && (arg == "-y" || arg == "--yes")) options.yes = true;
+    else if (!literal && (run || serve || options.command == "pull") && arg == "--text-encoder") options.text_encoder = next();
     else if (!literal && run && (arg == "-o" || arg == "--output")) options.output = next();
     else if (!literal && run && arg == "--task") options.task = next();
     else if (!literal && run && arg == "--stream") options.stream = true;
@@ -680,7 +725,7 @@ CliOptions parse_cli(int argc, char** argv) {
     else if (!literal && (run || listen || serve) && arg == "--threads") {
       options.threads = number(next(), arg, 1, std::numeric_limits<int>::max());
     } else if (!literal && run && arg == "--in") options.inputs.push_back(assignment(next(), arg));
-    else if (!literal && (run || listen) && arg == "--set") options.params.push_back(assignment(next(), arg));
+    else if (!literal && (run || listen || serve) && arg == "--set") options.params.push_back(assignment(next(), arg));
     else if (!literal && listen && arg == "--mic") options.mic = next();
     else if (!literal && listen && arg == "--list-mics") options.list_mics = true;
     else if (!literal && (run || listen) && (arg == "--seed" || arg == "--steps" || arg == "--size" ||
@@ -734,7 +779,8 @@ bool fits_main_memory(const Precision& precision) {
 
 }  // namespace
 
-Device select_device(const std::string& requested, const Model* model, std::string_view tag) {
+Device select_device(const std::string& requested, const Model* model, std::string_view tag,
+                     std::string_view text_encoder) {
   const std::string build = build_backend();
   Device result;
   if (iphone::requested(requested)) {
@@ -766,7 +812,8 @@ Device select_device(const std::string& requested, const Model* model, std::stri
       const auto asked = model->precisions.find(tag.empty() ? default_precision(*model, "cpu") : std::string(tag));
       if (asked != model->precisions.end() && contains(asked->second.backends, "cpu")) {
         const bool missing = !tag.empty() && !contains(asked->second.backends, build);
-        if ((missing || gpu_too_old(*model, build)) && fits_main_memory(asked->second)) {
+        const auto* selected = with_text_encoder(asked->second, text_encoder);
+        if ((missing || gpu_too_old(*model, build)) && fits_main_memory(selected ? *selected : asked->second)) {
           result.backend = "cpu";
           result.cpu_reason = missing ? "it has no " + device_name(build) + " version" : "this GPU cannot run it";
         }
@@ -789,9 +836,10 @@ Device select_device(const std::string& requested, const Model* model, std::stri
     throw CliError(2, "invalid device '" + requested + "'", "use --device cpu, cuda:N, rocm:N, metal or iphone");
   }
   if (result.backend != "cpu" && result.backend != build) {
+    auto hint = "install the " + result.backend + " package or use --device cpu";
+    if (const auto fix = driver_fix(result.backend); !fix.empty()) hint = fix + ", then " + hint;
     throw CliError(2, device_name(result.backend) + " is not available in this package (" +
-                       device_name(build) + " build)",
-                   "install the " + result.backend + " package or use --device cpu");
+                       device_name(build) + " build)", hint);
   }
   result.label = device_name(result.backend);
   result.name = result.backend;
@@ -853,12 +901,27 @@ Architecture device_architecture(const Device& device) {
   return found;
 }
 
+// The oldest compute capability this package has CUDA code for, from the architectures it was built for (75 is 7.5).
+constexpr std::pair<int, int> package_floor{MM_CUDA_MIN_CAPABILITY / 10, MM_CUDA_MIN_CAPABILITY % 10};
+
+// The compute capability that a precision needs on this GPU: its own floor, raised to the package's on a GPU that is
+// known to be older than that. A GPU that does not answer is refused only by a precision's own floor.
+std::optional<std::pair<int, int>> cuda_floor(const Precision& precision, const Device& device) {
+  const auto capability = device_architecture(device).capability;
+  if (capability && *capability < package_floor) {
+    return std::max(precision.cuda_min_compute_capability, std::optional{package_floor});
+  }
+  return precision.cuda_min_compute_capability;
+}
+
 // Whether a precision's GPU architecture requirement holds; unknown when the probe found nothing.
 std::optional<bool> architecture_fits(const Precision& precision, const Device& device) {
-  if (device.backend == "cuda" && precision.cuda_min_compute_capability) {
+  if (device.backend == "cuda") {
+    const auto needed = cuda_floor(precision, device);
+    if (!needed) return true;
     const auto capability = device_architecture(device).capability;
     if (!capability) return {};
-    return *capability >= *precision.cuda_min_compute_capability;
+    return *capability >= *needed;
   }
   if (device.backend == "rocm" && !precision.rocm_gfx.empty()) {
     const auto gfx = device_architecture(device).gfx;
@@ -868,11 +931,11 @@ std::optional<bool> architecture_fits(const Precision& precision, const Device& 
   return true;
 }
 
-// A GPU of this package that meets a precision's architecture requirement. Only such a precision can run on one GPU and
-// not on another, so for no other is one looked for.
+// A GPU of this package that meets a precision's architecture requirement. Only a CUDA precision, or a ROCm one with
+// named targets, can run on one GPU and not on another, so for no other is one looked for.
 std::optional<Device> fitting_gpu(const Precision& precision) {
   const auto build = build_backend();
-  const bool cuda = build == "cuda" && precision.cuda_min_compute_capability.has_value();
+  const bool cuda = build == "cuda" && contains(precision.backends, "cuda");
   const bool rocm = build == "rocm" && !precision.rocm_gfx.empty();
   for (int index = 0; cuda || rocm; ++index) {
     const auto gpu = select_device(build + ":" + std::to_string(index));
@@ -964,8 +1027,144 @@ bool runs_here(const Model& model, const Precision& precision, const std::string
   return runs_on(precision, device);
 }
 
+const Precision& select_text_encoder(const Model& model, const Precision& precision, const std::string& name) {
+  if (const auto* found = with_text_encoder(precision, name)) return *found;
+  usage(model.id + " has no text encoder '" + name + "'",
+        model.text_encoders.empty() ? "leave out the text encoder" : "choose one of: " + joined(model.text_encoders));
+}
+
+void note_free_memory(const Device& device) { first_memory(device); }
+
+bool in_a_container() {
+#ifdef __linux__
+  std::error_code error;
+  return fs::exists(system_path("/.dockerenv"), error) || fs::exists(system_path("/run/.containerenv"), error);
+#else
+  return false;
+#endif
+}
+
+std::string driver_fix(const std::string& backend) {
+#ifdef __linux__
+  std::error_code error;
+  std::string in_container, command;
+  if (backend == "cuda") {
+    // A loaded driver may well work while nvidia-smi fails or is slow: gpu_note() says that, and nothing is refused.
+    if (!pci_gpu("0x10de") || fs::exists(system_path("/proc/driver/nvidia/version"), error) || !smi_uuids().empty())
+      return {};
+    in_container = "install the NVIDIA driver on the host, then start the container with --gpus all";
+    command = "sudo apt-get update && sudo ubuntu-drivers install && sudo reboot";
+  } else if (backend == "rocm") {
+    if (!pci_gpu("0x1002")) return {};
+    if (const auto kfd = system_path("/dev/kfd"); fs::exists(kfd, error)) {
+      return ::access(kfd.c_str(), R_OK | W_OK) == 0 ? "" : "run: sudo usermod -aG render,video $USER, then log in again";
+    }
+    in_container = "start the container with --device /dev/kfd --device /dev/dri";
+    command = "sudo apt-get install -y linux-modules-extra-$(uname -r) && sudo modprobe amdgpu";
+  } else {
+    return {};
+  }
+  if (in_a_container()) return in_container;
+  std::ifstream release(system_path("/etc/os-release"));
+  for (std::string row; std::getline(release, row);) {
+    if (row == "ID=ubuntu") return "run: " + command;
+  }
+  return backend == "cuda" ? "install the NVIDIA driver for your distribution"
+                           : "install the AMD driver (https://rocm.docs.amd.com)";
+#else
+  (void)backend;
+  return {};
+#endif
+}
+
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+// The driver is loaded and nvidia-smi is there, but it fails or does not answer: the GPU may well work.
+static bool smi_is_silent() {
+  std::error_code error;
+  return pci_gpu("0x10de") && fs::exists(system_path("/proc/driver/nvidia/version"), error) && on_path("nvidia-smi") &&
+         smi_uuids().empty();
+}
+#endif
+
+std::string gpu_note() {
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)  // where there are GPU downloads
+  const auto build = build_backend();
+  if (build == "cuda" && smi_is_silent()) return "nvidia-smi fails or does not answer here; run it to see why";
+  if (build != "cpu") return {};
+  for (const std::string backend : {"cuda", "rocm"}) {
+    const std::string vendor = backend == "cuda" ? "NVIDIA" : "AMD";
+    if (!pci_gpu(backend == "cuda" ? "0x10de" : "0x1002")) continue;
+    if (const auto fix = driver_fix(backend); !fix.empty())
+      return "the " + vendor + " GPU here has no working driver, so the CPU is used. To use it, " + fix +
+             ", then run the installer again";
+    if (backend == "cuda" && smi_is_silent())
+      return "the NVIDIA GPU here is not used: nvidia-smi fails or does not answer, run it to see why";
+    // Only where the installer would take the GPU download: glibc 2.38, and compute capability 7.5 on NVIDIA.
+    int major = 2, minor = 38;
+#if defined(__GLIBC__)
+    std::sscanf(gnu_get_libc_version(), "%d.%d", &major, &minor);
+#endif
+    if (std::pair{major, minor} < std::pair{2, 38}) continue;
+    if (backend == "cuda" && !(cuda_capability(0) >= std::optional(std::pair{7, 5}))) continue;
+    return "the " + vendor + " GPU here is not used, as this is the CPU package. For the " +
+           (backend == "cuda" ? "CUDA" : "ROCm") + " package run the installer again";
+  }
+#endif
+  return {};
+}
+
+// The default precision is published for a larger card than some: the largest precision that the catalog allows in its
+// place ("fallback_on": its quality is checked on that backend) and that fits, or nullptr to keep the default.
+static const Precision* smaller_default(const Model& model, const Precision& usual, const Device& device,
+                                        std::string_view display_id, std::string* why) {
+  const auto& backend = device.backend;
+  if (device.keep_default || (backend != "cuda" && backend != "rocm") || !device.phone.empty()) return nullptr;
+  std::vector<const Precision*> others;
+  for (const auto& [tag, precision] : model.precisions) {
+    const auto allowed = model.manifest.at("precisions").at(tag).value("fallback_on", std::vector<std::string>{});
+    if (tag != usual.tag && contains(allowed, backend) && runs_on(precision, device)) others.push_back(&precision);
+  }
+  if (others.empty()) return nullptr;
+  const auto here = [&](const Precision& precision) {
+    const auto home = multimodal_home();
+    return pulled(home, release_files_dir(home), model, precision);
+  };
+  // A downloaded default stays: what ran before still runs, with the same model.
+  if (here(usual)) return nullptr;
+  const auto memory = first_memory(device);
+  if (!memory) return nullptr;
+  // Whole on the card, down to the published minimum, or streaming the rest by the model's own settings.
+  const auto fits = [&](const Precision& precision, double gib) {
+    if (minimum_memory_gb(precision, backend) <= gib) return true;
+    if (minimum_memory_gb(precision, backend) < memory_gb(precision, backend)) return false;
+    const auto options = runner_config(model, precision, backend, ".").at("models").at(0).value("options", json::object());
+    return options.value("offload", json("none")) != "none" || options.value("dit_offload", false) ||
+           options.value("mapped_weights", false);
+  };
+  // The measured peak is of the heaviest request (for Qwen Image an edit); "generation_gb" is what a new picture takes.
+  const auto needs = model.manifest.at("precisions").at(usual.tag).value("memory_by_backend", json::object())
+                         .value(backend, json::object()).value("generation_gb", minimum_memory_gb(usual, backend));
+  if (needs <= memory->free || fits(usual, memory->free)) return nullptr;
+  std::sort(others.begin(), others.end(), [&](const Precision* a, const Precision* b) {
+    return memory_gb(*a, backend) > memory_gb(*b, backend);
+  });
+  for (const auto* other : others) {
+    if (!fits(*other, memory->free) && !(fits(*other, memory->total) && here(*other))) continue;
+    if (why) {
+      // On a card this small the default only runs with its weights streamed, where the runner can.
+      const bool streamed = offload_auto_applies(runner_config(model, usual, backend, "."), device);
+      *why = usual.tag + " needs about " + format_memory_gb(needs) + " and this GPU has " +
+             format_memory_gb(memory->free) + " free (to use it anyway: " +
+             std::string(display_id.empty() ? model.id : display_id) + ':' + usual.tag +
+             (streamed ? " --offload auto" : "") + ")";
+    }
+    return other;
+  }
+  return nullptr;
+}
+
 const Precision& select_precision(const Model& model, std::string_view tag, const Device& device,
-                                  std::string_view display_id) {
+                                  std::string_view display_id, std::string* why) {
   const auto preferred = default_precision(model, device.backend);
   const auto chosen = tag.empty() ? preferred : std::string(tag);
   const auto found = model.precisions.find(chosen);
@@ -980,6 +1179,9 @@ const Precision& select_precision(const Model& model, std::string_view tag, cons
             architecture_fits(precision, device) != false)
           return precision;
       }
+    }
+    if (tag.empty()) {
+      if (const auto* other = smaller_default(model, found->second, device, display_id, why)) return *other;
     }
     return found->second;
   }
@@ -1042,8 +1244,13 @@ void check_phone_precision(const Model& model, const Precision& precision, const
 }
 
 void check_architecture(const Model& model, const Precision& precision, const Device& device,
-                        std::string_view display_id) {
+                        std::string_view display_id, bool running) {
   check_phone_precision(model, precision, device, display_id);
+  // Before a load that would only fail. A download alone needs no driver.
+  if (const auto fix = running && device.phone.empty() ? driver_fix(device.backend) : std::string(); !fix.empty()) {
+    throw CliError(2, std::string("the ") + (device.backend == "cuda" ? "NVIDIA" : "AMD") + " GPU here has no working driver",
+                   fix + ", or use --device cpu");
+  }
   if (device.phone.empty() && !cpu_can_run(precision.runner, device.backend)) {
     throw CliError(2, std::string(display_id) + ":" + precision.tag + " needs an ARMv8.2 CPU with dot-product and FP16 "
                           "instructions, which this one lacks",
@@ -1054,9 +1261,9 @@ void check_architecture(const Model& model, const Precision& precision, const De
                           precision.runner + " runner",
                    "see what runs here with: multimodal list --all");
   }
-  const bool cuda = device.backend == "cuda" && precision.cuda_min_compute_capability.has_value();
+  const auto needed = device.backend == "cuda" ? cuda_floor(precision, device) : std::nullopt;
   const bool rocm = device.backend == "rocm" && !precision.rocm_gfx.empty();
-  if (!cuda && !rocm) return;
+  if (!needed && !rocm) return;
 
   const auto architecture = device_architecture(device);
   const auto capability = architecture.capability;
@@ -1080,8 +1287,8 @@ void check_architecture(const Model& model, const Precision& precision, const De
   const auto format_capability = [](const std::pair<int, int>& cc) {
     return std::to_string(cc.first) + "." + std::to_string(cc.second);
   };
-  const auto required = cuda ? "CUDA compute capability " + format_capability(*precision.cuda_min_compute_capability) + "+"
-                             : "ROCm GPU architecture " + joined(precision.rocm_gfx, " or ");
+  const auto required = needed ? "CUDA compute capability " + format_capability(*needed) + "+"
+                               : "ROCm GPU architecture " + joined(precision.rocm_gfx, " or ");
   const auto detected = capability ? format_capability(*capability) : gfx;
   const auto detail = detected.empty() ? "; could not determine the architecture of " + device.name
                                        : "; " + device.name + " has " + detected;
@@ -1235,6 +1442,29 @@ json system_info(const Device& device, const fs::path& home) {
   return result;
 }
 
+std::string smaller_precision_hint(const Model& model, const Precision& precision, const Device& device, bool loaded) {
+  const double current = memory_gb(precision, device.backend);
+  const auto memory = gpu_memory(device);
+  if (!memory || current <= 0) return {};
+  // A new runner needs its GPU context beside the measured figure; a loaded one gives its own back and frees its weights.
+  // shortcut: those are counted as the size of its files, though some runners keep part of them off the card (Breeze, or
+  // with --offload), hence "may"; ask the driver what the process holds if that misleads.
+  const double weights = download_size(precision.files) / (1024.0 * 1024.0 * 1024.0);
+  const double room = memory->free + (loaded ? weights : -runner_context_gib);
+  std::string_view named;
+  double need = 0;
+  for (const auto& [tag, candidate] : model.precisions) {
+    const double size = memory_gb(candidate, device.backend);
+    if (size <= need || size >= current || size > room || !runs_on(candidate, device) || needs_conversion(model, candidate))
+      continue;
+    named = tag;
+    need = size;
+  }
+  if (named.empty()) return {};
+  return model.id + ":" + std::string(named) + " needs about " + format_memory_gb(need) +
+         (loaded ? " and may fit in this one's place" : " and should fit");
+}
+
 void warn_low_memory(const Model& model, const Precision& precision, const Device& device, const std::string& offload,
                      std::string_view display_id, bool loading) {
   // Models on the CPU and on Metal take main memory. A phone has its own limit, and --offload moves what a graphics
@@ -1285,7 +1515,10 @@ void warn_low_memory(const Model& model, const Precision& precision, const Devic
       else alternatives.push_back(id + ":" + tag);
     }
   }
-  if (card && (model.kind == "video" || alternatives.empty())) alternatives.push_back("--offload auto");
+  if (card && (model.kind == "video" ||
+               (alternatives.empty() && offload_auto_applies(runner_config(model, precision, device.backend, "."), device)))) {
+    alternatives.push_back("--offload auto");
+  }
   std::cerr << "warning: " << id << ':' << precision.tag << " needs about " << format_memory_gb(required)
             << (card ? " and this GPU has " : " of memory and this computer has ") << format_memory_gb(have)
             << (free_memory ? " free" : "");
@@ -1339,7 +1572,8 @@ std::string model_hint(const Catalog& catalog, std::string_view query) {
       if (matches.empty()) add([&](const std::string& name) { return name.starts_with(family + "-"); });
     }
   }
-  return matches.empty() ? "see: multimodal list --all"
+  return matches.empty() ? "there are no chat models here; try kokoro (speech), whisper-turbo (transcripts) or flux "
+                           "(images). See: multimodal list --all"
                          : "did you mean " + joined(matches, " or ") + "? See: multimodal list --all";
 }
 

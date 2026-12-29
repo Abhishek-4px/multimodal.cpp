@@ -1,5 +1,6 @@
 #include "runner.h"
 
+#include "bundled_dlls.h"
 #include "iphone.h"
 #include "request.h"
 #include "request_timeout.h"
@@ -117,29 +118,12 @@ std::string path_arg(const fs::path& path) {
 
 #if defined(_WIN32)
 void use_bundled_dlls(const fs::path& binary, RunOptions& options) {
-    const auto runner = binary.parent_path();
-    const auto runtime = runner.parent_path() / "runtime";
     std::string bundled;
-    std::ifstream shared(runner / "shared-dlls.txt");
-    for (std::string entry; std::getline(shared, entry);) {
-        const auto slash = entry.find('/');
-        if (slash == std::string::npos || slash == 0 || entry[0] == '0' ||
-            entry.substr(0, slash).find_first_not_of("0123456789") != std::string::npos) continue;
-        bundled += path_arg(runtime / "dlls" / entry.substr(0, slash)) + ";";
-    }
-    for (const auto backend : {"cpu", "cuda"}) {
-        const auto libraries = runtime / "ggml" / backend;
-        std::ifstream readers(libraries / "runners.txt");
-        for (std::string name; std::getline(readers, name);) {
-            if (runner.filename() != name) continue;
-            bundled += path_arg(libraries) + ";";
-            break;
-        }
-    }
+    for (const auto& folder : bundled_dll_folders(binary.parent_path())) bundled += path_arg(folder) + ";";
     if (bundled.empty()) return;
     const auto path = options.environment.find("PATH");
     const auto previous = path == options.environment.end() ? path_arg(env_path("PATH")) : path->second;
-    options.environment["PATH"] = bundled + path_arg(runtime) + ";" + previous;
+    options.environment["PATH"] = bundled + previous;
 }
 #endif
 
@@ -178,10 +162,31 @@ RunOptions runner_launch_options(const fs::path& binary, const std::string& runn
 #if defined(_WIN32)
     use_bundled_dlls(binary, result);
 #endif
-    // CPU runners get a short OpenMP spin unless the user chose a wait setting.
+    // CPU speech runners get a short OpenMP wait unless the user chose a wait setting. Image and video keep the
+    // default: their threads meet at every step of a long graph, and sleeping there slows generation.
+    [[maybe_unused]] const bool cpu_speech = options.backend == "cpu" && runner != "image" && runner != "video";
 #if defined(__linux__) && defined(__x86_64__) && !defined(__ANDROID__)
-    if (options.backend == "cpu" && !std::getenv("GOMP_SPINCOUNT") && !std::getenv("OMP_WAIT_POLICY")) {
+    if (cpu_speech && !std::getenv("GOMP_SPINCOUNT") && !std::getenv("OMP_WAIT_POLICY")) {
         result.environment.emplace("GOMP_SPINCOUNT", "1000");
+    }
+#elif defined(_WIN32)
+    // Only where it was measured to end stalls on a busy CPU without slowing an idle request by much. Others, such
+    // as cohere-asr, qwen-tts and kitten2 (KittenTTS 2 ternary), got slower when idle, so they keep the default.
+    const bool short_wait = cpu_speech && (runner == "whisper" || runner == "kokoro" || runner == "kitten-tts" ||
+                                           runner == "indic" || runner == "mithi");
+    // The runners use LLVM's OpenMP, which reads KMP_BLOCKTIME, and Microsoft's, which reads OMP_WAIT_POLICY.
+    if (short_wait && !std::getenv("KMP_BLOCKTIME") && !std::getenv("OMP_WAIT_POLICY")) {
+        result.environment.emplace("KMP_BLOCKTIME", "0");
+        result.environment.emplace("OMP_WAIT_POLICY", "PASSIVE");
+    }
+#elif defined(__ANDROID__)
+    // LLVM OpenMP busy-waits 200 ms by default, and on a Galaxy S25 a one-shot request could take several times longer.
+    // Inferred (traced only in a depth test program): waiting threads hold the cores that the threads they wait for
+    // are queued on. Only runners timed on the phone are listed; cohere-asr got slower with 1 ms (Moonshine, 14%).
+    const bool short_wait = cpu_speech && (runner == "gguf-asr" || runner == "whisper" || runner == "kitten-tts" ||
+                                           runner == "kokoro");
+    if (short_wait && !std::getenv("KMP_BLOCKTIME") && !std::getenv("OMP_WAIT_POLICY")) {
+        result.environment.emplace("KMP_BLOCKTIME", "1");
     }
 #endif
     result.environment["ED_LTX_STUCK_EXIT"] = std::to_string(runner_stuck_exit);

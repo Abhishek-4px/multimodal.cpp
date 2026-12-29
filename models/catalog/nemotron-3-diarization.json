@@ -37,7 +37,7 @@
       "backends": ["cpu", "cuda", "rocm", "metal"],
       "default_on": ["cpu", "cuda", "rocm", "metal"],
       "cpu_platforms": ["linux-x86_64", "windows", "darwin-arm64", "android-arm64", "linux-arm64"],
-      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"], "metal": ["darwin-arm64"]},
+      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"], "metal": ["darwin-arm64", "ios-arm64"]},
       "files": ["Nemotron-3-Diarization-GGUF/nemotron-3-diarization-f32.gguf"],
       "memory_gb": 0.89,
       "memory_gb_source": "measured",
@@ -51,14 +51,14 @@
         "dtype": "f32",
         "quant": "none",
         "$backend": {"cuda": {"max_inflight": 512}, "rocm": {"max_inflight": 512}},
-        "$cpu_platform": {"linux-x86_64": {"cpu_max_inflight": 8}}
+        "$cpu_platform": {"linux-x86_64": {"cpu_max_inflight": 8}, "darwin-arm64-sme2": {"cpu_max_inflight": 8}}
       }
     },
     "bf16": {
       "backends": ["cpu", "cuda", "rocm", "metal"],
       "default_on": [],
       "cpu_platforms": ["linux-x86_64", "windows", "darwin-arm64", "android-arm64", "linux-arm64"],
-      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"], "metal": ["darwin-arm64"]},
+      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"], "metal": ["darwin-arm64", "ios-arm64"]},
       "files": ["Nemotron-3-Diarization-GGUF/nemotron-3-diarization-bf16.gguf"],
       "memory_gb": 0.7,
       "memory_gb_source": "measured",
@@ -72,14 +72,14 @@
         "dtype": "bf16",
         "quant": "none",
         "$backend": {"cuda": {"max_inflight": 512, "options": {"attention": "exact"}}, "rocm": {"max_inflight": 512}},
-        "$cpu_platform": {"linux-x86_64": {"cpu_max_inflight": 8}}
+        "$cpu_platform": {"linux-x86_64": {"cpu_max_inflight": 8}, "darwin-arm64-sme2": {"cpu_max_inflight": 8}}
       }
     },
     "f16": {
       "backends": ["cpu", "cuda", "rocm", "metal"],
       "default_on": [],
       "cpu_platforms": ["linux-x86_64", "windows", "darwin-arm64", "android-arm64", "linux-arm64"],
-      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"], "metal": ["darwin-arm64"]},
+      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"], "metal": ["darwin-arm64", "ios-arm64"]},
       "files": ["Nemotron-3-Diarization-GGUF/nemotron-3-diarization-f16.gguf"],
       "memory_gb": 0.7,
       "memory_gb_source": "measured",
@@ -93,14 +93,14 @@
         "dtype": "f16",
         "quant": "none",
         "$backend": {"cuda": {"max_inflight": 512}, "rocm": {"max_inflight": 512}},
-        "$cpu_platform": {"linux-x86_64": {"cpu_max_inflight": 8}}
+        "$cpu_platform": {"linux-x86_64": {"cpu_max_inflight": 8}, "darwin-arm64-sme2": {"cpu_max_inflight": 8}}
       }
     },
     "q8_0": {
       "backends": ["cpu", "cuda", "rocm", "metal"],
       "default_on": [],
       "cpu_platforms": ["linux-x86_64", "windows", "darwin-arm64", "android-arm64", "linux-arm64"],
-      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"], "metal": ["darwin-arm64"]},
+      "backend_platforms": {"cuda": ["linux-x86_64", "windows"], "rocm": ["linux-x86_64"], "metal": ["darwin-arm64", "ios-arm64"]},
       "files": ["Nemotron-3-Diarization-GGUF/nemotron-3-diarization-q8_0.gguf"],
       "memory_gb": 0.62,
       "memory_gb_source": "measured",
@@ -114,7 +114,7 @@
         "dtype": "q8_0",
         "quant": "q8_0",
         "$backend": {"cuda": {"max_inflight": 512}, "rocm": {"max_inflight": 512}},
-        "$cpu_platform": {"linux-x86_64": {"cpu_max_inflight": 8}}
+        "$cpu_platform": {"linux-x86_64": {"cpu_max_inflight": 8}, "darwin-arm64-sme2": {"cpu_max_inflight": 8}}
       }
     }
   },

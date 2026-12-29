@@ -2,6 +2,10 @@
 
 import json
 import os
+if os.name != "nt":
+    import pty
+    import select
+    import signal
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -11,8 +15,8 @@ import sys
 import tempfile
 from threading import Thread
 import time
-from urllib.error import URLError
-from urllib.request import ProxyHandler, build_opener
+from urllib.error import HTTPError, URLError
+from urllib.request import ProxyHandler, Request, build_opener
 
 
 def command(path, script):
@@ -49,10 +53,10 @@ def cpu_for_missing_precisions(root, catalog, env, check, gpu, binary):
     """With no --device, the CPU takes what the first GPU cannot run, if main memory holds it. It says so before the download."""
     old, missing = "runs on the CPU: this GPU cannot run it", f"runs on the CPU: it has no {gpu} version"
     started = "could not download '"
-    for command in (["pull"], ["run", "Hello"]):
+    for verb in (["pull"], ["run", "Hello"]):  # not `command`, the stand-in writer used below
         for model, note in (("vieneu", f"vieneu-v3-turbo:int8 {old}"), ("vieneu:bf16", f"vieneu-v3-turbo:bf16 {old}"),
                             ("vieneu:int8", f"vieneu-v3-turbo:int8 {missing}")):
-            check([command[0], model, *command[1:]], 3, started, note=note)
+            check([verb[0], model, *verb[1:]], 3, started, note=note)
     # Every GPU can run Parakeet, in its other precisions. Naming the GPU still refuses.
     check(["pull", "parakeet:bf16"], 3, started, note=f"parakeet:bf16 {missing}")
     check(["pull", "parakeet:q8_0"], 3, started)
@@ -72,25 +76,34 @@ def cpu_for_missing_precisions(root, catalog, env, check, gpu, binary):
             (folder / f"{model}.json").write_text(json.dumps(manifest))
         env["MULTIMODAL_CATALOG_DIR"] = str(folder)
 
-    def listed(model):
-        """This model's precisions as `serve` lists them: {precision: (available, its own device)}."""
+    @contextmanager
+    def running_router():
         with socket.create_server(("127.0.0.1", 0)) as free:
             port = free.getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        client = build_opener(ProxyHandler({}))
         server = subprocess.Popen([binary, "serve", "--port", str(port), "--no-ui"], env=env, stdin=subprocess.DEVNULL,
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             for _ in range(100):
                 try:
-                    with build_opener(ProxyHandler({})).open(f"http://127.0.0.1:{port}/v1/models", timeout=5) as reply:
+                    with client.open(f"{base}/v1/models", timeout=5) as reply:
                         models = json.load(reply)["data"]
                     break
                 except URLError:
                     time.sleep(0.1)
+            else:
+                raise AssertionError("Test router did not become ready")
+            yield client, base, models
         finally:
             server.terminate()
             server.wait()
-        entry = next(entry for entry in models if entry["id"] == model)
-        return {one["id"]: (one["available"], one.get("device")) for one in entry["precisions"]}
+
+    def listed(model):
+        """This model's precisions as `serve` lists them: {precision: (available, its own device)}."""
+        with running_router() as (_, _, models):
+            entry = next(entry for entry in models if entry["id"] == model)
+            return {one["id"]: (one["available"], one.get("device")) for one in entry["precisions"]}
 
     # A GPU that runs VieNeu: only the precision that it lacks goes to the CPU.
     def capable(precisions):
@@ -115,6 +128,53 @@ def cpu_for_missing_precisions(root, catalog, env, check, gpu, binary):
     check(["pull", "vieneu:int8"], 2, f"vieneu:int8 is not available on {gpu}", "available here: bf16 (default)")
     check(["pull", "vieneu"], 2, f"vieneu:bf16 requires {gpu}")
     assert listed("parakeet")["bf16"] == (False, None)
+
+    # A CPU-only diffusion precision can fit with an explicitly selected smaller encoder.
+    image_catalog = root / "encoder-fallback"
+    image_catalog.mkdir()
+    model = json.loads((catalog / "z-image-turbo.json").read_text())
+    precision = model["precisions"]["q4_k"]
+    precision.update(backends=["cpu"], memory_gb=1e6)
+    precision.pop("backend_platforms", None)
+    precision.pop("memory_by_backend", None)
+    model["text_encoders"]["bf16"]["memory_gb"] = 1e6
+    model["text_encoders"]["q4_k"]["memory_gb"] = 1.0
+    (image_catalog / "z-image-turbo.json").write_text(json.dumps(model))
+    env["MULTIMODAL_CATALOG_DIR"] = str(image_catalog)
+    runner_root = root / "encoder-runners"
+    runner = runner_root / "image" / "multimodal-server"
+    runner.parent.mkdir(parents=True)
+    command(runner, 'touch "$0.launched"\nexit 1\n')
+    old_runner_dir = env.get("MULTIMODAL_RUNNER_DIR")
+    env["MULTIMODAL_RUNNER_DIR"] = str(runner_root)
+    label = "z-image-turbo:q4_k"
+    check(["pull", label], 2, f"{label} is not available on {gpu}")
+    check(["pull", label, "--text-encoder", "q4_k"], 3, started, note=f"{label} {missing}")
+    check(["run", label, "A kite", "--text-encoder", "q4_k"], 3, started, note=f"{label} {missing}")
+    check(["pull", label, "--text-encoder", "q4_k", "--device", gpu.lower()], 2,
+          f"{label} is not available on {gpu}")
+    with running_router() as (client, base, _):
+        for data, expected in (({"model": label}, 400), ({"model": label, "text_encoder": "q4_k"}, 202)):
+            request = Request(f"{base}/v1/models/pull", json.dumps(data).encode(),
+                              {"Content-Type": "application/json"})
+            before = time.monotonic()
+            try:
+                response = client.open(request, timeout=5)
+            except HTTPError as error:
+                response = error
+            with response:
+                assert response.status == expected, (data, response.status)
+                reply = json.load(response)
+            if expected == 202:
+                assert reply["model"] == f"{label}+q4_k", reply
+            else:
+                assert reply["error"]["code"] == "precision_unavailable", reply
+            print(f"PASS (HTTP {expected}, {time.monotonic() - before:.3f} s) pull {data}")
+    assert not runner.with_suffix(".launched").exists(), "admission fixture started a runner"
+    if old_runner_dir is None:
+        del env["MULTIMODAL_RUNNER_DIR"]
+    else:
+        env["MULTIMODAL_RUNNER_DIR"] = old_runner_dir
     env["MULTIMODAL_CATALOG_DIR"] = str(catalog)
 
 
@@ -145,6 +205,7 @@ esac
             no_proxy="127.0.0.1,localhost",
             PATH=str(root) + os.pathsep + os.environ.get("PATH", ""),
             LD_LIBRARY_PATH=str(hip.parent),
+            MULTIMODAL_SYSTEM_ROOT=str(root / "system"),  # an empty one: this computer's own GPUs are not looked at
         )
         env.pop("HF_TOKEN", None)
 
@@ -256,6 +317,17 @@ esac
             env["MULTIMODAL_CATALOG_DIR"] = str(catalog)
             cpu_for_missing_precisions(root, catalog, env, check, "CUDA" if backend == "cuda" else "ROCm", binary)
         if backend == "cuda":
+            # A model whose runner has nothing to offload is not told to use --offload auto.
+            full = root / "full-catalog"
+            full.mkdir()
+            speech = json.loads((catalog / "chatterbox-turbo-clone.json").read_text())
+            for precision in speech["precisions"].values():
+                precision["memory_by_backend"]["cuda"]["memory_gb"] = 100
+            (full / "chatterbox-turbo-clone.json").write_text(json.dumps(speech))
+            env["MULTIMODAL_CATALOG_DIR"] = str(full)
+            check(["pull", "chatterbox-turbo-clone", "--device", "cuda:1"], 3, "could not download '",
+                  warning="chatterbox-turbo-clone:f32 needs about 110 GB and this GPU has 26 GB")
+            env["MULTIMODAL_CATALOG_DIR"] = str(catalog)
             # MiniMax-H3 streams by default on CUDA: its 24 GB estimate says nothing about a 16 GB card. It is converted,
             # so `pull` prints the command and downloads nothing.
             result = subprocess.run([binary, "pull", "minimax-h3-image", "--device", "cuda:0"], env=env,
@@ -278,6 +350,249 @@ esac
                 "could not download '",
                 warning="wan2.2-ti2v-5b:mixed needs about 24 GB and this GPU has 16 GB free (try wan2.2-ti2v-5b:q4_k or --offload auto)",
             )
+
+        # Last: these download, or stand in another nvidia-smi.
+        if sys.platform == "linux":
+            gpu_without_a_driver(root, env, check, backend, binary)
+        large_download_asks_first(env, binary)
+        if backend == "cuda":
+            default_precision_fits_the_card(root, catalog, env, check, binary)
+
+
+def gpu_without_a_driver(root, env, check, backend, binary):
+    """A GPU on the PCI bus whose driver does not work is named, with the command, before anything is downloaded."""
+    system = root / "no-driver"
+    device = system / "sys/bus/pci/devices/0000:01:00.0"
+    device.mkdir(parents=True)
+    vendor, name = ("0x1002", "AMD") if backend == "rocm" else ("0x10de", "NVIDIA")
+    (device / "vendor").write_text(vendor + "\n")
+    (device / "class").write_text("0x030000\n")
+    (system / "etc").mkdir()
+    (system / "etc/os-release").write_text("ID=ubuntu\n")
+    broken = root / "no-driver-path"
+    broken.mkdir()
+    command(broken / "nvidia-smi", "exit 9\n")
+    saved = dict(env)
+    env.update(MULTIMODAL_SYSTEM_ROOT=str(system), PATH=str(broken) + os.pathsep + env["PATH"])
+    fix = ("run: sudo apt-get install -y linux-modules-extra-$(uname -r) && sudo modprobe amdgpu" if name == "AMD"
+           else "run: sudo apt-get update && sudo ubuntu-drivers install && sudo reboot")
+    try:
+        if backend in ("cuda", "rocm"):
+            check(["run", "kokoro", "hi"], 2, f"the {name} GPU here has no working driver", fix + ", or use --device cpu")
+            # A download needs no driver (a Docker build has none): said, not refused.
+            check(["pull", "kokoro"], 3, "could not download '",
+                  warning=f"the {name} GPU here has no working driver. To run the model, {fix}")
+        elif backend == "cpu" and os.uname().machine == "x86_64":
+            note = (f"the {name} GPU here has no working driver, so the CPU is used. To use it, {fix}, then run the "
+                    "installer again (--device cpu hides this)")
+            check(["pull", "kokoro"], 3, "could not download '", note=note)
+            check(["pull", "kokoro", "--device", "cpu"], 3, "could not download '")
+            check(["pull", "kokoro", "--device", "cuda:0"], 2, "CUDA is not available in this package",
+                  fix + ", then install the cuda package or use --device cpu")
+        if name == "AMD" or (backend == "cpu" and os.uname().machine != "x86_64") or backend not in ("cpu", "cuda"):
+            return
+        # A loaded driver whose nvidia-smi fails, or hangs, may well work: said, never refused, and no reboot advised.
+        loaded = system / "proc/driver/nvidia/version"
+        loaded.parent.mkdir(parents=True)
+        loaded.write_text("NVRM\n")
+        env["MULTIMODAL_TEST_DRIVER_WAIT_MS"] = "200"
+        for smi in ("exit 9\n", "exec sleep 5\n"):
+            command(broken / "nvidia-smi", smi)
+            check(["pull", "kokoro"], 3, "could not download '",
+                  note="nvidia-smi fails or does not answer here; run it to see why" if backend == "cuda" else
+                  "the NVIDIA GPU here is not used: nvidia-smi fails or does not answer, run it to see why "
+                  "(--device cpu hides this)")
+        # Without the driver in a container, --gpus all alone cannot help: the host has none loaded.
+        loaded.unlink()
+        command(broken / "nvidia-smi", "exit 9\n")
+        (system / ".dockerenv").touch()
+        inside = "install the NVIDIA driver on the host, then start the container with --gpus all"
+        if backend == "cuda":
+            check(["run", "kokoro", "hi"], 2, f"the {name} GPU here has no working driver",
+                  inside + ", or use --device cpu")
+        else:
+            check(["pull", "kokoro"], 3, "could not download '",
+                  note=f"the {name} GPU here has no working driver, so the CPU is used. To use it, {inside}, then run the "
+                       "installer again (--device cpu hides this)")
+    finally:
+        env.clear()
+        env.update(saved)
+
+
+@contextmanager
+def serving(binary, env):
+    """A `multimodal serve` on cuda:0, and a call to its HTTP API."""
+    with socket.socket() as free_port:
+        free_port.bind(("127.0.0.1", 0))
+        port = free_port.getsockname()[1]
+    server = subprocess.Popen([binary, "serve", "--port", str(port), "--device", "cuda:0"], env=env,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    opener = build_opener(ProxyHandler({}))
+
+    def call(method, path, body=None):
+        data = None if body is None else json.dumps(body).encode()
+        request = Request(f"http://127.0.0.1:{port}{path}", data, {"Content-Type": "application/json"}, method=method)
+        with opener.open(request, timeout=10) as response:
+            return json.load(response)
+
+    try:
+        for _ in range(100):
+            try:
+                opener.open(f"http://127.0.0.1:{port}/health", timeout=1)
+                break
+            except URLError:
+                time.sleep(0.1)
+        yield call
+    finally:
+        server.kill()
+        server.wait()
+
+
+def large_download_asks_first(env, binary):
+    """33 GB of Qwen Image: a person at a shell is asked before it starts, and nothing else ever waits for an answer."""
+    args = [str(binary), "pull", "qwen-image-2.1:bf16", "--device", "cpu"]
+    result = subprocess.run(args, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 3 and "[y/N]" not in result.stderr, result
+
+    def at_a_terminal(argv, answer=None, environment=env):
+        # argv leads the terminal's foreground job, as a command typed at a shell does.
+        pid, terminal = pty.fork()
+        if pid == 0:
+            os.execve(argv[0], argv, environment)
+        if answer:
+            os.write(terminal, (answer + "\n").encode())
+        said, deadline = b"", time.monotonic() + 10
+        while time.monotonic() < deadline and (answer or b"[y/N]" not in said):
+            if not select.select([terminal], [], [], 0.1)[0]:
+                continue
+            try:
+                chunk = os.read(terminal, 4096)
+            except OSError:  # the program ended and its terminal closed
+                break
+            if not chunk:
+                break
+            said += chunk
+        else:
+            os.kill(pid, signal.SIGKILL)  # it waits for an answer that nobody will give
+        os.close(terminal)
+        return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), said
+
+    for answer, code in (("n", 1), ("y", 3)):  # 3: the download started, and the stand-in server refused it
+        got, said = at_a_terminal(args, answer)
+        assert got == code, (answer, got, said)
+        assert b"download qwen-image-2.1:bf16  33.1 GB" in said and b"Download it? [y/N]" in said, said
+        assert (b"nothing was downloaded" in said) == (answer == "n"), said
+    unasked = [
+        ("a script", ["/bin/sh", "-c", '"$@"; exit $?', "sh", *args], env),  # also timeout and make
+        ("a background job", ["/bin/sh", "-c", 'set -m; "$@" & wait $!', "sh", *args], env),
+        ("--yes", [*args, "--yes"], env),
+    ]
+    if sys.platform == "linux":
+        container = Path(env["MULTIMODAL_SYSTEM_ROOT"]).parent / "container"
+        container.mkdir()
+        (container / ".dockerenv").touch()  # docker run -t without -i has a terminal that nobody types into
+        unasked.append(("a container", args, dict(env, MULTIMODAL_SYSTEM_ROOT=str(container))))
+    for name, argv, environment in unasked:
+        got, said = at_a_terminal(argv, environment=environment)
+        assert got == 3 and b"[y/N]" not in said and b"33.1 GB" in said, (name, got, said)
+    print("PASS a large download asks a person at a shell, and nothing else waits")
+
+
+def default_precision_fits_the_card(root, catalog, env, check, binary):
+    """A card too small for the default takes q8_0 and says so. Nobody who worked before gets another model."""
+    fetching = "could not download '"
+    picked = ("picked qwen-image-2.1:q8_0: bf16 needs about 18 GB and this GPU has {} free "
+              "(to use it anyway: qwen-image-2.1:bf16 --offload auto)")
+    release = json.loads((catalog.parents[1] / "tools/gguf-release.json").read_text())
+    files = root / "cache/models" / release["repository"] / release["revision"]
+    precisions = json.loads((catalog / "qwen-image-2.1.json").read_text())["precisions"]
+
+    def downloaded(tag):
+        for name in precisions[tag]["files"]:
+            (files / name).parent.mkdir(parents=True, exist_ok=True)
+            (files / name).touch()
+
+    def missing(tag):
+        return [name for name in precisions[tag]["files"] if not (files / name).exists()]
+
+    def card(free, total):  # MiB
+        command(root / "nvidia-smi", f"""case "$1" in
+    --query-gpu=compute_cap) echo 8.9 ;;
+    --query-gpu=memory.free,memory.total) echo '{free}, {total}' ;;
+    *) exit 1 ;;
+esac
+""")
+
+    def run(*args):
+        return subprocess.run([binary, *args, "--device", "cuda:0"], env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=10)
+
+    def keeps_bf16(*args):
+        result = run(*args)
+        assert result.returncode == 3 and "picked " not in result.stderr, (args, result)  # picked: not the default
+
+    two_cards = (root / "nvidia-smi").read_text()
+    # A new picture takes less than an edit does: a 20 GB card, and a 24 GB card with some of it in use, hold bf16.
+    for free, total in ((20100, 20470), (18000, 24576)):
+        card(free, total)
+        keeps_bf16("pull", "qwen-image-2.1")
+    (root / "nvidia-smi").write_text(two_cards)
+    check(["pull", "qwen-image-2.1", "--device", "cuda:0"], 3, fetching, note=picked.format("16 GB"))
+    check(["pull", "qwen-image-2.1", "--device", "cuda:1"], 3, fetching)  # 24 GB holds bf16
+    keeps_bf16("pull", "qwen-image-2.1:bf16")
+    keeps_bf16("run", "qwen-image-2.1", "a kite", "--offload", "auto", "-o", str(root / "kite.png"))
+    card(10000, 24576)  # another program fills the card, and nothing is downloaded yet
+    check(["pull", "qwen-image-2.1", "--device", "cuda:0"], 3, fetching, note=picked.format("10 GB"))
+    # --offload streams the default, whatever else is downloaded.
+    downloaded("q8_0")
+    for index in ("cuda:0", "cuda:1"):
+        result = subprocess.run(
+            [binary, "run", "qwen-image-2.1", "a kite", "--offload", "auto", "-o", str(root / "kite.png"), "--device", index],
+            env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+        assert result.returncode == 3 and "picked " not in result.stderr, (index, result)
+    # Removal does not look at the card: without a precision it is the published default, never the downloaded q8_0.
+    q8_0 = files / "Qwen-Image-2.1-GGUF/q8_0/transformer.gguf"
+    result = run("rm", "qwen-image-2.1")
+    assert result.returncode == 0 and "qwen-image-2.1:bf16" in result.stdout and q8_0.exists(), result
+    downloaded("q8_0")  # these stand-ins have no pull records, so removing bf16 took the files the two share
+    with serving(binary, env) as call:
+        answer = call("DELETE", "/v1/models/qwen-image-2.1")
+        assert answer["id"] == "qwen-image-2.1:bf16" and q8_0.exists(), answer
+
+    # With --set weights the file has its own precision, so none is picked for the card.
+    own = root / "own-weights"
+    own.mkdir()
+    whisper = json.loads((catalog / "whisper-turbo.json").read_text())
+    whisper["precisions"]["q8_0"]["fallback_on"] = ["cuda"]  # no published precision of it has this yet
+    (own / "whisper-turbo.json").write_text(json.dumps(whisper))
+    (own / "talk.wav").touch()
+    (own / "own.gguf").touch()
+    card(2000, 24576)  # holds q8_0, not the default f16
+    saved = dict(env)
+    env.update(MULTIMODAL_CATALOG_DIR=str(own), MULTIMODAL_RUNNER_DIR=str(own))  # no runner: it stops before a load
+    try:
+        for extra, picks in (([], True), (["--set", "weights=" + str(own / "own.gguf")], False)):
+            result = run("run", "whisper-turbo", str(own / "talk.wav"), *extra)
+            assert ("picked whisper-turbo:q8_0" in result.stderr) == picks, (extra, result)
+    finally:
+        env.clear()
+        env.update(saved)
+    print("PASS a given weights file keeps the default precision")
+    # Cancel stops what pull started: q8_0 on this card, where DELETE names the published default.
+    with socket.socket() as stalled:  # it takes the connection and never answers, so the download stays running
+        stalled.bind(("127.0.0.1", 0))
+        stalled.listen()
+        endpoint = f"http://127.0.0.1:{stalled.getsockname()[1]}"
+        with serving(binary, dict(env, HF_ENDPOINT=endpoint, MULTIMODAL_HOME=str(root / "cancel-cache"))) as call:
+            started = call("POST", "/v1/models/pull", {"model": "qwen-image-2.1"})
+            stopped = call("POST", "/v1/models/pull/cancel", {"model": "qwen-image-2.1"})
+            assert started["model"] == stopped["model"] == "qwen-image-2.1:q8_0", (started, stopped)
+    # A downloaded bf16 is never replaced by a download.
+    downloaded("bf16")
+    for free, total in ((10000, 24576), (15258, 16380)):
+        card(free, total)
+        result = run("pull", "qwen-image-2.1")
+        assert "picked " not in result.stderr, result
 
 
 if __name__ == "__main__":

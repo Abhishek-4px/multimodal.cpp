@@ -23,6 +23,7 @@ struct Assignment {
 
 struct CliOptions {
   std::string command, model, positional, output, device, offload, task;
+  std::string text_encoder;  // --text-encoder
   bool has_positional = false;
   std::string host = "127.0.0.1", mic;
   std::vector<std::string> allow_origins;  // pages besides loopback ones that may use `serve`
@@ -31,7 +32,7 @@ struct CliOptions {
   int threads = 0;
   int count = 1;  // run -n: how many images
   bool help = false, json = false, quiet = false, verbose = false, all = false, stream = false, play = false, no_ui = false,
-       list_mics = false;
+       list_mics = false, yes = false;  // yes: download without asking
   std::vector<Assignment> params, inputs;
   std::vector<std::string> more;  // recordings after the first one
   std::string listed_path;  // the file that a list named, when the upload is a copy of it
@@ -48,6 +49,8 @@ struct Device {
   std::string visible{};
   // Why the CPU was chosen on a computer whose GPU cannot run the model, or "".
   std::string cpu_reason{};
+  // --offload streams weights from system memory, and removal is not about this card: both take the published default.
+  bool keep_default = false;
 };
 
 // A GPU or the processor of this computer, which a request or the page can choose.
@@ -62,7 +65,8 @@ std::filesystem::path utf8_path(std::string_view value);
 std::string utf8(const std::filesystem::path& path);
 // tag (a requested precision) matters for --device iphone, which uses the phone's CPU for CPU-only precisions, and with
 // no --device on a GPU that cannot run the model or that precision, which leaves it to the CPU if main memory holds it.
-Device select_device(const std::string& requested, const Model* model = nullptr, std::string_view tag = {});
+Device select_device(const std::string& requested, const Model* model = nullptr, std::string_view tag = {},
+                     std::string_view text_encoder = {});
 // Each GPU (cuda:N, rocm:N or metal) that this package can use, then "cpu". Asked until the drivers answer.
 std::vector<Choice> device_choices();
 // The device that a request names, which has to be one of device_choices().
@@ -76,13 +80,27 @@ json system_info(const Device& device, const std::filesystem::path& home);
 // serve's budget without --max-memory, in GiB, for a server that was started with --device `requested` (empty: none).
 double default_max_memory(const std::string& requested);
 json offload_value(const std::string& value);
+// --text-encoder and the text_encoder request field: the precision with that text encoder, or an error naming them.
+const Precision& select_text_encoder(const Model& model, const Precision& precision, const std::string& name);
+// Without a precision, the model's default, or a smaller verified one when the default does not fit the GPU: `why`
+// then says which figures decided it.
 const Precision& select_precision(const Model& model, std::string_view precision, const Device& device,
-                                  std::string_view display_id = {});
+                                  std::string_view display_id = {}, std::string* why = nullptr);
+// Reads the card's free memory now, for select_precision() to use for the rest of this process.
+void note_free_memory(const Device& device);
+// What to do about an NVIDIA ("cuda") or AMD ("rocm") GPU that is in this computer and has no working driver. "" when the
+// driver works, when there is no such GPU, and off Linux.
+std::string driver_fix(const std::string& backend);
+// A line about this computer's GPU: the CPU package does not use it (and what to run), or nvidia-smi fails or does not
+// answer with the driver loaded. "" when there is nothing to say.
+std::string gpu_note();
+bool in_a_container();  // Docker or Podman, on Linux
 // --device iphone: a CPU-only precision of a model that has Metal precisions has no runner in the iPhone app.
 void check_phone_precision(const Model& model, const Precision& precision, const Device& device,
                            std::string_view display_id);
 void check_architecture(const Model& model, const Precision& precision, const Device& device,
-                        std::string_view display_id);
+                        std::string_view display_id,
+                        bool running = true);  // false: only downloading, which needs no driver
 // A runner on the iPhone that ran out of memory (std::bad_alloc, a failed allocation or mapping, or iOS stopping the
 // app at its memory limit) becomes one clear error: what the model needs, what the app may use, and smaller precisions.
 std::optional<RunnerError> phone_memory_error(const RunnerError& error, const Model& model, const Precision& precision,
@@ -95,6 +113,9 @@ bool offload_auto_applies(json config, const Device& device);
 // Says on standard error when a model is unlikely to fit in memory; never stops. `loading`: it loads now, not only pulls.
 void warn_low_memory(const Model& model, const Precision& precision, const Device& device, const std::string& offload,
                      std::string_view display_id, bool loading);
+// After a GPU ran out of memory: names the largest smaller precision whose measured memory fits beside what other programs
+// hold, or "". `loaded`: the runner that failed still holds the weights of `precision`.
+std::string smaller_precision_hint(const Model& model, const Precision& precision, const Device& device, bool loaded);
 std::string model_hint(const Catalog& catalog, std::string_view query);
 std::string params_hint(const Model& model);
 std::string inputs_hint(const Model& model);

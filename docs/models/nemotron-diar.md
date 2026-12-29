@@ -1,4 +1,4 @@
-# Nemotron 3 Diarization
+# Nemotron 3 speaker diarization
 
 Nemotron 3 Diarization says who spoke when, in recordings or in live audio as it arrives. It tells up to eight speakers apart and numbers them in the order they are first heard. It does not write down the words; to put speakers on a transcript, see [Who said what](../cli.md#who-said-what).
 
@@ -54,7 +54,7 @@ Use the [WebSocket route](../server.md#websocket-speech-and-live-transcription) 
 {"type":"session.config","session":{"model":"nemotron-3-diarization"}}
 ```
 
-A turn that has ended arrives as `transcript.text.segment`. While someone is talking, `transcript.text.segment.partial` gives their turn so far. A stream that falls more than 30 minutes behind is stopped, and the server's request timeout, 10 minutes by default, also limits how long a stream lasts.
+A turn that has ended arrives as `transcript.text.segment`. While someone is talking, `transcript.text.segment.partial` gives their turn so far. A stream that falls more than 30 minutes behind is stopped, and a stream takes up to four hours of audio.
 
 ## Latency
 
@@ -129,7 +129,7 @@ vectors = numpy.frombuffer(base64.b64decode(found["data"]), "<f4").reshape(found
 
 ## Precisions and memory
 
-`nemotron-3-diarization` is `f32` and downloads about 0.4 GB. It runs on Linux x86-64, on a CPU, with CUDA or with ROCm, on Linux ARM64 CPUs, on the CPU of Android phones, and on Apple silicon Macs, on the CPU or with Metal, and on Windows on a CPU or with CUDA.
+`nemotron-3-diarization` is `f32` and downloads about 0.4 GB. It runs on Linux x86-64, on a CPU, with CUDA or with ROCm, on Linux ARM64 CPUs, on the CPU of Android phones, and on Apple silicon Macs, on the CPU or with Metal, and on Windows on a CPU or with CUDA. On an iPhone it runs with Metal: add `--device iphone`.
 
 | Precision | Download | CPU memory, low latency |
 |---|---|---|
@@ -137,7 +137,7 @@ vectors = numpy.frombuffer(base64.b64decode(found["data"]), "<f4").reshape(found
 | `bf16`, `f16` | 0.2 GB | 0.27 GB |
 | `q8_0` | 0.1 GB | 0.18 GB |
 
-The smaller precisions store only the matrix weights that way. On Linux x86-64, `f32` matrix weights are repacked for faster CPU matrix maths. This also applies to `bf16` on CPUs with AVX-512 BF16 and to `f16`, `bf16` and `q8_0` on x86-64 CPUs with AVX2, FMA and F16C without AVX-512. Repacking gives back the file's own pages, so the weights are held once. On a GPU, `flash` attention keeps keys and values in 16 bits, and CUDA also uses the card's TF32 mode for matrix maths, so a turn can start or end slightly differently than on a CPU. On ROCm under WSL2, `q8_0` with `exact` attention can hang on a new server's first request, and setting `AMD_SERIALIZE_COPY=3` avoids that. On a GPU, `multimodal serve` takes up to 512 requests at once, and requests running at the same time share each pass, up to four at once; on Windows a request with `exact` attention, which is the `bf16` default with CUDA, takes a pass of its own. A request that shares a pass can differ slightly from the same request run alone: on whole meetings, in up to 3% of 10 ms frames with `f32`, `bf16` and `f16` and up to 7% with `q8_0`, while the diarization error rate moves by less than 0.2 points. The model option `"batch": 1` gives identical results and handles fewer requests in a given time. On a CPU on Linux x86-64, `multimodal serve` takes up to 8 requests at once, and up to four short uploads of about the same length (20 s or less) share a pass, with the same results as alone; live streams take their passes one at a time. The weights are [OpenMDW-1.1](https://huggingface.co/nvidia/Nemotron-3-Diarization). [Licences](../licences.md)
+The smaller precisions store only the matrix weights that way. On Linux x86-64, `f32` matrix weights are repacked for faster CPU matrix maths. This also applies to `bf16` on CPUs with AVX-512 BF16 and to `f16`, `bf16` and `q8_0` on x86-64 CPUs with AVX2, FMA and F16C without AVX-512. Repacking gives back the file's own pages, so the weights are held once. On a GPU, `flash` attention keeps keys and values in 16 bits, and CUDA also uses the card's TF32 mode for matrix maths, so a turn can start or end slightly differently than on a CPU. On ROCm under WSL2, `q8_0` with `exact` attention can hang on a new server's first request, and setting `AMD_SERIALIZE_COPY=3` avoids that. On a GPU, `multimodal serve` takes up to 512 requests at once, and requests running at the same time share each pass, up to four at once; on Windows a request with `exact` attention, which is the `bf16` default with CUDA, takes a pass of its own. A request that shares a pass can differ slightly from the same request run alone: on whole meetings, in up to 3% of 10 ms frames with `f32`, `bf16` and `f16` and up to 7% with `q8_0`, while the diarization error rate moves by less than 0.2 points. The model option `"batch": 1` gives identical results and handles fewer requests in a given time. On a CPU on Linux x86-64, or on a Mac with SME2 (M4 and later), `multimodal serve` takes up to 8 requests at once, and up to four short uploads of about the same length (20 s or less) share a pass, with the same results as alone; live streams take their passes one at a time. Other CPUs, M1 to M3 Macs among them, take one request at a time. The weights are [OpenMDW-1.1](https://huggingface.co/nvidia/Nemotron-3-Diarization). [Licences](../licences.md)
 
 ## Benchmarks
 

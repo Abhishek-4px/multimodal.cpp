@@ -22,6 +22,7 @@
 #endif
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
+#include <sys/sysctl.h>
 #endif
 
 namespace mm {
@@ -31,6 +32,11 @@ const char* cpu_platform();
 
 bool contains(const std::vector<std::string>& values, std::string_view value) {
   return std::find(values.begin(), values.end(), value) != values.end();
+}
+
+bool phone_files_cached(const Precision& precision, const std::set<std::string>& files) {
+  return !precision.files.empty() &&
+         std::ranges::all_of(precision.files, [&](const auto& file) { return files.contains(file); });
 }
 
 std::string join(const std::vector<std::string>& values, std::string_view separator = ", ") {
@@ -83,6 +89,53 @@ std::string host_python(std::string command) {
   if (command.starts_with("python3 ")) command.erase(6, 1);
 #endif
   return command;
+}
+
+void replace_string(json& value, const std::string& from, const std::string& to) {
+  if (value.is_object() || value.is_array()) {
+    for (auto& item : value) replace_string(item, from, to);
+  } else if (value.is_string() && value.get_ref<const std::string&>() == from) {
+    value = to;
+  }
+}
+
+// text_encoders: {name: {file, memory_gb of its weights}}. A precision's own is the one whose file it lists; a copy of
+// the precision lists another file instead, and needs that much more or less memory.
+void add_text_encoders(Model& model, const json& encoders) {
+  if (!encoders.is_object()) throw std::runtime_error("text_encoders must be an object");
+  for (const auto& [name, encoder] : encoders.items()) model.text_encoders.push_back(name);
+  for (auto& [tag, precision] : model.precisions) {
+    for (const auto& [own, mine] : encoders.items()) {
+      const auto file = mine.at("file").get<std::string>();
+      if (!contains(precision.files, file)) continue;
+      std::map<std::string, std::shared_ptr<const Precision>, std::less<>> others;
+      precision.default_encoder = own;
+      for (const auto& [name, theirs] : encoders.items()) {
+        if (name == own) continue;
+        const auto other = theirs.at("file").get<std::string>();
+        const double more = theirs.at("memory_gb").get<double>() - mine.at("memory_gb").get<double>();
+        auto copy = std::make_shared<Precision>(precision);
+        copy->text_encoder = name;
+        std::replace(copy->files.begin(), copy->files.end(), file, other);
+        replace_string(copy->server_config, "$file:" + file, "$file:" + other);
+        if (copy->memory_gb > 0) {
+          if (copy->memory_gb + more > 0) copy->memory_gb += more;
+          copy->memory_gb_source = "estimate";
+        }
+        for (auto& [backend, peak] : copy->memory_by_backend) {
+          // Metal's measured process footprint uses mapped text weights; subtracting their file size can make it negative.
+          // Retain the baseline when a file-size delta cannot estimate both the peak and any minimum.
+          if (backend != "metal" && peak.gb + more > 0 && (peak.minimum_gb <= 0 || peak.minimum_gb + more > 0)) {
+            peak.gb += more;
+            if (peak.minimum_gb > 0) peak.minimum_gb += more;
+          }
+          peak.source = "estimate";
+        }
+        others.emplace(name, std::move(copy));
+      }
+      precision.other_encoders = std::move(others);
+    }
+  }
 }
 
 Model load_model(const std::filesystem::path& path) {
@@ -253,6 +306,7 @@ Model load_model(const std::filesystem::path& path) {
     }
     model.precisions.emplace(tag, std::move(precision));
   }
+  add_text_encoders(model, doc.value("text_encoders", json::object()));
   model.manifest = std::move(doc);
   return model;
 }
@@ -362,6 +416,23 @@ std::string& cpu_platform_override() {
   return platform;
 }
 
+bool& sme2_override() {
+  static bool present = false;
+  return present;
+}
+
+// Apple's matrix unit, in M4 and later chips.
+bool has_sme2() {
+  if (!cpu_platform_override().empty()) return sme2_override();
+#if defined(__APPLE__)
+  int value = 0;
+  std::size_t size = sizeof value;
+  return sysctlbyname("hw.optional.arm.FEAT_SME2", &value, &size, nullptr, 0) == 0 && value != 0;
+#else
+  return false;
+#endif
+}
+
 // The platform of the package this CLI ships in. Phones get their own names, so a runner built for desktop Arm
 // (linux-arm64, darwin-arm64) is not offered on Android or iOS. $cpu_platform patches fall back to "other".
 const char* cpu_platform() {
@@ -391,6 +462,8 @@ void patch_cpu_platform(json& config, const json& patches) {
 #endif
   const auto* platform = cpu_platform();
   apply_patch(config, patches, patches.contains(platform) ? platform : "other");
+  // On top, for a Mac whose chip has SME2: what was measured there and does not hold without it.
+  if (std::string_view(platform) == "darwin-arm64" && has_sme2()) apply_patch(config, patches, "darwin-arm64-sme2");
 }
 
 std::optional<int> dimension(std::string_view text) {
@@ -596,6 +669,43 @@ unsigned cgroup_cpus(unsigned cpus, const std::filesystem::path& system_root) {
   return cpus;
 }
 
+const Precision* with_text_encoder(const Precision& precision, std::string_view name) {
+  if (name.empty() || name == precision.default_encoder) return &precision;
+  const auto found = precision.other_encoders.find(name);
+  return found == precision.other_encoders.end() ? nullptr : found->second.get();
+}
+
+bool phone_precision_cached(const Precision& precision, const std::set<std::string>& files) {
+  return phone_files_cached(precision, files) || std::ranges::any_of(precision.other_encoders, [&](const auto& other) {
+    return phone_files_cached(*other.second, files);
+  });
+}
+
+std::vector<std::string> unshared_phone_files(const Catalog& catalog, const Model& model, const Precision& precision,
+                                             const std::set<std::string>& files) {
+  std::set<std::string> removable;
+  const auto collect = [&](const Precision& pack) {
+    for (const auto& file : pack.files)
+      if (files.contains(file)) removable.insert(file);
+  };
+  collect(precision);
+  for (const auto& [name, other] : precision.other_encoders) collect(*other);
+
+  // One complete pack is enough to keep its files, even if that precision's default encoder is absent.
+  const auto protect = [&](const Precision& pack) {
+    if (phone_files_cached(pack, files))
+      for (const auto& file : pack.files) removable.erase(file);
+  };
+  for (const auto* other : catalog.all()) {
+    for (const auto& [tag, pack] : other->precisions) {
+      if (other == &model && tag == precision.tag) continue;
+      protect(pack);
+      for (const auto& [name, variant] : pack.other_encoders) protect(*variant);
+    }
+  }
+  return {removable.begin(), removable.end()};
+}
+
 std::uint64_t cgroup_ram(std::uint64_t bytes, const std::filesystem::path& system_root) {
   const auto v2_root = system_root / "sys/fs/cgroup";
   const auto v1_root = v2_root / "memory";
@@ -698,7 +808,10 @@ std::string convert_command(const Precision& precision, std::string_view backend
   return command;
 }
 
-std::vector<std::filesystem::path> conversion_extras(const Precision& precision, std::string_view backend) {
+namespace {
+
+// The "$file:" paths in the config a converted precision runs with on `backend`.
+std::vector<std::string> config_paths(const Precision& precision, std::string_view backend) {
   auto entry = precision.server_config;
   const auto patches = entry.value("$backend", json::object());
   const auto cpu_patches = entry.value("$cpu_platform", json::object());
@@ -706,7 +819,7 @@ std::vector<std::filesystem::path> conversion_extras(const Precision& precision,
   entry.erase("$cpu_platform");
   apply_patch(entry, patches, backend);
   if (backend == "cpu") patch_cpu_platform(entry, cpu_patches);
-  std::vector<std::filesystem::path> extras;
+  std::vector<std::string> paths;
   const std::function<void(const json&)> walk = [&](const json& value) {
     if (value.is_object() || value.is_array()) {
       for (const auto& item : value) walk(item);
@@ -714,24 +827,37 @@ std::vector<std::filesystem::path> conversion_extras(const Precision& precision,
     }
     if (!value.is_string()) return;
     const std::string_view token = value.get_ref<const std::string&>();
-    if (!token.starts_with("$file:../")) return;
+    if (token.starts_with("$file:")) paths.emplace_back(token.substr(6));
+  };
+  walk(entry);
+  return paths;
+}
+
+}  // namespace
+
+std::vector<std::filesystem::path> conversion_extras(const Precision& precision, std::string_view backend) {
+  std::vector<std::filesystem::path> extras;
+  for (const auto& path : config_paths(precision, backend)) {
+    if (!path.starts_with("../")) continue;
     // Keep the leading ".." and two names after them: "../../.setup/mithi-cpu-runtime/bin/python" is the
     // environment "../../.setup/mithi-cpu-runtime", which is what gets copied.
     std::filesystem::path extra;
     int names = 0;
-    for (const auto& part : std::filesystem::path(token.substr(6))) {
+    for (const auto& part : std::filesystem::path(path)) {
       extra /= part;
       if (part != ".." && ++names == 2) break;
     }
     if (std::find(extras.begin(), extras.end(), extra) == extras.end()) extras.push_back(extra);
-  };
-  walk(entry);
+  }
   return extras;
 }
 
 bool converted(const Precision& precision, std::string_view backend, const std::filesystem::path& dir) {
   std::error_code error;
   if (!std::filesystem::is_directory(dir, error) || std::filesystem::is_empty(dir, error) || error) return false;
+  // What the config names inside the folder must be there: a pack of an earlier layout is not converted.
+  for (const auto& path : config_paths(precision, backend))
+    if (!path.starts_with("..") && !std::filesystem::exists(dir / path, error)) return false;
   for (const auto& extra : conversion_extras(precision, backend))
     if (!std::filesystem::exists(dir / extra, error)) return false;
   return true;
@@ -964,6 +1090,7 @@ std::string render_show(const Model& model) {
       {"Runner", join(runners(model))}, {"Tasks", join(model.tasks)}};
   if (!model.aliases.empty()) details.push_back({"Aliases", join(model.aliases)});
   if (!model.license_url.empty()) details.push_back({"License URL", model.license_url});
+  if (!model.text_encoders.empty()) details.push_back({"Text encoders", join(model.text_encoders) + " (--text-encoder)"});
   table(out, details);
 
   out << "\nPRECISIONS\n";
@@ -1077,6 +1204,9 @@ std::string render_show(const Model& model) {
   return out.str();
 }
 
-void override_cpu_platform(std::string platform) { cpu_platform_override() = std::move(platform); }
+void override_cpu_platform(std::string platform, bool sme2) {
+  cpu_platform_override() = std::move(platform);
+  sme2_override() = sme2;
+}
 
 } // namespace mm
