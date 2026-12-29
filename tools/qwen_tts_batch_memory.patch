@@ -308,18 +308,19 @@ index 0911dd5..69d4661 100644
  
  // Decode one chunk of T frames through the STAGING set (the last
 diff --git a/src/pipeline-tts.cpp b/src/pipeline-tts.cpp
-index c960e47..a76b36b 100644
+index c960e47..1029357 100644
 --- a/src/pipeline-tts.cpp
 +++ b/src/pipeline-tts.cpp
-@@ -546,11 +546,22 @@ struct TtsSlot {
+@@ -546,11 +546,23 @@ struct TtsSlot {
      Timer     t_total;
  };
  
 +// A request set aside in host memory: the card has no room for the whole batch's talker cache.
 +struct TtsParked {
 +    TtsSlot              slot;
-+    std::vector<uint8_t> rows;  // its talker cache, len positions
-+    std::vector<uint8_t> lane;  // its codec stream state, empty for a buffered request
++    std::vector<uint8_t> rows;    // its talker cache, len positions
++    std::vector<float>   bridge;  // its talker hidden: before its first step only the prefill has written it
++    std::vector<uint8_t> lane;    // its codec stream state, empty for a buffered request
 +    int                  len;
 +    int                  lane_pos;
 +};
@@ -338,7 +339,7 @@ index c960e47..a76b36b 100644
  
      // Shared codec streaming ramp, lockstep over the compacted lanes
      // [0, codec_M): every streaming slot accumulates into the same
-@@ -574,6 +585,7 @@ TtsEngine * tts_engine_new(PipelineTTS * pt, BPETokenizer * tok) {
+@@ -574,6 +586,7 @@ TtsEngine * tts_engine_new(PipelineTTS * pt, BPETokenizer * tok) {
      e->pt              = pt;
      e->tok             = tok;
      e->next_serial     = 0;
@@ -346,7 +347,7 @@ index c960e47..a76b36b 100644
      const size_t maxM  = (size_t) pt->max_batch;
      const size_t K     = (size_t) pt->num_code_groups;
      const size_t maxT  = (size_t) (1 << (CODEC_STREAM_CLASSES - 1));
-@@ -594,17 +606,24 @@ void tts_engine_free(TtsEngine * e) {
+@@ -594,17 +607,24 @@ void tts_engine_free(TtsEngine * e) {
  }
  
  int tts_engine_active(const TtsEngine * e) {
@@ -374,7 +375,7 @@ index c960e47..a76b36b 100644
      }
      for (size_t n = 1; n < pt->cp_graphs.size(); n++) {
          code_predictor_graph_set_free(&pt->cp_graphs[n]);
-@@ -614,6 +633,7 @@ void tts_engine_trim(TtsEngine * e) {
+@@ -614,6 +634,7 @@ void tts_engine_trim(TtsEngine * e) {
          talker_decode_graph_free(&tg);
      }
      pipeline_codec_stream_free(&pt->codec);
@@ -382,7 +383,7 @@ index c960e47..a76b36b 100644
      KVCache & kv = pt->talker_kv;
      KVCache   one;
      if (kv_cache_init(&one, kv.n_layers, kv.n_kv_heads, kv.head_dim, 256, 1, kv.k4[0]->type, kv.backend)) {
-@@ -622,10 +642,8 @@ void tts_engine_trim(TtsEngine * e) {
+@@ -622,10 +643,8 @@ void tts_engine_trim(TtsEngine * e) {
          kv_cache_free(&kv);
          kv = std::move(one);
      }
@@ -395,7 +396,7 @@ index c960e47..a76b36b 100644
  }
  
  double tts_engine_lead(const TtsEngine * e) {
-@@ -642,6 +660,9 @@ double tts_engine_lead(const TtsEngine * e) {
+@@ -642,6 +661,9 @@ double tts_engine_lead(const TtsEngine * e) {
  bool tts_engine_has_room(const TtsEngine * e) {
      const KVCache & kv   = e->pt->talker_kv;
      const int       sets = (int) e->slots.size() + 1;
@@ -405,7 +406,27 @@ index c960e47..a76b36b 100644
      if (sets == 1) {
          return true;
      }
-@@ -749,7 +770,8 @@ static bool tts_engine_codec_admit(TtsEngine * e, TtsSlot * s) {
+@@ -734,6 +756,19 @@ static bool tts_engine_codec_flush(TtsEngine * e) {
+     return true;
+ }
+ 
++// A failed codec decode loses the pending frames of every streaming answer: those answers end with an error.
++static void tts_engine_codec_fail(TtsEngine * e) {
++    e->codec_pending_n = 0;
++    qt_set_error("streaming codec decode failed");
++    qt_log(QT_LOG_ERROR, "[Pipeline] streaming codec decode failed");
++    for (TtsSlot & s : e->slots) {
++        if (s.codec_set >= 0) {
++            s.finished   = true;
++            s.fin_status = QT_STATUS_GENERATE_FAILED;
++        }
++    }
++}
++
+ // Attach a fresh streaming lane for an admitted slot: drain the
+ // pending rows of the current lanes first (their chunks come out
+ // shorter around the event), zero or ICL prime the new set, restart
+@@ -749,7 +784,8 @@ static bool tts_engine_codec_admit(TtsEngine * e, TtsSlot * s) {
          return false;
      }
      const int set = e->codec_M;
@@ -415,7 +436,7 @@ index c960e47..a76b36b 100644
          return false;
      }
      if (s->ref_codes_ptr != NULL) {
-@@ -778,8 +800,9 @@ static bool tts_engine_codec_admit(TtsEngine * e, TtsSlot * s) {
+@@ -778,8 +814,9 @@ static bool tts_engine_codec_admit(TtsEngine * e, TtsSlot * s) {
                  }
                  t0 += T;
              }
@@ -427,15 +448,66 @@ index c960e47..a76b36b 100644
                  return false;
              }
          }
-@@ -867,7 +890,6 @@ bool tts_engine_admit(TtsEngine * e, TtsJob * job) {
+@@ -805,6 +842,7 @@ bool tts_engine_admit(TtsEngine * e, TtsJob * job) {
+     const struct qt_tts_params * params = job->params;
+     job->status                         = QT_STATUS_OK;
+     job->error.clear();
++    job->no_room = false;
+ 
+     if ((int) e->slots.size() >= pt->max_batch) {
+         qt_set_error("tts_engine_admit: no free slot (%d active, max_batch %d)", (int) e->slots.size(), pt->max_batch);
+@@ -867,9 +905,9 @@ bool tts_engine_admit(TtsEngine * e, TtsJob * job) {
              Timer t_spk_load;
              if (!speaker_encoder_weights_load(&pt->speaker_encoder, pt->gguf_talker, pt->backend) ||
                  pt->speaker_encoder.weight_buf == NULL) {
 -                pt->has_speaker_encoder = false;
                  qt_set_error("tts_engine_admit: speaker encoder load failed");
                  qt_log(QT_LOG_ERROR, "[Pipeline] speaker encoder load failed");
++                job->no_room = true;
                  return tts_admit_fail(job, QT_STATUS_GENERATE_FAILED);
-@@ -1005,7 +1027,9 @@ bool tts_engine_admit(TtsEngine * e, TtsJob * job) {
+             }
+             pt->spk_enc_loaded = true;
+@@ -877,6 +915,7 @@ bool tts_engine_admit(TtsEngine * e, TtsJob * job) {
+         }
+         if (!speaker_encoder_extract(&pt->speaker_encoder, pt->sched, params->ref_audio_24k, params->ref_n_samples,
+                                      ref_spk_emb, params->dump_dir)) {
++            job->no_room = params->ref_n_samples >= TOKENIZER_HOP_LENGTH;  // a shorter clip fails anywhere
+             return tts_admit_fail(job, QT_STATUS_GENERATE_FAILED);
+         }
+         if ((int) ref_spk_emb.size() != pt->talker.hidden_size) {
+@@ -939,6 +978,7 @@ bool tts_engine_admit(TtsEngine * e, TtsJob * job) {
+             qt_set_error("tts_engine_admit: pipeline_codec_encode returned empty codes");
+             qt_log(QT_LOG_ERROR, "[Pipeline] pipeline_codec_encode returned empty codes");
+             e->slots.pop_back();
++            job->no_room = true;
+             return tts_admit_fail(job, QT_STATUS_GENERATE_FAILED);
+         }
+         s.ref_codes_ptr = s.ref_codes_store.data();
+@@ -958,6 +998,15 @@ bool tts_engine_admit(TtsEngine * e, TtsJob * job) {
+         return tts_admit_fail(job, QT_STATUS_GENERATE_FAILED);
+     }
+     s.perf.build_ms = t_build.ms();
++    // Before a lane or a cache grows for it: the talker cache never holds more than max_cap positions.
++    if (s.prompt.T_ctx > pt->talker_kv.max_cap) {
++        qt_set_error("tts_engine_admit: the text needs %d positions, the model has %d", s.prompt.T_ctx,
++                     pt->talker_kv.max_cap);
++        qt_log(QT_LOG_ERROR, "[Pipeline] text needs %d positions, the model has %d", s.prompt.T_ctx,
++               pt->talker_kv.max_cap);
++        e->slots.pop_back();
++        return tts_admit_fail(job, QT_STATUS_GENERATE_FAILED);
++    }
+ 
+     if (params->dump_dir) {
+         DebugDumper d;
+@@ -996,6 +1045,7 @@ bool tts_engine_admit(TtsEngine * e, TtsJob * job) {
+         if (!tts_engine_codec_admit(e, &s)) {
+             qt_set_error("tts_engine_admit: codec stream lane admit failed");
+             e->slots.pop_back();
++            job->no_room = true;
+             return tts_admit_fail(job, QT_STATUS_GENERATE_FAILED);
+         }
+     }
+@@ -1005,7 +1055,9 @@ bool tts_engine_admit(TtsEngine * e, TtsJob * job) {
      // measured span is the batch's join cost.
      TalkerForwardOutput fw;
      Timer               t_prefill;
@@ -446,7 +518,15 @@ index c960e47..a76b36b 100644
                                  s.prompt.input_embed.data(), s.prompt.T_ctx, pt->use_flash_attn, pt->clamp_fp16,
                                  params->dump_dir, &fw)) {
          // The lane just attached is the tail one; dropping it needs no
-@@ -1142,17 +1166,15 @@ static void tts_slot_complete(TtsEngine * e, TtsSlot & s) {
+@@ -1014,6 +1066,7 @@ bool tts_engine_admit(TtsEngine * e, TtsJob * job) {
+             e->codec_M--;
+         }
+         e->slots.pop_back();
++        job->no_room = true;
+         return tts_admit_fail(job, QT_STATUS_GENERATE_FAILED);
+     }
+     s.perf.prefill_ms = t_prefill.ms();
+@@ -1142,17 +1195,15 @@ static void tts_slot_complete(TtsEngine * e, TtsSlot & s) {
      job->status = st;
  }
  
@@ -473,7 +553,7 @@ index c960e47..a76b36b 100644
  
      // 1) Batched talker decode over the slots past their prefill. The
      // freshly admitted slots form a contiguous tail (step == 0) and
-@@ -1180,37 +1202,213 @@ void tts_engine_step(TtsEngine * e, std::vector<TtsJob *> * retired) {
+@@ -1180,37 +1231,238 @@ void tts_engine_step(TtsEngine * e, std::vector<TtsJob *> * retired) {
          }
          TalkerForwardOutput fw;
          Timer               t_talker;
@@ -555,11 +635,11 @@ index c960e47..a76b36b 100644
 +            if (o.codec_set == tail) {
 +                o.codec_set = freed;
 +                break;
-+            }
-+        }
+             }
+         }
 +        dead.codec_set = -1;
 +        e->codec_M--;
-+    }
+     }
 +    const int last = (int) e->slots.size() - 1;
 +    if (i != last) {
 +        kv_cache_copy_set(&pt->talker_kv, last, i);
@@ -573,13 +653,16 @@ index c960e47..a76b36b 100644
 +static void tts_engine_park(TtsEngine * e) {
 +    PipelineTTS * pt = e->pt;
 +    if (e->codec_pending_n > 0 && !tts_engine_codec_flush(e)) {
-+        e->codec_pending_n = 0;
++        tts_engine_codec_fail(e);
 +    }
 +    const int i = (int) e->slots.size() - 1;
 +    TtsParked p;
 +    p.len      = pt->talker_kv.cur_len[(size_t) i];
 +    p.lane_pos = 0;
 +    kv_cache_save(&pt->talker_kv, i, p.rows);
++    p.bridge.resize((size_t) pt->talker.hidden_size);
++    ggml_backend_tensor_get(pt->hidden_bridge, p.bridge.data(), (size_t) i * pt->hidden_bridge->nb[1],
++                            p.bridge.size() * sizeof(float));
 +    if (e->slots[(size_t) i].codec_set >= 0) {
 +        pipeline_codec_stream_save(&pt->codec, e->slots[(size_t) i].codec_set, p.lane, &p.lane_pos);
 +    }
@@ -616,7 +699,8 @@ index c960e47..a76b36b 100644
 +    TtsParked &   p  = e->parked.back();
 +    const int     i  = (int) e->slots.size();
 +    if (e->codec_pending_n > 0 && !tts_engine_codec_flush(e)) {
-+        e->codec_pending_n = 0;
++        tts_engine_codec_fail(e);
++        return false;
 +    }
 +    if (!tts_engine_kv_take(e, p.len, i + 1)) {
 +        return false;
@@ -631,6 +715,8 @@ index c960e47..a76b36b 100644
 +        e->codec_target  = 1;
 +    }
 +    kv_cache_load(&pt->talker_kv, i, p.rows, p.len);
++    ggml_backend_tensor_set(pt->hidden_bridge, p.bridge.data(), (size_t) i * pt->hidden_bridge->nb[1],
++                            p.bridge.size() * sizeof(float));
 +    e->slots.push_back(std::move(p.slot));
 +    e->parked.pop_back();
 +    if (e->parked.empty()) {
@@ -671,6 +757,25 @@ index c960e47..a76b36b 100644
 +
 +void tts_engine_step(TtsEngine * e, std::vector<TtsJob *> * retired) {
 +    PipelineTTS * pt = e->pt;
++    // A set-aside request whose client left, or whose frames a failed flush took, ends without its seat back.
++    for (size_t i = 0; i < e->parked.size();) {
++        TtsSlot &                    s = e->parked[i].slot;
++        const struct qt_tts_params * p = s.job->params;
++        if (!s.finished && p->cancel && p->cancel(p->cancel_user_data)) {
++            qt_log(QT_LOG_INFO, "[Pipeline] cancelled at step %d (set aside)", s.step);
++            s.finished   = true;
++            s.fin_status = QT_STATUS_CANCELLED;
++        }
++        if (!s.finished) {
++            i++;
++            continue;
++        }
++        tts_slot_complete(e, s);
++        if (retired) {
++            retired->push_back(s.job);
++        }
++        e->parked.erase(e->parked.begin() + (std::ptrdiff_t) i);
++    }
 +    // Set-aside requests come back as others end.
 +    if (e->slots.empty()) {
 +        e->fit = pt->max_batch;
@@ -686,10 +791,10 @@ index c960e47..a76b36b 100644
 +            e->parked.pop_back();
 +            if (retired) {
 +                retired->push_back(job);
-             }
-         }
++            }
++        }
 +        return;
-     }
++    }
 +    const int hidden        = pt->talker.hidden_size;
 +    const int vocab         = pt->talker.vocab_size;
 +    const int num_codebooks = pt->num_code_groups;
@@ -714,7 +819,21 @@ index c960e47..a76b36b 100644
  
      // 2) Cancel poll and per slot c0 sampling: suppression, repetition
      // penalty over the slot's own history, its own Philox stream.
-@@ -1480,40 +1678,15 @@ void tts_engine_step(TtsEngine * e, std::vector<TtsJob *> * retired) {
+@@ -1467,53 +1719,20 @@ void tts_engine_step(TtsEngine * e, std::vector<TtsJob *> * retired) {
+             }
+         }
+         if (!ok) {
+-            e->codec_pending_n = 0;  // these frames belong to the slots that end now
+-            qt_set_error("tts_engine_step: streaming codec decode failed");
+-            qt_log(QT_LOG_ERROR, "[Pipeline] streaming codec decode failed");
+-            for (TtsSlot & s : e->slots) {
+-                if (s.codec_set >= 0) {
+-                    s.finished   = true;
+-                    s.fin_status = QT_STATUS_GENERATE_FAILED;
+-                }
+-            }
++            tts_engine_codec_fail(e);
+         }
      }
  
      // 6) Retirement: swap-remove keeps the active range consecutive.
@@ -757,10 +876,18 @@ index c960e47..a76b36b 100644
      }
  }
 diff --git a/src/pipeline-tts.h b/src/pipeline-tts.h
-index 1398507..e57fbfd 100644
+index 1398507..6a749df 100644
 --- a/src/pipeline-tts.h
 +++ b/src/pipeline-tts.h
-@@ -255,8 +255,9 @@ void tts_engine_step(TtsEngine * e, std::vector<TtsJob *> * retired);
+@@ -222,6 +222,7 @@ struct TtsJob {
+     qt_status                    status;
+     std::string                  error;
+     bool                         done;
++    bool                         no_room = false;  // admit failed for want of memory: worth a try once a request ends
+ };
+ 
+ // Batch engine: drives up to pt->max_batch concurrent synthesis slots
+@@ -255,8 +256,9 @@ void tts_engine_step(TtsEngine * e, std::vector<TtsJob *> * retired);
  int tts_engine_active(const TtsEngine * e);
  
  // Give back what requests running together added: their graphs, caches
@@ -773,7 +900,7 @@ index 1398507..e57fbfd 100644
  // Seconds of streamed audio that the request with the least has not played yet, for a player that starts at its first
  // chunk. Large when no request streams.
 diff --git a/src/qwen.cpp b/src/qwen.cpp
-index e8ed1f8..aef121c 100644
+index e8ed1f8..785f178 100644
 --- a/src/qwen.cpp
 +++ b/src/qwen.cpp
 @@ -25,9 +25,11 @@
@@ -830,7 +957,7 @@ index e8ed1f8..aef121c 100644
                  r->done = true;
                  q->cv_done.notify_all();
              }
-@@ -424,12 +435,20 @@ static void qt_worker(qt_context * q) {
+@@ -424,12 +435,19 @@ static void qt_worker(qt_context * q) {
              // each one stalls the active slots for one prefill.
              // None while an extraction waits: a new answer has nothing ahead.
              while (q->ref_queue.empty() && !q->queue.empty() && tts_engine_active(e) < q->pt.max_batch &&
@@ -840,9 +967,8 @@ index e8ed1f8..aef121c 100644
                  q->queue.pop_front();
                  lk.unlock();
                  const bool admitted = tts_engine_admit(e, j);
-+                // Refused for want of room, as far as can be told: a bad request fails the same way alone.
-+                const bool later = !admitted && j->status != QT_STATUS_INVALID_PARAMS &&
-+                                   (tts_engine_active(e) > 0 || tts_engine_trim(e));
++                // Refused for want of memory only: any other failure would be the same alone.
++                const bool later = !admitted && j->no_room && (tts_engine_active(e) > 0 || tts_engine_trim(e));
                  lk.lock();
 +                job_wait = later ? std::max(tts_engine_active(e), 1) : INT_MAX;
 +                if (later) {
