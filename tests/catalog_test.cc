@@ -121,6 +121,10 @@ int main(int argc, char** argv) {
       require((model->kind == "transcription" && model->id != "ast-audioset" && model->id != "nemotron-3-diarization") ==
                   model->params.contains("vad"),
               model->id + " has the wrong answer to vad");
+    // No default: only an unset flash_attention may pick flash attention per request, so false must reach the runner.
+    require(mm::load_options(whisper, {{"flash_attention", false}}).dump() == R"({"flash_attention":false})" &&
+                whisper.params.at("flash_attention").def.is_null(),
+            "Whisper lost an explicit flash_attention=false, or gave it a default");
     require(mm::validate_request(whisper, {{"timestamps", "word"}},
                                  {{"audio", {{"filename", "audio.WAV"}}}}, "transcribe").empty(),
             "Whisper rejected the documented word timestamps request");

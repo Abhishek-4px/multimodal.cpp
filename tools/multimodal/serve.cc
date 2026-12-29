@@ -342,6 +342,12 @@ class RunnerPool {
       tell_shared(lock);
       lock.unlock();
       try {
+        // No failed load unloads idle models for such a runner, so they make room before it starts.
+        if (streams_on_a_full_card(model, precision, device)) {
+          lock.lock();
+          unload_idle(lock, [&](const Slot& other) { return other.device == slot.device; });
+          lock.unlock();
+        }
         const auto dir = options_.home / "runners";
         fs::create_directories(dir);
         const auto te = precision.text_encoder.empty() ? "" : "-te-" + precision.text_encoder;
