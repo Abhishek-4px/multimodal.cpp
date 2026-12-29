@@ -437,7 +437,7 @@ int main(int argc, char** argv) {
       require(mm::default_precision(base, backend) == "q8_0",
               "Qwen3-TTS Base should use the Q8_0 default on " + std::string(backend));
     }
-    // Windows NVIDIA runners lack three of the batching patches, so they keep one request at a time.
+    // Batching has not been built or tested on Windows NVIDIA, so it keeps one request at a time there.
     for (const auto* model : {&base, &custom}) {
       for (const std::string tag : {"f32", "bf16", "q8_0"}) {
         for (const auto& [platform, seats] : {std::pair{std::string("linux-x86_64"), 8}, std::pair{std::string("windows"), 1}}) {

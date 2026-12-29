@@ -896,7 +896,7 @@ json runner_config(const Model& model, const Precision& precision, std::string_v
   entry.erase("$card");
   apply_patch(entry, patches, backend);
   apply_patch(entry, cards, card);
-  // Windows runners are built with fewer of an engine's patches, so a GPU can need other settings there ("cuda-windows").
+  // A GPU can need other settings on Windows, where an engine can be less tested ("cuda-windows").
   if (std::string_view(cpu_platform()) == "windows") apply_patch(entry, patches, std::string(backend) + "-windows");
   if (backend == "cpu") patch_cpu_platform(entry, cpu_patches);
   auto engine = entry.value("$engine", json::object());
