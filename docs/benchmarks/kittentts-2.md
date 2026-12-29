@@ -14,3 +14,5 @@
 | NVIDIA RTX 4090 | 8-bit | Multimodal.cpp<br>audio.cpp | 2.52 s<br>2.51 s | 6.86 GiB<br>6.81 GiB | 1<br>1 |
 | AMD Radeon RX 7900 XTX | mixed (ternary) | Multimodal.cpp<br>PyTorch | **1.91 s**<br>12.3 s | 12.6 GiB<br>**6.67 GiB** | **2**<br>0 |
 | AMD Radeon RX 7900 XTX | 8-bit | Multimodal.cpp<br>audio.cpp | 6.32 s<br>**6.01 s** | 6.78 GiB<br>6.69 GiB | 0<br>0 |
+| Galaxy S25 | mixed (ternary) | Multimodal.cpp<br>audio.cpp | **4.82 s**<br>17.0 s | **2.19 GiB**<br>3.38 GiB | – |
+| Galaxy S25 | 8-bit | Multimodal.cpp<br>audio.cpp | **12.6 s**<br>14.1 s | 4.41 GiB<br>4.43 GiB | 0<br>0 |

@@ -14,3 +14,4 @@
 | NVIDIA RTX 4090 | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **46.7 ms**<br>230 ms<br>88.3 ms | **1.43 GiB**<br>1.99 GiB<br>1.58 GiB | **95**<br>15<br>36 |
 | NVIDIA RTX 4090 | 8-bit | Multimodal.cpp<br>audio.cpp | **47.0 ms**<br>225 ms | **1.45 GiB**<br>2.02 GiB | **95**<br>15 |
 | NVIDIA RTX 4090 | 4-bit | Multimodal.cpp | 48.0 ms | 1.45 GiB | 98 |
+| Galaxy S25 | 8-bit | Multimodal.cpp<br>audio.cpp | **2.69 s**<br>4.44 s | **413 MiB**<br>642 MiB | – |
