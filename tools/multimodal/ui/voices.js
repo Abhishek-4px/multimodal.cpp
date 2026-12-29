@@ -192,7 +192,7 @@ async function exportVoice(m) {
     const audio = base64(new Uint8Array(await sound.arrayBuffer()));
     download(new Blob([JSON.stringify({format: VOICE_FILE, name, text, audio})], {type: "application/json"}), name, "voice.json");
   } catch (error) {
-    if (error.name !== "AbortError") note(error.message || "The voice could not be exported.");
+    if (error.name !== "AbortError") failed(error); // in the sheet: a note would lie behind it
   }
 }
 // The server has no rename. The voice is copied first and deleted after, so a failure leaves it where it was.
@@ -232,7 +232,7 @@ async function downloadVoice(m) {
   try {
     download(await voiceAudio(name), name, "wav");
   } catch (error) {
-    if (error.name !== "AbortError") note(error.message || "The reference audio could not be downloaded.");
+    if (error.name !== "AbortError") failed(error);
   }
 }
 async function hear() {

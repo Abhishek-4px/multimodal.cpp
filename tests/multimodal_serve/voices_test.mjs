@@ -25,7 +25,9 @@ async function api(path, options = {}) {
 
 const presets = [{values: {voice: "Anna"}}, {values: {voice: "Bea"}}], store = {set: (_, text) => presets.splice(0, 9, ...JSON.parse(text))};
 const S = {values: {}, saved: ["Anna"], ref: null, refText: "", takes: [], page: "create", speech: {model: "qwen"}, manifests: {qwen: {id: "qwen", params: {}, inputs: {}}}, transcription: {model: "asr"}};
-const renameVoice = new Function("S", "store", "presets", app.slice(app.indexOf("function renameVoice"), app.indexOf("const LABEL")) + "return renameVoice")(S, store, () => structuredClone(presets));
+const amended = [], plain = name => name.normalize().trim().toLowerCase(); // as cast.js compares names
+const renameVoice = new Function("S", "store", "presets", "amend", "drawTake", "select", "plain", app.slice(app.indexOf("function renameVoice"), app.indexOf("const LABEL")) + "return renameVoice")(
+  S, store, () => structuredClone(presets), (take, fields) => amended.push([take.id, structuredClone(fields)]), () => {}, () => {}, plain);
 const field = {value: "", focus() {}, select() {}, scrollIntoView() {}};
 globalThis.Audio = class { paused = true; pause() {} };
 globalThis.document = {getElementById: () => null};
@@ -98,4 +100,26 @@ reset(); breaks = "DELETE"; field.value = "Cleo";
 await act("rename");
 assert.deepEqual([...saved.keys()], ["Anna", "Cleo"]);
 assert.match(S.speech.problem.message, /could not be deleted/);
+// A voice that cannot be exported or downloaded says so in the voice sheet: a note at the foot of the page lies behind it.
+for (const action of ["export", "download"]) {
+  reset(); breaks = "GET";
+  await act(action);
+  assert.equal(S.speech.problem?.message, "GET failed", action);
+}
+
+// The results made with a voice follow it to its new name, so that they can still be edited and made again.
+reset();
+const made = (id, extra) => ({id, kind: "speech", done: true, voice: "Anna", values: {voice: "Anna"}, set: {voice: "Anna"}, text: "Anna: kept as it was written.", ...extra});
+S.takes = [made(1), made(2, {voice: "Anna, Bea", values: {voice: "Bea"}, set: {}, text: "[pause:1s] anna : Hi.\nBea: Hello, Anna: you.\nAnna：Bye.",
+  cast: [{voice: "Anna", text: "Hi."}, {voice: "Bea", text: "Hello, Anna: you."}, {voice: "Anna", text: "Bye."}]}),
+  {id: 3, kind: "transcription", done: true, voice: "Anna", values: {}, set: {}}];
+field.value = "Grandma";
+await act("rename");
+const [one, play, heard] = S.takes;
+assert.deepEqual([one.voice, one.values.voice, one.set.voice, one.text], ["Grandma", "Grandma", "Grandma", "Anna: kept as it was written."]);
+assert.deepEqual([play.voice, play.values.voice, play.cast.map(line => line.voice)], ["Grandma, Bea", "Bea", ["Grandma", "Bea", "Grandma"]]);
+assert.equal(play.text, "[pause:1s] Grandma : Hi.\nBea: Hello, Anna: you.\nGrandma：Bye.");
+assert.equal(heard.voice, "Anna", "a transcript of a file of that name is not a voice");
+assert.deepEqual(amended.map(([id]) => id), [1, 2], "both are kept in the browser");
+assert.equal(amended[1][1].text, play.text);
 console.log("PASS export, import with its checks, and rename that keeps the voice when a step fails");

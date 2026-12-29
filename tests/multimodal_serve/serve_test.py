@@ -3203,6 +3203,13 @@ def page_rename_voice(router):
         until("!!document.querySelector('#v-Grandma') && !document.querySelector('#v-Anna')")
         assert saved() == ["Grandma"], saved()
 
+        # An export that fails says so inside the sheet, which lies over the page's own note.
+        until("""(window.real = fetch, window.fetch = (path, options) => String(path).endsWith('/audio')
+                  ? Promise.resolve(Response.json({error: {message: 'no recording', hint: ''}}, {status: 500})) : real(path, options), true)""")
+        click("#voice-sheet [data-voices=export]")
+        until("document.querySelector('#voice-sheet .problem')?.textContent.includes('no recording')")
+        until("(window.fetch = real, true)")
+
         until("""(window.made = [], URL.createObjectURL = (make => blob => (made.push(blob), make.call(URL, blob)))(URL.createObjectURL),
                   HTMLAnchorElement.prototype.click = () => {}, true)""")
         click("#voice-sheet [data-voices=export]")
