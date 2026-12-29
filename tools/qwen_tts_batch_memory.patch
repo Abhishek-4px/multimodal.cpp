@@ -308,7 +308,7 @@ index 0911dd5..69d4661 100644
  
  // Decode one chunk of T frames through the STAGING set (the last
 diff --git a/src/pipeline-tts.cpp b/src/pipeline-tts.cpp
-index c960e47..1029357 100644
+index c960e47..c2e7b8c 100644
 --- a/src/pipeline-tts.cpp
 +++ b/src/pipeline-tts.cpp
 @@ -546,11 +546,23 @@ struct TtsSlot {
@@ -553,7 +553,7 @@ index c960e47..1029357 100644
  
      // 1) Batched talker decode over the slots past their prefill. The
      // freshly admitted slots form a contiguous tail (step == 0) and
-@@ -1180,37 +1231,238 @@ void tts_engine_step(TtsEngine * e, std::vector<TtsJob *> * retired) {
+@@ -1180,37 +1231,243 @@ void tts_engine_step(TtsEngine * e, std::vector<TtsJob *> * retired) {
          }
          TalkerForwardOutput fw;
          Timer               t_talker;
@@ -803,6 +803,11 @@ index c960e47..1029357 100644
 +    // 1) Batched talker decode, after making room for it. A batch that cannot
 +    // run gives up its newest requests to host memory before anything fails.
 +    tts_engine_kv_room(e);
++    // HIP graphs recorded while the batch changes width cost 0.6 ms a talker step (7900 XTX): for one request only there.
++    if (void * record = tts_backend_proc(pt, "ggml_backend_cuda_record_graphs")) {
++        const bool rocm = std::strncmp(ggml_backend_name(pt->backend), "ROCm", 4) == 0;
++        ((void (*)(bool)) record)(!rocm || e->slots.size() == 1);
++    }
 +    while (!tts_engine_talker(e)) {
 +        if (e->slots.size() > 1) {
 +            tts_engine_park(e);
@@ -819,7 +824,7 @@ index c960e47..1029357 100644
  
      // 2) Cancel poll and per slot c0 sampling: suppression, repetition
      // penalty over the slot's own history, its own Philox stream.
-@@ -1467,53 +1719,20 @@ void tts_engine_step(TtsEngine * e, std::vector<TtsJob *> * retired) {
+@@ -1467,53 +1724,20 @@ void tts_engine_step(TtsEngine * e, std::vector<TtsJob *> * retired) {
              }
          }
          if (!ok) {

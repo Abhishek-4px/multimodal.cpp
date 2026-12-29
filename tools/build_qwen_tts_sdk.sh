@@ -124,7 +124,7 @@ if [[ $backend == cuda || $backend == rocm || $backend == metal ]]; then
     # A batch keeps one buffer for its step graphs, taken when a request joins. On a card another program fills, the newest
     # requests wait in host memory instead of being cut off, and a request that cannot join waits.
     git -C "$source" apply "$tool_dir/qwen_tts_batch_memory.patch"
-    # The clean-up also frees recorded CUDA graphs; HIP records no graphs.
+    # The clean-up also frees recorded CUDA and HIP graphs.
     git -C "$source/ggml" apply "$tool_dir/qwen_tts_ggml_cuda_trim.patch"
   fi
 fi
