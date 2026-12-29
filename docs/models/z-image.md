@@ -148,6 +148,8 @@ multimodal run z-image 'A red fox in fresh snow at sunrise' --size 512x512 -o fo
 - 2048x2048 does not fit a 24 GB card: the request fails with "graph does not fit on the device" (the publisher's
   pipeline with everything on the card runs out of memory there too).
 - `bf16` and `f16` do not fit a 16 GB AMD card by default; with `--offload auto` they do.
+- On an NVIDIA or AMD GPU with too little free memory for `bf16` (about 21 GB), a model named without a precision takes
+  `q8_0`.
 - On 8 cores of an AMD EPYC 9V74 a 256x256 picture takes about 22 seconds and 20 GB of RAM (`bf16`), 18 seconds with `q4_k`.
 - On an ARM64 Linux CPU the default is `q4_k`, so that it fits a 16 GB machine: a 1024x1024 picture takes about 13 GiB of
   memory (`q8_0` 16 GiB, `bf16` 21 GiB) and about 54 minutes on 8 Neoverse V3 cores.

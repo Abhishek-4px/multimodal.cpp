@@ -243,6 +243,7 @@
     "q8_0": {
       "backends": ["cpu", "cuda", "rocm", "metal"],
       "default_on": ["metal"],
+      "fallback_on": ["cuda"],
       "files": [
         "Qwen-Image-2.1-GGUF/shared/text_encoder.gguf",
         "Qwen-Image-2.1-GGUF/q8_0/transformer.gguf",

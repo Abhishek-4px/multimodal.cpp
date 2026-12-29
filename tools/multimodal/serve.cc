@@ -2961,7 +2961,11 @@ std::string_view embedded(const unsigned char (&bytes)[N]) {
 }
 
 int serve_main(const CliOptions& args, const Catalog& catalog) {
-  if (!args.device.empty()) select_device(args.device);
+  // The default precision follows the memory that is free now, before this server's own models take some.
+  note_free_memory(select_device(args.device));
+  if (args.device.empty()) {
+    for (const auto& choice : device_choices()) note_free_memory(chosen_device(choice.id));
+  }
   const Seconds idle_time(quantity(args.keep_alive, "--keep-alive",
       {{"", 1}, {"MS", 0.001}, {"S", 1}, {"M", 60}, {"H", 3600}}, "5m"));
   const double max_memory = args.max_memory.empty() ? default_max_memory(args.device) :
@@ -3135,16 +3139,20 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
   };
   // Where a request runs: the device it names, or the one that serve was started with. An explicit --device is a hard
   // limit, and naming the device that is used anyway means the same copy of the model.
+  const bool offloading = !args.offload.empty() && args.offload != "none";
   const auto device_for = [&](const std::string& asked, const Model* model, std::string_view tag = {},
                               std::string_view encoder = {}) {
     auto usual = select_device(args.device, model, tag, encoder);
+    usual.keep_default = offloading;
     if (asked.empty()) return usual;
     try {
       // select_device() must not see an iPhone that a request names: it sets the target platform of the process.
       if (asked == args.device || (!iphone::requested(asked) && select_device(asked).name == usual.name)) return usual;
       if (!args.device.empty())
         throw CliError(2, "this server was started with --device " + args.device, "leave out device");
-      return chosen_device(asked);
+      auto other = chosen_device(asked);
+      other.keep_default = offloading;
+      return other;
     } catch (const CliError& error) {
       throw ServeError{400, error.what(), error.hint, "invalid_request"};
     }

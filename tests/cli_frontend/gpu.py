@@ -335,6 +335,40 @@ esac
                 warning="wan2.2-ti2v-5b:mixed needs about 24 GB and this GPU has 16 GB free (try wan2.2-ti2v-5b:q4_k or --offload auto)",
             )
 
+        # Last: these download, or stand in another nvidia-smi.
+        if backend == "cuda":
+            default_precision_fits_the_card(root, catalog, env, check, binary)
+
+
+def default_precision_fits_the_card(root, catalog, env, check, binary):
+    """bf16 of Qwen Image needs about 23 GB: a smaller card takes q8_0 and says so, unless the user decided otherwise."""
+    fetching = "could not download '"
+    picked = ("picked qwen-image-2.1:q8_0: bf16 needs about 23 GB and this GPU has {} free "
+              "(to use it anyway: qwen-image-2.1:bf16 --offload auto)")
+    check(["pull", "qwen-image-2.1", "--device", "cuda:0"], 3, fetching, note=picked.format("16 GB"))
+    check(["pull", "qwen-image-2.1", "--device", "cuda:1"], 3, fetching)  # 24 GB holds bf16
+    for args in (["pull", "qwen-image-2.1:bf16"],
+                 ["run", "qwen-image-2.1", "a kite", "--offload", "auto", "-o", str(root / "kite.png")]):
+        result = subprocess.run([binary, *args, "--device", "cuda:0"], env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=10)
+        assert result.returncode == 3 and "picked " not in result.stderr, (args, result)
+    # A 24 GB card that another program fills: a downloaded bf16 is kept, one that would be downloaded is not.
+    command(root / "nvidia-smi", """case "$1" in
+    --query-gpu=compute_cap) echo 8.9 ;;
+    --query-gpu=memory.free,memory.total) echo '10000, 24576' ;;
+    *) exit 1 ;;
+esac
+""")
+    check(["pull", "qwen-image-2.1", "--device", "cuda:0"], 3, fetching, note=picked.format("10 GB"))
+    release = json.loads((catalog.parents[1] / "tools/gguf-release.json").read_text())
+    files = root / "cache/models" / release["repository"] / release["revision"]
+    for name in json.loads((catalog / "qwen-image-2.1.json").read_text())["precisions"]["bf16"]["files"]:
+        (files / name).parent.mkdir(parents=True, exist_ok=True)
+        (files / name).touch()
+    result = subprocess.run([binary, "pull", "qwen-image-2.1", "--device", "cuda:0"], env=env,
+                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    assert "picked " not in result.stderr and "q8_0/" not in result.stderr, result
+
 
 if __name__ == "__main__":
     main(*sys.argv[1:])

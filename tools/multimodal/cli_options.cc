@@ -581,6 +581,16 @@ std::optional<GpuMemory> gpu_memory(const Device& device) {
          : device.backend == "rocm" ? rocm_memory(device.index) : std::nullopt;
 }
 
+// The card's memory as this process first saw it: `serve` asks at startup, before its own models take some.
+std::optional<GpuMemory> first_memory(const Device& device) {
+  static std::mutex mutex;
+  static std::map<std::pair<std::string, int>, std::optional<GpuMemory>> seen;
+  const std::lock_guard lock(mutex);
+  auto& memory = seen[{device.backend, device.index}];
+  if (!memory) memory = gpu_memory(device);  // a driver that did not answer is asked again
+  return memory;
+}
+
 // Main memory in bytes, or 0. On Apple Silicon the GPU shares it.
 std::uint64_t total_ram() {
 #if defined(_WIN32)
@@ -988,8 +998,61 @@ const Precision& select_text_encoder(const Model& model, const Precision& precis
         model.text_encoders.empty() ? "leave out the text encoder" : "choose one of: " + joined(model.text_encoders));
 }
 
+void note_free_memory(const Device& device) { first_memory(device); }
+
+// The default precision is published for a larger card than some: the largest precision that the catalog allows in its
+// place ("fallback_on": its quality is checked on that backend) and that fits, or nullptr to keep the default.
+static const Precision* smaller_default(const Model& model, const Precision& usual, const Device& device,
+                                        std::string_view display_id, std::string* why) {
+  const auto& backend = device.backend;
+  if ((backend != "cuda" && backend != "rocm") || !device.phone.empty()) return nullptr;
+  std::vector<const Precision*> others;
+  for (const auto& [tag, precision] : model.precisions) {
+    const auto allowed = model.manifest.at("precisions").at(tag).value("fallback_on", std::vector<std::string>{});
+    if (tag != usual.tag && contains(allowed, backend) && runs_on(precision, device)) others.push_back(&precision);
+  }
+  if (others.empty()) return nullptr;
+  const auto memory = first_memory(device);
+  if (!memory) return nullptr;
+  // Whole on the card, down to the published minimum, or streaming the rest by the model's own settings.
+  const auto fits = [&](const Precision& precision, double gib) {
+    if (minimum_memory_gb(precision, backend) <= gib) return true;
+    if (minimum_memory_gb(precision, backend) < memory_gb(precision, backend)) return false;
+    const auto options = runner_config(model, precision, backend, ".").at("models").at(0).value("options", json::object());
+    return options.value("offload", json("none")) != "none" || options.value("dit_offload", false) ||
+           options.value("mapped_weights", false);
+  };
+  const auto here = [&](const Precision& precision) {
+    const auto home = multimodal_home();
+    return pulled(home, release_files_dir(home), model, precision);
+  };
+  // Free memory decides, and a downloaded precision that the card holds is not swapped because another program has
+  // the memory just now. --offload streams the default: only a smaller one that is already downloaded replaces it.
+  const auto usable = [&](const Precision& precision) {
+    if (device.keep_default) return here(precision);
+    return fits(precision, memory->free) || (fits(precision, memory->total) && here(precision));
+  };
+  if (usable(usual)) return nullptr;
+  std::sort(others.begin(), others.end(), [&](const Precision* a, const Precision* b) {
+    return memory_gb(*a, backend) > memory_gb(*b, backend);
+  });
+  for (const auto* other : others) {
+    if (!usable(*other)) continue;
+    if (why) {
+      // On a card this small the default only runs with its weights streamed, where the runner can.
+      const bool streamed = offload_auto_applies(runner_config(model, usual, backend, "."), device);
+      *why = usual.tag + " needs about " + format_memory_gb(minimum_memory_gb(usual, backend)) + " and this GPU has " +
+             format_memory_gb(memory->free) + " free (to use it anyway: " +
+             std::string(display_id.empty() ? model.id : display_id) + ':' + usual.tag +
+             (streamed ? " --offload auto" : "") + ")";
+    }
+    return other;
+  }
+  return nullptr;
+}
+
 const Precision& select_precision(const Model& model, std::string_view tag, const Device& device,
-                                  std::string_view display_id) {
+                                  std::string_view display_id, std::string* why) {
   const auto preferred = default_precision(model, device.backend);
   const auto chosen = tag.empty() ? preferred : std::string(tag);
   const auto found = model.precisions.find(chosen);
@@ -1004,6 +1067,9 @@ const Precision& select_precision(const Model& model, std::string_view tag, cons
             architecture_fits(precision, device) != false)
           return precision;
       }
+    }
+    if (tag.empty()) {
+      if (const auto* other = smaller_default(model, found->second, device, display_id, why)) return *other;
     }
     return found->second;
   }

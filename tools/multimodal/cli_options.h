@@ -49,6 +49,8 @@ struct Device {
   std::string visible{};
   // Why the CPU was chosen on a computer whose GPU cannot run the model, or "".
   std::string cpu_reason{};
+  // --offload streams weights from system memory, so the default precision is kept on a small card.
+  bool keep_default = false;
 };
 
 // A GPU or the processor of this computer, which a request or the page can choose.
@@ -80,8 +82,12 @@ double default_max_memory(const std::string& requested);
 json offload_value(const std::string& value);
 // --text-encoder and the text_encoder request field: the precision with that text encoder, or an error naming them.
 const Precision& select_text_encoder(const Model& model, const Precision& precision, const std::string& name);
+// Without a precision, the model's default, or a smaller verified one when the default does not fit the GPU: `why`
+// then says which figures decided it.
 const Precision& select_precision(const Model& model, std::string_view precision, const Device& device,
-                                  std::string_view display_id = {});
+                                  std::string_view display_id = {}, std::string* why = nullptr);
+// Reads the card's free memory now, for select_precision() to use for the rest of this process.
+void note_free_memory(const Device& device);
 // --device iphone: a CPU-only precision of a model that has Metal precisions has no runner in the iPhone app.
 void check_phone_precision(const Model& model, const Precision& precision, const Device& device,
                            std::string_view display_id);

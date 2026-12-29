@@ -490,11 +490,14 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
     else std::cout << render_show(*model);
     return 0;
   }
-  const auto device = select_device(options.device, model, tag, options.text_encoder);
+  auto device = select_device(options.device, model, tag, options.text_encoder);
+  device.keep_default = !options.offload.empty() && options.offload != "none";
   // rm with an explicit precision removes it whichever device it was pulled for.
   const auto cached = options.command == "rm" && !tag.empty() ? model->precisions.find(std::string(tag))
                                                               : model->precisions.end();
-  const auto& listed = cached != model->precisions.end() ? cached->second : select_precision(*model, tag, device, id);
+  std::string picked;  // why it is not the model's default precision
+  const auto& listed = cached != model->precisions.end() ? cached->second
+                                                         : select_precision(*model, tag, device, id, &picked);
   const auto& precision = select_text_encoder(*model, listed, options.command == "rm" ? "" : options.text_encoder);
   const auto label = model->id + ":" + precision.tag;
   const auto key = model->id + "--" + precision.tag;
@@ -713,6 +716,7 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
     offload = offload_value(options.offload);
   }
 
+  if (show_stages && !picked.empty()) std::cerr << "note     picked " << label << ": " << picked << '\n';
   // Before anything large is downloaded. A server's model takes a card's memory, so a card is not judged then; main
   // memory is this computer's either way.
   const bool card = device.backend == "cuda" || device.backend == "rocm";
