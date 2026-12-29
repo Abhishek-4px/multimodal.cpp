@@ -1550,7 +1550,8 @@ std::string model_hint(const Catalog& catalog, std::string_view query) {
       if (matches.empty()) add([&](const std::string& name) { return name.starts_with(family + "-"); });
     }
   }
-  return matches.empty() ? "see: multimodal list --all"
+  return matches.empty() ? "there are no chat models here; try kokoro (speech), whisper-turbo (transcripts) or flux "
+                           "(images). See: multimodal list --all"
                          : "did you mean " + joined(matches, " or ") + "? See: multimodal list --all";
 }
 

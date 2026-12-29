@@ -246,7 +246,7 @@ multimodal pull kokoro:f32
 multimodal list
 ```
 
-`list` shows cached models. `list --all` shows the full catalog. `show` lists precisions, supported devices, input roles, output formats and parameters. `run` downloads any missing model files. Use `pull` to download ahead of time. `run` of a downloaded model does not wait for other downloads. Downloads are resumable and checked with SHA-256. If a model needs local preparation, `pull` prints the preparation command. Set `HF_ENDPOINT` to use a Hugging Face mirror.
+`list` shows cached models. `list --all` shows the full catalog. `show` lists precisions, supported devices, input roles, output formats and parameters. `run` downloads any missing model files. Use `pull` to download ahead of time. At a terminal, both say the download size first and ask before a download of 20 GB or more. A script is never asked. `run` of a downloaded model does not wait for other downloads. Downloads are resumable and checked with SHA-256. If a model needs local preparation, `pull` prints the preparation command. Set `HF_ENDPOINT` to use a Hugging Face mirror.
 
 Remove a cached precision with `rm`. Files shared with other pulled models or precisions stay in the cache, and so do files that a stopped download of another one has.
 

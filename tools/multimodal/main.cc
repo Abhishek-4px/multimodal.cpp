@@ -121,6 +121,31 @@ constexpr std::string_view help =
     "Output options: --json  -v, --verbose  -q, --quiet\n"
     "Other: -h, --help  --version\n";
 
+constexpr std::string_view getting_started =
+    "multimodal makes speech, transcripts, images and video on this computer. Start with one of these:\n\n"
+    "  multimodal run kokoro \"Hello\" -o hello.wav       text to speech\n"
+    "  multimodal run whisper-turbo hello.wav           speech to text\n"
+    "  multimodal run flux \"A red kite\" -o kite.png     an image\n"
+    "  multimodal serve                                 an HTTP API and a web page\n"
+    "  multimodal list --all                            every model\n"
+    "  multimodal --help                                every command\n\n"
+    "A model downloads the first time you use it.\n";
+
+// A download of this size or more waits for a yes at a terminal.
+constexpr std::uintmax_t ask_above = 20'000'000'000;
+
+// A yes from the person at the terminal. Ctrl-C ends the program here: the handler that lets a run finish would leave
+// the read waiting.
+bool confirmed(std::string_view question) {
+  std::cerr << question << " [y/N] " << std::flush;
+  const auto previous = std::signal(SIGINT, SIG_DFL);
+  std::cin.clear();
+  std::string answer;
+  std::getline(std::cin, answer);
+  std::signal(SIGINT, previous);
+  return answer == "y" || answer == "Y" || answer == "yes";
+}
+
 bool terminal(FILE* file) {
 #ifdef _WIN32
   return _isatty(_fileno(file)) != 0;
@@ -756,6 +781,17 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   download.reuse_verification = options.command == "run" || listening;
   download.interrupted = interrupted;
   download.offline = std::getenv("MULTIMODAL_MCP_CALL");
+  // The size before anything starts, for a person at a terminal. A script is never asked: its download goes ahead.
+  if (progress && !download.offline && !needs_conversion(*model, precision)) {
+    auto missing = precision.files;
+    std::erase_if(missing, [&](const auto& file) { return files_cached(model_files, {file}); });
+    if (const auto size = download_size(missing)) {
+      std::cerr << "download " << label << "  " << format_size(size) << '\n';
+      if (size >= ask_above && terminal(stdin) && !confirmed("Download it?"))
+        throw CliError(1, "nothing was downloaded",
+                       "answer y to download, or look for a smaller precision with: multimodal show " + model->id);
+    }
+  }
   // Converted models run from the copied pack; their release entries (e.g. an archive the converter unpacks) are not
   // needed and would need the network.
   const auto pull = needs_conversion(*model, precision) ? PullResult{}
@@ -1371,6 +1407,10 @@ int main(int argc, char** argv) {
   try {
     if (argc == 2 && std::string_view(argv[1]) == "--check-cuda-runtime")
       return check_cuda_runtime() ? 0 : 1;
+    if (argc < 2) {
+      std::cerr << getting_started;
+      return 1;
+    }
     const auto options = parse_cli(argc, argv);
     if (options.help) {
       std::cout << help;

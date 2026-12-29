@@ -2,6 +2,8 @@
 
 import json
 import os
+if os.name != "nt":
+    import pty
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -339,6 +341,7 @@ esac
         # Last: these download, or stand in another nvidia-smi.
         if sys.platform == "linux":
             gpu_without_a_driver(root, env, check, backend, binary)
+        large_download_asks_first(env, binary)
         if backend == "cuda":
             default_precision_fits_the_card(root, catalog, env, check, binary)
 
@@ -373,6 +376,29 @@ def gpu_without_a_driver(root, env, check, backend, binary):
     finally:
         env.clear()
         env.update(saved)
+
+
+def large_download_asks_first(env, binary):
+    """33 GB of Qwen Image: a person reads the size and is asked before it starts, a script is not."""
+    args = [binary, "pull", "qwen-image-2.1:bf16", "--device", "cpu"]
+    result = subprocess.run(args, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 3 and "[y/N]" not in result.stderr, result
+    for answer, code in (("n", 1), ("y", 3)):  # 3: the download started, and the stand-in server refused it
+        master, slave = pty.openpty()
+        process = subprocess.Popen(args, env=env, stdin=slave, stderr=slave, stdout=subprocess.DEVNULL)
+        os.close(slave)
+        os.write(master, (answer + "\n").encode())
+        said = b""
+        try:
+            while chunk := os.read(master, 4096):
+                said += chunk
+        except OSError:  # the program ended and its terminal closed
+            pass
+        os.close(master)
+        assert process.wait(timeout=10) == code, (answer, said)
+        assert b"download qwen-image-2.1:bf16  33.1 GB" in said and b"Download it? [y/N]" in said, said
+        assert (b"nothing was downloaded" in said) == (answer == "n"), said
+    print("PASS a large download asks a person, not a script")
 
 
 def default_precision_fits_the_card(root, catalog, env, check, binary):
