@@ -121,6 +121,8 @@ def shared_ggml_sdk(profile, cache, variables, env, log):
         patches.append(ROOT / "tools" / "ggml_metal_fa_sg.patch")
         # Likewise: the adds, GELU and F16 copy after its matmuls happen in the matmul's own store.
         patches.append(ROOT / "tools" / "ggml_metal_mul_mat_tail.patch")
+        # Likewise: the F16 copy after its layer norms is written by the norm kernel itself.
+        patches.append(ROOT / "tools" / "ggml_metal_norm_f16.patch")
     if sys.platform == "win32":
         # Clang builds ggml-cpu.dll: its matrix kernels align their stack.
         patches.append(ROOT / "tools" / "ggml_windows_stack_align.patch")
