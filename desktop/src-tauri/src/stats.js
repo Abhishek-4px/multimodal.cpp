@@ -13,14 +13,20 @@
   const idOf = model => String(model ?? "").split(":")[0];
   const tenths = number => number > 0 ? Math.round(number * 10) / 10 : undefined;
 
-  // Seconds of a sound file, as the browser reads them from it.
-  const length = blob => new Promise(done => {
-    const audio = new Audio(), url = URL.createObjectURL(blob);
-    const end = () => { URL.revokeObjectURL(url); done(Number.isFinite(audio.duration) ? tenths(audio.duration) : undefined); };
-    audio.onloadedmetadata = audio.onerror = end;
-    setTimeout(end, 3000);
-    audio.src = url;
-  });
+  // Seconds of sound. A small file is opened, as the page does with the speech it gets; of a large one the header is
+  // read. The header alone is not enough: WebKitGTK gives no length for an mp3.
+  const length = async blob => {
+    if (blob.size < 30e6) try {
+      return tenths((await new OfflineAudioContext(1, 1, 24000).decodeAudioData(await blob.arrayBuffer())).duration);
+    } catch {}
+    return new Promise(done => {
+      const audio = new Audio(), url = URL.createObjectURL(blob);
+      const end = () => { URL.revokeObjectURL(url); done(Number.isFinite(audio.duration) ? tenths(audio.duration) : undefined); };
+      audio.onloadedmetadata = audio.onerror = end;
+      setTimeout(end, 3000);
+      audio.src = url;
+    });
+  };
 
   // Sound to transcribe is a recording or a file: whichever the person did last, use the microphone or choose a file.
   let recorded = false;
