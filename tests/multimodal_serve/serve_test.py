@@ -37,6 +37,7 @@ WEIGHTS = {
     "ltx": "LTX-2.5-GGUF/ltx-2.5-22b-dev-q8_0.gguf",
     "flux": "FLUX.3-Image-Klein-GGUF/flux-3-image-klein-q8_0.gguf",
 }
+PREVIEW_MODELS = ("flux-2-klein-4b", "flux-3-image-klein")
 FIXTURES = (
     (VOICE, ["test-voice"], "speech", SPEECH, ["tts", "clone"], "text"),
     ("whisper", [], "transcription", ASR, ["transcribe", "translate"], "audio"),
@@ -188,10 +189,14 @@ class Router:
             path.write_text(json.dumps(manifest))
         if preview_fixture:
             # Exercise the production model gate while reusing the fake image runner and pinned fixture.
-            preview_model = json.loads((self.catalog / "flux.json").read_text())
-            preview_model.update(id="flux-3-image-klein", name="flux-3-image-klein", server_model="flux-3-image-klein", aliases=[])
-            preview_model["precisions"]["q8_0"]["aliases"] = []
-            (self.catalog / "flux-3-image-klein.json").write_text(json.dumps(preview_model), encoding="utf-8")
+            for model in PREVIEW_MODELS:
+                preview_model = json.loads((self.catalog / "flux.json").read_text())
+                preview_model["precisions"]["q8_0"]["aliases"] = []
+                preview_model["inputs"]["image"]["max_items"] = 10
+                preview_model.update(id=model, name=model, server_model=model, aliases=[])
+                if model == "flux-2-klein-4b":
+                    preview_model["inputs"]["mask"] = {"types": ["png"], "tasks": ["i2i"]}
+                (self.catalog / f"{model}.json").write_text(json.dumps(preview_model), encoding="utf-8")
         if text_encoder:
             path = self.catalog / "flux.json"
             manifest = json.loads(path.read_text())
@@ -446,7 +451,7 @@ def voices_unpulled(router):
 def routing(router):
     listing = expect_ok(router.request("/v1/models"))["data"]
     assert {model["id"]: model["pulled"] for model in listing} == {
-        VOICE: True, "whisper": True, "ltx": False, "flux": True, "flux-3-image-klein": True,
+        VOICE: True, "whisper": True, "ltx": False, "flux": True, **dict.fromkeys(PREVIEW_MODELS, True),
     }, listing
     manifest = json.loads((router.catalog / f"{VOICE}.json").read_text())
     assert expect_ok(router.request("/v1/models/test-voice")) == manifest
@@ -566,27 +571,25 @@ def routing(router):
     err = expect_error(router.request("/v1/generate", {"model": "ltx", "prompt": "flowers", "steps": 4}), 400)
     assert "'steps' is not a field" in err["message"] and "params" in err["hint"], err
 
-    preview_base = {"model": "flux-3-image-klein", "prompt": "kite", "params": {"stream": True}}
-    for preview in (None, False):
-        request = {**preview_base, **({} if preview is None else {"preview": preview})}
-        generated_preview = expect_ok(router.request("/v1/generate", request))
-        assert generated_preview["route"] == IMAGES and generated_preview["request"].get("preview") is None, generated_preview
-        assert generated_preview["request"]["stream"] is True, generated_preview
-    generated_preview = expect_ok(router.request("/v1/generate", {**preview_base, "preview": True}))
-    assert generated_preview["route"] == IMAGES and generated_preview["request"]["preview"] is True, generated_preview
-    assert generated_preview["request"]["stream"] is True, generated_preview
-    non_flux_false = expect_ok(router.request("/v1/generate", {
-        "model": "flux", "prompt": "kite", "params": {"stream": True}, "preview": False,
-    }))
+    for model in PREVIEW_MODELS:
+        base = {"model": model, "prompt": "kite", "params": {"stream": True}}
+        for preview in (None, False, True):
+            request = {**base, **({} if preview is None else {"preview": preview})}
+            generated = expect_ok(router.request("/v1/generate", request))
+            assert generated["route"] == IMAGES and generated["request"]["stream"] is True, generated
+            assert generated["request"].get("preview") is (True if preview else None), generated
+        for change in ({"params": {}}, {"params": {"stream": False}}, {"preview": "yes"},
+                       {"inputs": {"image": "aGk="}}, {"inputs": {"image": ["aGk=", "aGk="]}}):
+            expect_error(router.request("/v1/generate", {**base, "preview": True, **change}), 400)
+
+    masked = {"model": "flux-2-klein-4b", "prompt": "kite", "params": {"stream": True},
+              "inputs": {"image": "aGk=", "mask": "aGk="}}
+    assert expect_ok(router.request("/v1/generate", masked))["route"] == EDITS
+    expect_error(router.request("/v1/generate", {**masked, "preview": True}), 400)
+    other = {"model": "flux", "prompt": "kite", "params": {"stream": True}}
+    non_flux_false = expect_ok(router.request("/v1/generate", {**other, "preview": False}))
     assert non_flux_false["route"] == IMAGES and non_flux_false["request"].get("preview") is None, non_flux_false
-    for body in (
-        {"model": "flux-3-image-klein", "prompt": "kite", "preview": True},
-        {"model": "flux", "prompt": "kite", "params": {"stream": True}, "preview": True},
-        {"model": "flux-3-image-klein", "prompt": "kite", "inputs": {"image": "aGk="},
-         "params": {"stream": True}, "preview": True},
-        {"model": "flux-3-image-klein", "prompt": "kite", "params": {"stream": True}, "preview": "yes"},
-    ):
-        expect_error(router.request("/v1/generate", body), 400)
+    expect_error(router.request("/v1/generate", {**other, "preview": True}), 400)
     print("Catalog, lazy start, warm reuse, JSON and multipart routes, and readable errors passed")
 
 
