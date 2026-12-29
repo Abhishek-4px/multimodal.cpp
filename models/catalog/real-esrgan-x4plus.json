@@ -150,6 +150,10 @@
         "cuda": {
           "memory_gb": 0.896,
           "memory_gb_source": "measured"
+        },
+        "rocm": {
+          "memory_gb": 0.944,
+          "memory_gb_source": "measured"
         }
       },
       "server_config": {
@@ -192,6 +196,7 @@
             }
           },
           "rocm": {
+            "max_inflight": 2,
             "options": {
               "device": "ROCm0"
             }
@@ -237,6 +242,10 @@
         "cuda": {
           "memory_gb": 1.588,
           "memory_gb_source": "measured"
+        },
+        "rocm": {
+          "memory_gb": 1.689,
+          "memory_gb_source": "measured"
         }
       },
       "server_config": {
@@ -279,6 +288,7 @@
             }
           },
           "rocm": {
+            "max_inflight": 2,
             "options": {
               "device": "ROCm0"
             }

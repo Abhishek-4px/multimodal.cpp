@@ -17,7 +17,7 @@ new file mode 100644
 index 0000000..ccaf8a8
 --- /dev/null
 +++ b/src/ggml-cuda/sr-ops.cu
-@@ -0,0 +1,836 @@
+@@ -0,0 +1,972 @@
 +#include "sr-ops.cuh"
 +#include "convert.cuh"
 +
@@ -27,7 +27,8 @@ index 0000000..ccaf8a8
 +// [channels, width, height], channels a multiple of 32, F16 or F32; a convolution reads its sources one after the other
 +// along the channels, so a dense block needs no concatenation, and does its bias, activation and residual in the same
 +// kernel. On NVIDIA, F16 runs as an implicit GEMM on the tensor cores with FP32 sums, F32 on TF32 tensor cores (SIMT
-+// FP32 before Ampere). On AMD, CDNA runs both on the matrix cores (MFMA); other parts run the SIMT code.
++// FP32 before Ampere). On AMD, CDNA runs both on the matrix cores (MFMA), RDNA3 on its WMMA units with F16 operands and
++// FP32 sums, and other parts run the SIMT code.
 +
 +#if !defined(GGML_USE_MUSA)
 +
@@ -351,6 +352,12 @@ index 0000000..ccaf8a8
 +// A and of column l % 16 of B, from channel (l / 16) * K / 4 on, and rows (l / 16) * 4 and on of column l % 16 of the sum.
 +#define SR_WAVES 4
 +
++// A workgroup may span two compute units, whose local-memory accesses are not ordered against each other.
++static __device__ __forceinline__ void sr_sync() {
++    asm volatile("s_waitcnt lgkmcnt(0)" ::: "memory");
++    __syncthreads();
++}
++
 +template <int WN>
 +static __global__ void __launch_bounds__(SR_WAVES * 64) sr_conv_f16_mfma_kernel(const sr_conv_args<half> c) {
 +#if defined(AMD_MFMA_AVAILABLE)
@@ -514,6 +521,119 @@ index 0000000..ccaf8a8
 +#endif
 +}
 +
++// RDNA3 (RX 7000): the WMMA matrix units, with the tiles, waves and shared patch of the MFMA kernels in wave32. A WMMA
++// Rounds FP32 weights to F16 once per convolution: rounding them inside the WMMA kernel, in every wave that reads them,
++// cost 29 % of it.
++static __global__ void sr_narrow_kernel(const float * from, half * to, const int64_t count) {
++    const int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x;
++    if (i < count) {
++        to[i] = __float2half(from[i]);
++    }
++}
++
++// adds A[16 pixels x 16 channels] B[16 channels x 16 outputs] into an FP32 sum: lanes l and l + 16 both hold row l % 16 of
++// A and column l % 16 of B, and value r of a lane's sum is at row 2 r + l / 16, column l % 16. It takes F16 operands. An
++// F32 network keeps two F16 parts of each activation (the rounded value, and what rounding left) and rounds its weights:
++// two WMMAs a step, 63 dB from the publisher's FP32 picture (58 dB with one). TF32 on NVIDIA gives 62 dB.
++template <typename T, int WN>
++static __global__ void __launch_bounds__(SR_WAVES * 32) sr_conv_wmma_kernel(const sr_conv_args<T> c, const half * weights) {
++#if defined(AMD_WMMA_256B_AVAILABLE)
++    constexpr int N = 32 * WN, TW = 16, TH = 8 / WN, PW = TW + 2, PP = PW * (TH + 2), THREADS = SR_WAVES * 32;
++    typedef __attribute__((ext_vector_type(16))) _Float16 frag_t;
++    typedef __attribute__((ext_vector_type(8))) float sum_t;
++    constexpr bool SPLIT = std::is_same_v<T, float>;
++    __shared__ __align__(32) half patch[PP][32];
++    __shared__ __align__(32) half rest[SPLIT ? PP : 1][32];  // what rounding to F16 left of each activation
++    const int tid = threadIdx.x, lane = tid % 32, warp = tid / 32;
++    const int wm = warp / WN, wn = warp % WN * 32;  // wave row pair wm covers tile rows 2 wm and 2 wm + 1
++    const int m = lane % 16, odd = lane / 16;
++    const int tx0 = blockIdx.x * TW, ty0 = blockIdx.y * TH;
++    const int steps = c.chunks * 3;
++    sum_t acc[2][2] = {};
++    for (int chunk = 0; chunk < c.chunks; ++chunk) {
++        const T * src = c.chunk[chunk];
++        const int64_t row = c.chunk_row[chunk];
++        const int stride = c.chunk_stride[chunk];
++        sr_sync();
++        for (int u = tid; u < PP * 4; u += THREADS) {
++            const int i = u / 4, piece = u % 4;
++            int y = ty0 + i / PW - 1, x = tx0 + i % PW - 1;
++            const bool inside = y >= 0 && y < c.height && x >= 0 && x < c.width;
++            if (c.upsample) {
++                y >>= 1;
++                x >>= 1;
++            }
++            uint4 v = make_uint4(0, 0, 0, 0), low = v;  // 8 channels as F16
++            if (inside) {
++                const T * from = src + y * row + (int64_t) x * stride + piece * 8;
++                if constexpr (std::is_same_v<T, half>) {
++                    v = *reinterpret_cast<const uint4 *>(from);
++                } else {
++                    half h[8], l[8];
++#pragma unroll
++                    for (int k = 0; k < 8; ++k) {
++                        h[k] = __float2half(from[k]);
++                        l[k] = __float2half(from[k] - __half2float(h[k]));
++                    }
++                    __builtin_memcpy(&v, h, sizeof(v));
++                    __builtin_memcpy(&low, l, sizeof(low));
++                }
++            }
++            *reinterpret_cast<uint4 *>(&patch[i][piece * 8]) = v;
++            if constexpr (SPLIT) {
++                *reinterpret_cast<uint4 *>(&rest[i][piece * 8]) = low;
++            }
++        }
++        sr_sync();
++#pragma unroll
++        for (int ty = 0; ty < 3; ++ty) {
++            const int step = chunk * 3 + ty;
++#pragma unroll
++            for (int kk = 0; kk < 6; ++kk) {  // tap (ty, kk / 2), channels 16 (kk % 2) and on
++                const int dx = kk / 2, at = kk % 2 * 16;
++                frag_t a[2], b[2], al[2];
++#pragma unroll
++                for (int i = 0; i < 2; ++i) {
++                    a[i] = *reinterpret_cast<const frag_t *>(&patch[(2 * wm + i + ty) * PW + m + dx][at]);
++                    if constexpr (SPLIT) {
++                        al[i] = *reinterpret_cast<const frag_t *>(&rest[(2 * wm + i + ty) * PW + m + dx][at]);
++                    }
++                }
++#pragma unroll
++                for (int j = 0; j < 2; ++j) {
++                    b[j] = *reinterpret_cast<const frag_t *>(weights + ((size_t) (wn + 16 * j + m) * steps + step) * 96 + dx * 32 + at);
++                }
++#pragma unroll
++                for (int i = 0; i < 2; ++i) {
++#pragma unroll
++                    for (int j = 0; j < 2; ++j) {
++                        acc[i][j] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(a[i], b[j], acc[i][j]);
++                        if constexpr (SPLIT) {
++                            acc[i][j] = __builtin_amdgcn_wmma_f32_16x16x16_f16_w32(al[i], b[j], acc[i][j]);
++                        }
++                    }
++                }
++            }
++        }
++    }
++#pragma unroll
++    for (int i = 0; i < 2; ++i) {
++#pragma unroll
++        for (int j = 0; j < 2; ++j) {
++#pragma unroll
++            for (int r = 0; r < 8; ++r) {
++                const int x = tx0 + 2 * r + odd, y = ty0 + 2 * wm + i, n = wn + 16 * j + m;
++                if (x < c.width && y < c.height) {
++                    c.dst[((int64_t) y * c.width + x) * c.outputs + n] = ggml_cuda_cast<T>(sr_finish(c, acc[i][j][r], n, x, y));
++                }
++            }
++        }
++    }
++#else
++    NO_DEVICE_CODE;
++#endif
++}
++
 +#endif  // GGML_USE_HIP
 +
 +static __device__ __forceinline__ float4 sr_load4(const float * p) {
@@ -525,8 +645,8 @@ index 0000000..ccaf8a8
 +    return make_float4(__half2float(h[0]), __half2float(h[1]), __half2float(h[2]), __half2float(h[3]));
 +}
 +
-+// SIMT code: F32 before Ampere, and both types on AMD parts without matrix cores (FP32 arithmetic). A thread sums 2 x 2 pixels by 8 output channels: 4 activations and 8 rows of weights (each float4)
-+// for every 128 fused multiply-adds.
++// SIMT code: F32 before Ampere, and both types on AMD parts without matrix units (FP32 arithmetic). A thread sums 2 x 2
++// pixels by 8 output channels: 4 activations and 8 rows of weights (each float4) for every 128 fused multiply-adds.
 +template <typename T, int TW, int TH>
 +static __global__ void __launch_bounds__(SR_THREADS) sr_conv_simt_kernel(const sr_conv_args<T> c) {
 +    constexpr int PW = TW + 2, PP = PW * (TH + 2), QUADS = TW / 2 * TH / 2, GROUPS = SR_THREADS / QUADS;
@@ -706,6 +826,22 @@ index 0000000..ccaf8a8
 +
 +#if defined(GGML_USE_HIP)
 +    const dim3 grid((c.width + 15) / 16, (c.height + (c.outputs == 32 ? 8 : 4) - 1) / (c.outputs == 32 ? 8 : 4));
++    if (GGML_CUDA_CC_IS_RDNA3(ggml_cuda_info().devices[ctx.device].cc)) {
++        ggml_cuda_pool_alloc<half> narrowed(ctx.pool());  // the WMMA kernel takes F16 weights
++        const half * weights = (const half *) weight->data;
++        if constexpr (std::is_same_v<T, float>) {
++            const int64_t count = ggml_nelements(weight);
++            narrowed.alloc(count);
++            sr_narrow_kernel<<<(count + 255) / 256, 256, 0, ctx.stream()>>>(c.weight, narrowed.get(), count);
++            weights = narrowed.get();
++        }
++        if (c.outputs == 32) {
++            sr_conv_wmma_kernel<T, 1><<<grid, SR_WAVES * 32, 0, ctx.stream()>>>(c, weights);
++        } else {
++            sr_conv_wmma_kernel<T, 2><<<grid, SR_WAVES * 32, 0, ctx.stream()>>>(c, weights);
++        }
++        return;
++    }
 +    if (GGML_CUDA_CC_IS_CDNA(ggml_cuda_info().devices[ctx.device].cc)) {
 +        if constexpr (std::is_same_v<T, half>) {
 +            if (c.outputs == 32) {

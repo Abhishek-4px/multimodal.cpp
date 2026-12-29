@@ -8,6 +8,7 @@
 #include "video_upscale.h"
 
 #include <atomic>
+#include <cstdlib>
 #include <optional>
 #include <stdexcept>
 #ifdef __GLIBC__
@@ -41,6 +42,11 @@ class RealEsrganBackend final : public Backend {
     if (!model_.denoises()) defaults_.erase("denoise_strength");
     if (auto error = validate(defaults_)) throw std::invalid_argument(error.message);
     return_freed_memory();
+#ifndef _WIN32
+    // Captured HIP graphs give this model no speed, and capturing one for every tile grew the process (RX 7900 XTX, 128 px
+    // tiles: +25 MiB of host memory per 100 requests). ggml reads this at its first computation.
+    if (device_.starts_with("ROCm")) setenv("GGML_CUDA_DISABLE_GRAPHS", "1", 0);
+#endif
     queue_.start(true);
   }
 
@@ -91,7 +97,7 @@ class RealEsrganBackend final : public Backend {
     if ((format == "jpg" || format == "jpeg") && image->channels == 4)
       return invalid("output_format", "a picture with transparency is not saved as jpg; use png");
     // On a card, the PNG of one picture is made on the CPU: the next queued picture is upscaled during that time. It takes a
-    // second seat (max_inflight 2), which the catalog gives CUDA.
+    // second seat (max_inflight 2), which the catalog gives CUDA and ROCm.
     auto ahead = std::make_shared<std::optional<media::SrImage>>();
     BufferedMediaQueue::Prepare prepare = [this, image, ahead, options = engine_options(settings)](const std::atomic<bool>& cancelled) {
       try {
