@@ -506,6 +506,19 @@ int main(int argc, char** argv) {
     require(mm::render_show(kitten2).find("ggml-tts, kitten2") != std::string::npos,
             "KittenTTS 2 show should list both runners");
 
+    // Diarization takes 8 requests at once on a Mac's processor only where the chip has SME2: without it 4 live streams
+    // at once fall behind.
+    for (const auto& [platform, sme2, seats] :
+         {std::tuple{"darwin-arm64", true, 8}, std::tuple{"darwin-arm64", false, 0}, std::tuple{"ios-arm64", true, 0},
+          std::tuple{"linux-x86_64", false, 8}}) {
+      mm::override_cpu_platform(platform, sme2);
+      const auto& diar = find(catalog, "nemotron-3-diarization");
+      for (const auto& [tag, precision] : diar.precisions)
+        require(mm::runner_config(diar, precision, "cpu", ".").at("models").at(0).value("cpu_max_inflight", 0) == seats,
+                "Wrong diarization CPU seats for " + tag + " on " + platform + (sme2 ? " with SME2" : " without SME2"));
+      mm::override_cpu_platform("");
+    }
+
     // Kyutai and Mithi runners ship only in some packages. A package without one refuses the model before any
     // download: the iPhone app has neither.
     const auto cpu_here = [&](const char* platform, const char* id, const char* tag) {

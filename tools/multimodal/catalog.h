@@ -158,7 +158,7 @@ std::string render_show(const Model&);
 // The "data" array of GET /v1/models/loaded, for `multimodal ps`.
 std::string render_loaded(const json& models);
 // Tests only: parse catalogs as the package for another platform would (cpu_platforms names such as
-// "android-arm64"). An empty name restores this build's platform.
-void override_cpu_platform(std::string platform);
+// "android-arm64"), on a chip with SME2 or without. An empty name restores this build's platform.
+void override_cpu_platform(std::string platform, bool sme2 = false);
 
 } // namespace mm
