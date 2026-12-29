@@ -33,11 +33,12 @@
   };
 
   // Sound to transcribe is a recording or a file: whichever the person did last, use the microphone or choose a file.
+  // The prototype is patched: WebKit can drop what is set on navigator.mediaDevices itself.
   let recorded = false;
-  const media = navigator.mediaDevices;
+  const media = window.MediaDevices?.prototype;
   if (media?.getUserMedia) {
-    const open = media.getUserMedia.bind(media);
-    media.getUserMedia = wanted => { recorded = true; return open(wanted); };
+    const open = media.getUserMedia;
+    media.getUserMedia = function (wanted) { recorded = true; return open.call(this, wanted); };
   }
   for (const type of ["change", "drop"]) addEventListener(type, ({target, dataTransfer}) => {
     if ((target.files ?? dataTransfer?.files)?.length) recorded = false;

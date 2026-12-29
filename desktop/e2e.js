@@ -103,6 +103,7 @@
       form.append("file", new Blob([wave], {type: "audio/wav"}), "xyzzyplugh.wav");
       await (await fetch("/v1/audio/transcriptions", {method: "POST", body: form})).text();
     };
+    say("recorder " + String(navigator.mediaDevices?.getUserMedia).slice(0, 60)); // for the log: the app's or the browser's
     await transcribe();
     const picker = document.body.appendChild(document.createElement("input")), chosen = new DataTransfer();
     picker.type = "file";
