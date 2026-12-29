@@ -287,21 +287,38 @@ const presets = () => { try { return JSON.parse(store.get("presets")) ?? []; } c
 const presetsHere = () => presets().filter(p => p.kind === S.kind);
 // The chosen voice of every model, the saved settings and the results made with a voice follow it to its new name.
 // The server refuses a saved voice with the name of a built-in one, so a result with this name used the saved voice.
-function renameVoice(from, to) {
+async function renameVoice(from, to) {
   const saved = presets(), named = name => name === from ? to : name;
   for (const set of [...Object.values(S.values), ...saved.map(p => p.values)]) set.voice &&= named(set.voice);
   store.set("presets", JSON.stringify(saved));
-  for (const take of S.takes.filter(t => t.kind === "speech")) {
-    const uses = [take.values, take.set, take.lineEdit?.params, ...take.cast ?? []].filter(x => x?.voice === from);
-    if (!uses.length) continue;
+  const rename = take => {
+    const uses = take.kind === "speech" ? [take.values, take.set, take.lineEdit?.params, ...take.cast ?? []].filter(x => x?.voice === from) : [];
+    if (!uses.length) return false;
     for (const use of uses) use.voice = to;
     take.voice = take.voice.split(", ").map(named).join(", "); // a play lists its readers
     if (take.lineEdit) take.lineEdit.defaultVoice = named(take.lineEdit.defaultVoice);
     // The names at the start of a play's lines, which may follow a pause.
     if (take.cast) take.text = take.text.replace(/^((?:\s*\[pause:[^\]\n]*\])*\s*)([^:：\n]+?)(\s*[:：])/gim, (line, before, name, colon) => plain(name) === plain(from) ? before + to + colon : line);
-    if (!take.done) continue; // it is stored when it ends
-    const {voice, values, set, text, cast, lineEdit} = take;
-    amend(take, {voice, values, set, text, ...cast && {cast}, ...lineEdit && {lineEdit}});
+    return true;
+  };
+  // The stored copy is renamed, not replaced by this tab's: another tab may have redone a line of it since.
+  let stored = new Map();
+  try {
+    await records("readwrite", takes => {
+      takes.getAll().onsuccess = ({target: {result}}) => {
+        for (const take of result) {
+          const changed = rename(take);
+          stored.set(take.id, changed && take);
+          if (!changed) continue;
+          if (take.lineEdit) take.lineEdit.revision++; // a tab that still has the old name must not write over this
+          takes.put(take);
+        }
+      };
+    });
+  } catch { stored = new Map(); note("The browser could not keep this change."); }
+  for (const take of S.takes) {
+    if (stored.get(take.id)) Object.assign(take, stored.get(take.id));
+    else if (stored.has(take.id) || !rename(take)) continue; // else: still being made, or the browser could not keep it
     drawTake(take);
     if (S.on === take.id) select(take);
   }

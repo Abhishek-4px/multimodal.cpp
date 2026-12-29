@@ -25,9 +25,16 @@ async function api(path, options = {}) {
 
 const presets = [{values: {voice: "Anna"}}, {values: {voice: "Bea"}}], store = {set: (_, text) => presets.splice(0, 9, ...JSON.parse(text))};
 const S = {values: {}, saved: ["Anna"], ref: null, refText: "", takes: [], page: "create", speech: {model: "qwen"}, manifests: {qwen: {id: "qwen", params: {}, inputs: {}}}, transcription: {model: "asr"}};
-const amended = [], plain = name => name.normalize().trim().toLowerCase(); // as cast.js compares names
-const renameVoice = new Function("S", "store", "presets", "amend", "drawTake", "select", "plain", app.slice(app.indexOf("function renameVoice"), app.indexOf("const LABEL")) + "return renameVoice")(
-  S, store, () => structuredClone(presets), (take, fields) => amended.push([take.id, structuredClone(fields)]), () => {}, () => {}, plain);
+// The browser's stored results: what renameVoice reads and writes, with another tab's changes in it.
+const db = new Map(), plain = name => name.normalize().trim().toLowerCase(); // as cast.js compares names
+const records = async (mode, work) => {
+  work({getAll: () => { const request = {}; queueMicrotask(() => request.onsuccess({target: {result: structuredClone([...db.values()])}})); return request; },
+    put: take => db.set(take.id, structuredClone(take))});
+  await new Promise(setImmediate);
+};
+const amend = (take, fields) => db.has(take.id) && db.set(take.id, {...db.get(take.id), ...structuredClone(fields)});
+const renameVoice = new Function("S", "store", "presets", "records", "amend", "drawTake", "select", "plain", app.slice(app.search(/(async )?function renameVoice/), app.indexOf("const LABEL")) + "return renameVoice")(
+  S, store, () => structuredClone(presets), records, amend, () => {}, () => {}, plain);
 const field = {value: "", focus() {}, select() {}, scrollIntoView() {}};
 globalThis.Audio = class { paused = true; pause() {} };
 globalThis.document = {getElementById: () => null};
@@ -113,6 +120,9 @@ const made = (id, extra) => ({id, kind: "speech", done: true, voice: "Anna", val
 S.takes = [made(1), made(2, {voice: "Anna, Bea", values: {voice: "Bea"}, set: {}, text: "[pause:1s] anna : Hi.\nBea: Hello, Anna: you.\nAnna：Bye.",
   cast: [{voice: "Anna", text: "Hi."}, {voice: "Bea", text: "Hello, Anna: you."}, {voice: "Anna", text: "Bye."}]}),
   {id: 3, kind: "transcription", done: true, voice: "Anna", values: {}, set: {}}];
+db.clear();
+for (const take of S.takes) db.set(take.id, structuredClone(take));
+S.takes.push(made(5, {done: false})); // still being made, so not stored yet
 field.value = "Grandma";
 await act("rename");
 const [one, play, heard] = S.takes;
@@ -120,6 +130,18 @@ assert.deepEqual([one.voice, one.values.voice, one.set.voice, one.text], ["Grand
 assert.deepEqual([play.voice, play.values.voice, play.cast.map(line => line.voice)], ["Grandma, Bea", "Bea", ["Grandma", "Bea", "Grandma"]]);
 assert.equal(play.text, "[pause:1s] Grandma : Hi.\nBea: Hello, Anna: you.\nGrandma：Bye.");
 assert.equal(heard.voice, "Anna", "a transcript of a file of that name is not a voice");
-assert.deepEqual(amended.map(([id]) => id), [1, 2], "both are kept in the browser");
-assert.equal(amended[1][1].text, play.text);
+assert.deepEqual([db.get(1).voice, db.get(2).text, db.get(3).voice], ["Grandma", play.text, "Anna"], "they are kept in the browser");
+assert.equal(S.takes[3].values.voice, "Grandma");
+assert.equal(db.has(5), false);
+
+// A line redone in another tab stays: the stored result is renamed, not replaced by this tab's older copy.
+reset();
+const line = (revision, text) => made(4, {cast: [{voice: "Anna", text}], text: `Anna: ${text}`, lineEdit: {revision, params: {voice: "Anna"}, defaultVoice: "Anna"}});
+S.takes = [line(0, "Old.")];
+db.clear(); db.set(4, line(1, "Redone."));
+field.value = "Grandma";
+await act("rename");
+assert.deepEqual([db.get(4).cast, db.get(4).text], [[{voice: "Grandma", text: "Redone."}], "Grandma: Redone."]);
+assert.equal(db.get(4).lineEdit.revision, 2, "a tab that still has the old name is told to reload");
+assert.deepEqual(S.takes[0], db.get(4), "this tab shows what is stored");
 console.log("PASS export, import with its checks, and rename that keeps the voice when a step fails");

@@ -216,7 +216,7 @@ async function rename(m) {
   try {
     await api("/v1/audio/voices/" + encodeURIComponent(name), {method: "DELETE"});
     savedVoiceTokens.delete(name);
-    renameVoice(name, next);
+    await renameVoice(name, next);
     (S.values[m.id] ??= {}).voice ??= next;
     note(`${name} is now ${next}.`);
   } catch (error) { S.speech.problem = {message: `${next} is saved, but ${name} could not be deleted.`, hint: error.message}; }
