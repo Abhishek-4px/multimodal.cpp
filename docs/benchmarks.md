@@ -24,7 +24,7 @@ Open a model for its chart and exact numbers on every device.
 | [Sano](benchmarks/sano.md) | – | RX 7900 XTX | Ryzen 7 7700X | – | iPhone 17 Pro |
 | [VieNeu V3 Turbo](benchmarks/vieneu-v3-turbo.md) | RTX 4090 | RX 7900 XTX | Ryzen 7 7700X | – | – |
 | [Drama3 Small](benchmarks/drama3-small.md) | RTX 4090 | RX 7900 XTX | Ryzen 7 7700X | – | – |
-| [OmniVoice](benchmarks/omnivoice.md) | RTX 4090 | RX 7900 XTX | Ryzen 7 7700X | – | – |
+| [OmniVoice](benchmarks/omnivoice.md) | RTX 4090 | RX 7900 XTX | Ryzen 7 7700X | – | iPhone 17 Pro |
 
 ### Transcription
 
