@@ -123,6 +123,8 @@ def shared_ggml_sdk(profile, cache, variables, env, log):
         patches.append(ROOT / "tools" / "ggml_windows_stack_align.patch")
     # Arm kernels for matmuls of BF16 weights, which ggml runs one product at a time.
     patches.append(ROOT / "tools" / "ggml_arm_bf16.patch")
+    # A memory plan is reused only for a graph wired like the one it was made for.
+    patches.append(ROOT / "tools" / "ggml_alloc_topology.patch")
     if variables["backend"] == "cuda":
         patches.append(ROOT / "tools" / "ggml_cuda_q8_mmq_admission.patch")
     if variables["backend"] in ("cuda", "rocm"):
