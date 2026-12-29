@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  EXPECT: multimodal v0.1.5
+  EXPECT: multimodal v0.1.6
 
 jobs:
   linux:
