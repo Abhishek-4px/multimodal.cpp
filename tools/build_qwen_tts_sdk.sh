@@ -121,6 +121,9 @@ if [[ $backend == cuda || $backend == rocm || $backend == metal ]]; then
     git -C "$source" apply "$tool_dir/qwen_tts_codec_one_lane.patch"
     # A new reference waits until the answers being streamed are ahead of playback, so encoding it stalls none of them.
     git -C "$source" apply "$tool_dir/qwen_tts_ref_wait.patch"
+    # A batch keeps one buffer for its step graphs, taken when a request joins. On a card another program fills, the newest
+    # requests wait in host memory instead of being cut off, and a request that cannot join waits.
+    git -C "$source" apply "$tool_dir/qwen_tts_batch_memory.patch"
     # The clean-up also frees recorded CUDA graphs; HIP records no graphs.
     git -C "$source/ggml" apply "$tool_dir/qwen_tts_ggml_cuda_trim.patch"
   fi
