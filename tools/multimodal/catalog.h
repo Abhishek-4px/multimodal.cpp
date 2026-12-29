@@ -5,7 +5,9 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -60,6 +62,10 @@ struct Precision {
   bool cpu_default = false;
   // GPU backends that ship only on these platforms (cpu_platform() names). Elsewhere they leave backends.
   std::map<std::string, std::vector<std::string>, std::less<>> backend_platforms;
+  // The name in the model's text_encoders of the one this precision loads, and copies of it that load each other one.
+  // text_encoder is set on such a copy only.
+  std::string default_encoder, text_encoder;
+  std::map<std::string, std::shared_ptr<const Precision>, std::less<>> other_encoders;
 };
 
 struct Model {
@@ -69,6 +75,7 @@ struct Model {
   std::map<std::string, Param> params;
   std::map<std::string, Precision> precisions;
   std::string license_url, convert_command;
+  std::vector<std::string> text_encoders;  // names a precision's text encoder can be swapped for
   bool gated = false;
   json manifest;
 };
@@ -86,6 +93,12 @@ struct Catalog {
 };
 
 std::string default_precision(const Model&, std::string_view backend);
+// The precision with the named text encoder: itself for "" or its own, a copy for another. Null when there is no such one.
+const Precision* with_text_encoder(const Precision&, std::string_view name);
+// The phone records its files without recording which text encoder was selected for a precision.
+bool phone_precision_cached(const Precision&, const std::set<std::string>& files);
+std::vector<std::string> unshared_phone_files(const Catalog&, const Model&, const Precision&,
+                                             const std::set<std::string>& files);
 // Resolve "$cpu_platform" patches and "$cpu_limit" for another machine (the iPhone: "ios-arm64", 6 cores).
 void set_target_platform(std::string_view cpu_platform, unsigned cpus);
 // The CPUs that this process's control groups allow (whole CPUs, at least one), or `cpus` without a limit.
@@ -94,6 +107,7 @@ unsigned cgroup_cpus(unsigned cpus, const std::filesystem::path& system_root);
 std::uint64_t cgroup_ram(std::uint64_t bytes, const std::filesystem::path& system_root);
 // Catalog budgets and device probes use GiB. Text and SI suffixes use decimal GB.
 inline constexpr double gib_in_gb = 1.073741824;
+inline constexpr double runner_context_gib = 0.5 / gib_in_gb;  // a runner's GPU context, beside its measured memory
 double memory_gb(const Precision&, std::string_view backend);
 double minimum_memory_gb(const Precision&, std::string_view backend);
 // serve's budget without --max-memory, in GiB: 24 GB, or what this computer has when that is less. A graphics card's

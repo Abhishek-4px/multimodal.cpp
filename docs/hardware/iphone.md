@@ -178,7 +178,7 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | AST AudioSet | iPhone 17 Pro | 16-bit, F16 | Multimodal.cpp<br>audio.cpp<br>Original ONNX app | 127 ms<br>171 ms<br>**89.9 ms** |
 | AST AudioSet | iPhone 17 Pro | 16-bit, BF16 | Multimodal.cpp<br>audio.cpp | **158 ms**<br>198 ms |
 | AST AudioSet | iPhone 17 Pro | 8-bit | Multimodal.cpp<br>audio.cpp | **129 ms**<br>174 ms |
-| WeSpeaker ResNet34-LM | iPhone 17 Pro | 32-bit | Multimodal.cpp<br>audio.cpp<br>ONNX Runtime | **130 ms**<br>448 ms<br>1.04 s |
+| WeSpeaker ResNet34-LM | iPhone 17 Pro | 32-bit | Multimodal.cpp<br>audio.cpp<br>ONNX Runtime | **102 ms**<br>425 ms<br>988 ms |
 | Nemotron 3 Diarization | iPhone 17 Pro | 60 s, 32-bit | Multimodal.cpp<br>audio.cpp | **187 ms**<br>348 ms |
 | Nemotron 3 Diarization | iPhone 17 Pro | 60 s, 16-bit, F16 | Multimodal.cpp<br>audio.cpp | **170 ms**<br>345 ms |
 | Nemotron 3 Diarization | iPhone 17 Pro | 60 s, 16-bit, BF16 | Multimodal.cpp<br>audio.cpp | **191 ms**<br>364 ms |

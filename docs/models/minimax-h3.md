@@ -2,6 +2,8 @@
 
 ## Run it
 
+MiniMax's licence does not allow using this model or its pictures in the European Union, the United Kingdom, South Korea or the United States. Read the [licence](../licences.md) before you download it.
+
 Follow the instructions from `pull` to convert and install the model pack.
 
 ```sh

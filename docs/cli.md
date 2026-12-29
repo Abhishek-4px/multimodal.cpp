@@ -5,7 +5,7 @@ multimodal pull <model[:precision]>
 multimodal run <model[:precision]> ["prompt" | input-file ... | -] [--in role=file ...] [--set key=value ...] [-o file|-] [flags]
 multimodal listen <model[:precision]> [--mic NAME] [--set key=value ...] [flags]
 multimodal listen --list-mics
-multimodal serve [--host 127.0.0.1] [--port 8000] [--keep-alive 5m] [--max-memory 24GB] [--models a,b] [--no-ui] [--allow-origin ORIGIN]
+multimodal serve [--host 127.0.0.1] [--port 8000] [--keep-alive 5m] [--max-memory 24GB] [--models a,b] [--no-ui] [--allow-origin ORIGIN] [--set key=value ...]
 multimodal list [--all]
 multimodal show <model>
 multimodal rm <model[:precision]>
@@ -37,8 +37,9 @@ The `.wav` file is written at the end and holds all of it. With `--json`, `run` 
 | --- | --- |
 | `--device cpu\|cuda:N\|rocm:N\|metal` | Choose a device. GPU indices start at zero. The CLI selects a device if omitted: the GPU, or the CPU for a model or precision that this GPU cannot run, if main memory is large enough. |
 | `--offload auto\|none\|SIZE` | Choose how much GPU memory a model may use, where supported. `none` turns off streaming from system memory, `auto` streams weights to save GPU memory, and a size such as `12GB` sets a budget. What moves depends on the model. Without this flag, each model uses its own default. |
+| `--text-encoder NAME` | Load another of the model's text encoders, for models that list some in `multimodal show`, such as `q8_0` in place of `bf16`. For `run`, `pull` and `serve`. |
 | `--in role=file` | Pass a file for a named input. Repeat for additional inputs. |
-| `--set key=value` | Set a model parameter by its catalog name or its HTTP field name. Repeat for additional parameters. |
+| `--set key=value` | Set a model parameter by its catalog name or its HTTP field name. Repeat for additional parameters. For `serve`, only settings that a model is loaded with, such as `lanes`; a request's own value wins. |
 | `--task NAME` | Choose a task supported by the model, such as `translate`. |
 | `--seed N`, `--steps N`, `--size WxH` | Set the random seed, generation steps or output dimensions. For images and videos, `--seed -1` picks a seed and prints it, also with `--quiet`. For images, `--size auto` leaves the size to the model. A PNG keeps its model, prompt, seed and settings inside; `--set embed_settings=false` leaves them out. |
 | `-n N` | For images, make 1 to 10 at once, each with the next seed. `-o kite.png` writes `kite.png`, `kite-2.png`, `kite-3.png` and so on. |
@@ -223,7 +224,7 @@ multimodal run ltx-2.5 "A red kite sways over a grassy field" --device cuda:0 --
 
 ```text
 error: --set frames=9999 is out of range (1-625) for ltx-2.5
-hint: valid --set keys: audio, audio_start_time, flow_shift, fps, frames, guidance, height, negative, seed, size, steps, strength, width
+hint: valid --set keys: audio, audio_start_time, flow_shift, fps, frames, guidance, height, negative, retake_audio, retake_end_time, retake_keep_source, retake_start_time, retake_video, seed, size, steps, strength, width
 ```
 
 When a model's CUDA or ROCm memory estimate exceeds free GPU memory, `run` warns and continues. On a CPU or a Mac, `run` warns when the estimate exceeds the computer's memory. `pull` warns too, against the computer's or the GPU's whole memory. These CPU, Mac and `pull` warnings are left out for a model that by default streams its weights, or reads them from the file, on that hardware, unless a measured CPU figure says what it needs.
@@ -273,7 +274,7 @@ multimodal run kokoro "Hello" -o hello.wav
 multimodal run kokoro "Hello again" -o again.wav
 ```
 
-`run` loads the model itself, as without a server, when the server cannot do exactly what you asked: it was started with another `--device`, `--offload` or `--threads`, it is another version, or its GPU settings such as `CUDA_VISIBLE_DEVICES` differ from your terminal's. The same goes for `--verbose`, `--device iphone` and a server that listens on a network address. If the server is busy with that model, or with others that leave no memory for it, `run` waits its turn. Ctrl-C cancels your command and leaves the server running.
+`run` loads the model itself, as without a server, when the server cannot do exactly what you asked: it was started with another `--device`, `--offload`, `--threads` or `--text-encoder`, it is another version, or its GPU settings such as `CUDA_VISIBLE_DEVICES` differ from your terminal's. The same goes for `--verbose`, `--device iphone` and a server that listens on a network address. If the server is busy with that model, or with others that leave no memory for it, `run` waits its turn. Ctrl-C cancels your command and leaves the server running.
 
 ## Pauses in speech
 

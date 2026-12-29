@@ -454,7 +454,7 @@ class Package:
         self.env = {k: v for k, v in os.environ.items()
                     if k not in ("MULTIMODAL_CATALOG_DIR", "MULTIMODAL_RUNNER_DIR", "MULTIMODAL_FFMPEG")}
         self.env["MULTIMODAL_HOME"] = str(home)
-        bundled = Path(self.binary).with_name("ffmpeg")
+        bundled = Path(self.binary).with_name("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
         self.ffmpeg = str(bundled) if bundled.exists() else shutil.which("ffmpeg")
 
     def run(self, args, device="", timeout=3600):

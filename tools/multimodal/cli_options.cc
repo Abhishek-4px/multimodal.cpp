@@ -672,6 +672,7 @@ CliOptions parse_cli(int argc, char** argv) {
       if (list && !iphone::requested(options.device)) usage("list accepts only --device iphone[:UDID]");
     }
     else if (!literal && (run || listen || serve) && arg == "--offload") options.offload = next();
+    else if (!literal && (run || serve || options.command == "pull") && arg == "--text-encoder") options.text_encoder = next();
     else if (!literal && run && (arg == "-o" || arg == "--output")) options.output = next();
     else if (!literal && run && arg == "--task") options.task = next();
     else if (!literal && run && arg == "--stream") options.stream = true;
@@ -680,7 +681,7 @@ CliOptions parse_cli(int argc, char** argv) {
     else if (!literal && (run || listen || serve) && arg == "--threads") {
       options.threads = number(next(), arg, 1, std::numeric_limits<int>::max());
     } else if (!literal && run && arg == "--in") options.inputs.push_back(assignment(next(), arg));
-    else if (!literal && (run || listen) && arg == "--set") options.params.push_back(assignment(next(), arg));
+    else if (!literal && (run || listen || serve) && arg == "--set") options.params.push_back(assignment(next(), arg));
     else if (!literal && listen && arg == "--mic") options.mic = next();
     else if (!literal && listen && arg == "--list-mics") options.list_mics = true;
     else if (!literal && (run || listen) && (arg == "--seed" || arg == "--steps" || arg == "--size" ||
@@ -734,7 +735,8 @@ bool fits_main_memory(const Precision& precision) {
 
 }  // namespace
 
-Device select_device(const std::string& requested, const Model* model, std::string_view tag) {
+Device select_device(const std::string& requested, const Model* model, std::string_view tag,
+                     std::string_view text_encoder) {
   const std::string build = build_backend();
   Device result;
   if (iphone::requested(requested)) {
@@ -766,7 +768,8 @@ Device select_device(const std::string& requested, const Model* model, std::stri
       const auto asked = model->precisions.find(tag.empty() ? default_precision(*model, "cpu") : std::string(tag));
       if (asked != model->precisions.end() && contains(asked->second.backends, "cpu")) {
         const bool missing = !tag.empty() && !contains(asked->second.backends, build);
-        if ((missing || gpu_too_old(*model, build)) && fits_main_memory(asked->second)) {
+        const auto* selected = with_text_encoder(asked->second, text_encoder);
+        if ((missing || gpu_too_old(*model, build)) && fits_main_memory(selected ? *selected : asked->second)) {
           result.backend = "cpu";
           result.cpu_reason = missing ? "it has no " + device_name(build) + " version" : "this GPU cannot run it";
         }
@@ -853,12 +856,27 @@ Architecture device_architecture(const Device& device) {
   return found;
 }
 
+// The oldest compute capability this package has CUDA code for, from the architectures it was built for (75 is 7.5).
+constexpr std::pair<int, int> package_floor{MM_CUDA_MIN_CAPABILITY / 10, MM_CUDA_MIN_CAPABILITY % 10};
+
+// The compute capability that a precision needs on this GPU: its own floor, raised to the package's on a GPU that is
+// known to be older than that. A GPU that does not answer is refused only by a precision's own floor.
+std::optional<std::pair<int, int>> cuda_floor(const Precision& precision, const Device& device) {
+  const auto capability = device_architecture(device).capability;
+  if (capability && *capability < package_floor) {
+    return std::max(precision.cuda_min_compute_capability, std::optional{package_floor});
+  }
+  return precision.cuda_min_compute_capability;
+}
+
 // Whether a precision's GPU architecture requirement holds; unknown when the probe found nothing.
 std::optional<bool> architecture_fits(const Precision& precision, const Device& device) {
-  if (device.backend == "cuda" && precision.cuda_min_compute_capability) {
+  if (device.backend == "cuda") {
+    const auto needed = cuda_floor(precision, device);
+    if (!needed) return true;
     const auto capability = device_architecture(device).capability;
     if (!capability) return {};
-    return *capability >= *precision.cuda_min_compute_capability;
+    return *capability >= *needed;
   }
   if (device.backend == "rocm" && !precision.rocm_gfx.empty()) {
     const auto gfx = device_architecture(device).gfx;
@@ -868,11 +886,11 @@ std::optional<bool> architecture_fits(const Precision& precision, const Device& 
   return true;
 }
 
-// A GPU of this package that meets a precision's architecture requirement. Only such a precision can run on one GPU and
-// not on another, so for no other is one looked for.
+// A GPU of this package that meets a precision's architecture requirement. Only a CUDA precision, or a ROCm one with
+// named targets, can run on one GPU and not on another, so for no other is one looked for.
 std::optional<Device> fitting_gpu(const Precision& precision) {
   const auto build = build_backend();
-  const bool cuda = build == "cuda" && precision.cuda_min_compute_capability.has_value();
+  const bool cuda = build == "cuda" && contains(precision.backends, "cuda");
   const bool rocm = build == "rocm" && !precision.rocm_gfx.empty();
   for (int index = 0; cuda || rocm; ++index) {
     const auto gpu = select_device(build + ":" + std::to_string(index));
@@ -962,6 +980,12 @@ bool runs_here(const Model& model, const Precision& precision, const std::string
     return false;
   }
   return runs_on(precision, device);
+}
+
+const Precision& select_text_encoder(const Model& model, const Precision& precision, const std::string& name) {
+  if (const auto* found = with_text_encoder(precision, name)) return *found;
+  usage(model.id + " has no text encoder '" + name + "'",
+        model.text_encoders.empty() ? "leave out the text encoder" : "choose one of: " + joined(model.text_encoders));
 }
 
 const Precision& select_precision(const Model& model, std::string_view tag, const Device& device,
@@ -1054,9 +1078,9 @@ void check_architecture(const Model& model, const Precision& precision, const De
                           precision.runner + " runner",
                    "see what runs here with: multimodal list --all");
   }
-  const bool cuda = device.backend == "cuda" && precision.cuda_min_compute_capability.has_value();
+  const auto needed = device.backend == "cuda" ? cuda_floor(precision, device) : std::nullopt;
   const bool rocm = device.backend == "rocm" && !precision.rocm_gfx.empty();
-  if (!cuda && !rocm) return;
+  if (!needed && !rocm) return;
 
   const auto architecture = device_architecture(device);
   const auto capability = architecture.capability;
@@ -1080,8 +1104,8 @@ void check_architecture(const Model& model, const Precision& precision, const De
   const auto format_capability = [](const std::pair<int, int>& cc) {
     return std::to_string(cc.first) + "." + std::to_string(cc.second);
   };
-  const auto required = cuda ? "CUDA compute capability " + format_capability(*precision.cuda_min_compute_capability) + "+"
-                             : "ROCm GPU architecture " + joined(precision.rocm_gfx, " or ");
+  const auto required = needed ? "CUDA compute capability " + format_capability(*needed) + "+"
+                               : "ROCm GPU architecture " + joined(precision.rocm_gfx, " or ");
   const auto detected = capability ? format_capability(*capability) : gfx;
   const auto detail = detected.empty() ? "; could not determine the architecture of " + device.name
                                        : "; " + device.name + " has " + detected;
@@ -1235,6 +1259,29 @@ json system_info(const Device& device, const fs::path& home) {
   return result;
 }
 
+std::string smaller_precision_hint(const Model& model, const Precision& precision, const Device& device, bool loaded) {
+  const double current = memory_gb(precision, device.backend);
+  const auto memory = gpu_memory(device);
+  if (!memory || current <= 0) return {};
+  // A new runner needs its GPU context beside the measured figure; a loaded one gives its own back and frees its weights.
+  // shortcut: those are counted as the size of its files, though some runners keep part of them off the card (Breeze, or
+  // with --offload), hence "may"; ask the driver what the process holds if that misleads.
+  const double weights = download_size(precision.files) / (1024.0 * 1024.0 * 1024.0);
+  const double room = memory->free + (loaded ? weights : -runner_context_gib);
+  std::string_view named;
+  double need = 0;
+  for (const auto& [tag, candidate] : model.precisions) {
+    const double size = memory_gb(candidate, device.backend);
+    if (size <= need || size >= current || size > room || !runs_on(candidate, device) || needs_conversion(model, candidate))
+      continue;
+    named = tag;
+    need = size;
+  }
+  if (named.empty()) return {};
+  return model.id + ":" + std::string(named) + " needs about " + format_memory_gb(need) +
+         (loaded ? " and may fit in this one's place" : " and should fit");
+}
+
 void warn_low_memory(const Model& model, const Precision& precision, const Device& device, const std::string& offload,
                      std::string_view display_id, bool loading) {
   // Models on the CPU and on Metal take main memory. A phone has its own limit, and --offload moves what a graphics
@@ -1285,7 +1332,10 @@ void warn_low_memory(const Model& model, const Precision& precision, const Devic
       else alternatives.push_back(id + ":" + tag);
     }
   }
-  if (card && (model.kind == "video" || alternatives.empty())) alternatives.push_back("--offload auto");
+  if (card && (model.kind == "video" ||
+               (alternatives.empty() && offload_auto_applies(runner_config(model, precision, device.backend, "."), device)))) {
+    alternatives.push_back("--offload auto");
+  }
   std::cerr << "warning: " << id << ':' << precision.tag << " needs about " << format_memory_gb(required)
             << (card ? " and this GPU has " : " of memory and this computer has ") << format_memory_gb(have)
             << (free_memory ? " free" : "");

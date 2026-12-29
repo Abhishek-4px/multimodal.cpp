@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# In every experiment (quantisation, precision, activation bit-width, kernel or graph change, approximation, any optimisation), measure the speed of every variant even when its quality fails or is broken. Never skip, defer or drop a timing because quality broke. Record quality and speed side by side, and label a broken-quality row as such, but still time it. If a timing truly cannot run (the build is refused, or it crashes), report it as NOT RUN with the exact error, never "skipped because of quality". Pass this rule verbatim into every subagent and workflow brief.
 set -euo pipefail
 
 prefix=${1:?usage: build_edge_wan_sdk.sh PREFIX [GPU_ARCH [CUDNN_ROOT]]}
@@ -462,6 +461,8 @@ fi
 patches+=(edge_ltx_keyframe_two_pass.patch)
 [[ $gpu == cuda && " ${patches[*]} " == *" edge_ltx_fused_dit.patch "* ]] && patches+=(edge_ltx_fused_keyframes.patch)
 # Retake is written against the keyframe and distilled-audio patches; apply it after both below.
+# A graph the GPU could not run (out of memory) fails its own request, and the next one runs.
+[[ $gpu != cuda && $gpu != rocm ]] || ggml_patches+=(ggml_cuda_report_failure.patch)
 for patch in "${patches[@]}"; do
     git -C "$source_dir" apply --check "$tools/$patch"
     git -C "$source_dir" apply "$tools/$patch"
@@ -531,7 +532,9 @@ if [[ $windows == 1 ]]; then
     cp "$source_dir/LICENSE" "$source_dir/NOTICE" "$source_dir/THIRD_PARTY_NOTICES.md" "$prefix/share/licenses/edge-dit/"
     cp "$source_dir/third_party/ggml/LICENSE" "$prefix/share/licenses/ggml/LICENSE"
     if [[ $gpu == cpu ]]; then
-        cp "$source_dir/openblas/bin/libopenblas.dll" "$llvm/bin/libomp.dll" "$prefix/bin/"
+        # Exact audited OpenBLAS build; the helper participates in the existing SDK fingerprint.
+        python "$tools/build_openblas_tailtrim.py" "$source_dir/openblas/bin/libopenblas.dll" "$prefix/bin/libopenblas.dll"
+        cp "$llvm/bin/libomp.dll" "$prefix/bin/"
         grep -q 'libomp\.dll' "$prefix/bin/edgedit.dll"
         # libopenblas.dll holds LAPACK, GCC 9.3's Fortran runtime with libquadmath, and mingw-w64's runtime.
         notice() {  # notice COMPONENT/FILE REPOSITORY/TAG/PATH

@@ -98,15 +98,26 @@ class Placement {
     return streamed_within(available_ > used ? available_ - used : 0, needed > idle_ ? needed - idle_ : 0);
   }
 
+  // Call it first for each request, with its picture and reference tokens. After a request for which the resident model had
+  // no room, only smaller ones try it again: a large edit must not slow every later picture.
+  void start_request(size_t tokens) {
+    tokens_ = tokens;
+    available_ = tokens < too_large_ ? measured_ : 0;
+  }
+
   // The resident model or its request did not fit after all, for example because another program took memory. False: nothing to change.
   bool give_up_resident() {
     if (!offload_.streams() || available_ == 0) return false;
     available_ = 0;
+    too_large_ = tokens_;
     return true;
   }
 
   // The streamed model did not load either: let the next request try the resident one again.
-  void allow_resident() { available_ = measured_; }
+  void allow_resident() {
+    available_ = measured_;
+    too_large_ = std::numeric_limits<size_t>::max();
+  }
 
  private:
   static constexpr int kBlocks = media::QwenImage21Pipeline::kDenoiseBlocks;
@@ -136,6 +147,7 @@ class Placement {
   ggml_backend_dev_t device_ = nullptr;
   size_t transformer_ = 0, resident_ = 0, available_ = 0, measured_ = 0;
   size_t free_at_start_ = 0, others_ = 0, idle_ = 0;
+  size_t tokens_ = 0, too_large_ = std::numeric_limits<size_t>::max();
 };
 
 // The option resident_text: true keeps as many text encoder layers on the device as free memory allows, a number at most
@@ -362,6 +374,7 @@ class QwenImageBackend final : public Backend {
       }
     };
     const size_t cached_tokens = reference_tokens * (negative_prompt && guidance > 1.0f ? 2 : 1);  // guidance caches them per prompt
+    placement_.start_request(size_t(width / 16) * size_t(height / 16) + cached_tokens);
     constexpr int all = media::QwenImage21Pipeline::kDenoiseBlocks;
     const auto reload = [&](bool streams) {
       std::lock_guard lock(runtime_mutex_);

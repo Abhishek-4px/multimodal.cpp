@@ -1,4 +1,4 @@
-# Nemotron 3 Diarization
+# Nemotron 3 speaker diarization
 
 Nemotron 3 Diarization says who spoke when, in recordings or in live audio as it arrives. It tells up to eight speakers apart and numbers them in the order they are first heard. It does not write down the words; to put speakers on a transcript, see [Who said what](../cli.md#who-said-what).
 
@@ -54,7 +54,7 @@ Use the [WebSocket route](../server.md#websocket-speech-and-live-transcription) 
 {"type":"session.config","session":{"model":"nemotron-3-diarization"}}
 ```
 
-A turn that has ended arrives as `transcript.text.segment`. While someone is talking, `transcript.text.segment.partial` gives their turn so far. A stream that falls more than 30 minutes behind is stopped, and the server's request timeout, 10 minutes by default, also limits how long a stream lasts.
+A turn that has ended arrives as `transcript.text.segment`. While someone is talking, `transcript.text.segment.partial` gives their turn so far. A stream that falls more than 30 minutes behind is stopped, and a stream takes up to four hours of audio.
 
 ## Latency
 
