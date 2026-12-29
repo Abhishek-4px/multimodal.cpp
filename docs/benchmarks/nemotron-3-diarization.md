@@ -37,7 +37,7 @@
 | AMD Radeon RX 7900 XT | 60 s, low latency, 16-bit, F16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | **740 ms**<br>1.55 s<br>1.05 s | **459 MiB**<br>527 MiB<br>779 MiB | – |
 | AMD Radeon RX 7900 XT | 60 s, 8-bit | Multimodal.cpp<br>audio.cpp | **66.0 ms**<br>129 ms | **413 MiB**<br>461 MiB | – |
 | AMD Radeon RX 7900 XT | 60 s, low latency, 8-bit | Multimodal.cpp<br>audio.cpp | **743 ms**<br>1.40 s | **379 MiB**<br>440 MiB | – |
-| Galaxy S25 | 32-bit | Multimodal.cpp<br>audio.cpp | **2.29 s**<br>2.67 s | **448 MiB**<br>479 MiB | **36**<br>32 |
+| Galaxy S25 | 60 s, 32-bit | Multimodal.cpp<br>audio.cpp | **2.29 s**<br>2.67 s | **448 MiB**<br>479 MiB | **36**<br>32 |
 | iPhone 17 Pro | 60 s, 32-bit | Multimodal.cpp<br>audio.cpp | **187 ms**<br>348 ms | **445 MiB**<br>536 MiB | – |
 | iPhone 17 Pro | 60 s, 16-bit, F16 | Multimodal.cpp<br>audio.cpp | **170 ms**<br>345 ms | **260 MiB**<br>347 MiB | – |
 | iPhone 17 Pro | 60 s, 16-bit, BF16 | Multimodal.cpp<br>audio.cpp | **191 ms**<br>364 ms | **255 MiB**<br>347 MiB | – |

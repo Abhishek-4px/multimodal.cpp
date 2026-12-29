@@ -162,7 +162,7 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | Model | Device | Setup | Engine | Time to finish |
 |---|---|---|---|---|
 | Kokoro | Galaxy S25 | 32-bit | Multimodal.cpp<br>Original ONNX app | **717 ms**<br>820 ms |
-| Kokoro | Galaxy S25 | 5 s of speech, 32-bit | Multimodal.cpp<br>audio.cpp | **1.46 s**<br>3.58 s |
+| Kokoro | Galaxy S25 | 5 s of speech, 32-bit | Multimodal.cpp<br>audio.cpp | **1.28 s**<br>3.36 s |
 | Chatterbox Turbo | Galaxy S25 | 32-bit | Multimodal.cpp<br>Original ONNX app | **3.05 s**<br>7.61 s |
 | Chatterbox Turbo | Galaxy S25 | 4 s of speech, 8-bit | Multimodal.cpp<br>audio.cpp | **12.4 s**<br>13.5 s |
 | Qwen3-TTS Base | Galaxy S25 | 8-bit | Multimodal.cpp<br>audio.cpp | **3.47 s**<br>7.66 s |
@@ -181,13 +181,13 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | Cohere Transcribe 2.0 Nano | Galaxy S25 | 8-bit | Multimodal.cpp<br>audio.cpp | **572 ms**<br>910 ms |
 | Moonshine Streaming Tiny | Galaxy S25 | 32-bit | Multimodal.cpp<br>audio.cpp | **360 ms**<br>399 ms |
 | Moonshine Streaming Small | Galaxy S25 | 32-bit | Multimodal.cpp<br>audio.cpp | **1.10 s**<br>1.54 s |
-| Moonshine Streaming Medium | Galaxy S25 | 32-bit | Multimodal.cpp<br>audio.cpp | **2.16 s**<br>3.27 s |
+| Moonshine Streaming Medium | Galaxy S25 | 32-bit | Multimodal.cpp<br>audio.cpp | **2.16 s**<br>2.89 s |
 | AST AudioSet | Galaxy S25 | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **1.29 s**<br>2.78 s<br>1.51 s |
 | AST AudioSet | Galaxy S25 | 16-bit, F16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | **1.40 s**<br>1.82 s<br>11.1 s |
 | AST AudioSet | Galaxy S25 | 16-bit, BF16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | **1.39 s**<br>20.0 s<br>4.56 s |
 | AST AudioSet | Galaxy S25 | 8-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **1.27 s**<br>1.96 s<br>1.46 s |
 | WeSpeaker ResNet34-LM | Galaxy S25 | 32-bit | Multimodal.cpp<br>audio.cpp | **206 ms**<br>1.04 s |
-| Nemotron 3 Diarization | Galaxy S25 | 32-bit | Multimodal.cpp<br>audio.cpp | **2.29 s**<br>2.67 s |
+| Nemotron 3 Diarization | Galaxy S25 | 60 s, 32-bit | Multimodal.cpp<br>audio.cpp | **2.29 s**<br>2.67 s |
 | FLUX.3 Klein | Galaxy S25 | 512x512, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **473 s**<br>693 s |
 | FLUX.2 Klein | Galaxy S25 | 512x512, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | 523 s<br>**467 s** |
 | Wan2.2 TI2V-5B | Galaxy S25 | tiny test clip, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **47.6 s**<br>152 s |
