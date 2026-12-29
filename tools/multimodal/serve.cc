@@ -377,6 +377,9 @@ class RunnerPool {
         set_offload(entry, offload, device);
         if (const auto set = load_settings_.find(model.id); set != load_settings_.end()) entry["options"].update(set->second);
         if (!load.empty()) entry["options"].update(load);  // after `serve --set`, so the request wins
+        // A model loaded for `max_batch` requests at once is sent as many.
+        if (model.params.contains("max_batch") && entry.contains("max_inflight"))
+          slot.seats = entry["max_inflight"] = entry.at("options").value("max_batch", slot.seats);
         // MiniMax-H3 fills the free memory of its device, and takes a budget. Not operator[] on a model without options: it
         // would add "options": null, which runners refuse.
         if (const auto settings = entry.find("options"); limited_ && entry.value("backend", "") == "minimax-h3-image" &&
