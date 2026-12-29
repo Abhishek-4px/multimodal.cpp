@@ -151,6 +151,7 @@ jobs:
             runner: ubuntu-24.04
             jobs: 4
             ggml_options: -DGGML_NATIVE=OFF -DGGML_CPU_ALL_VARIANTS=ON -DGGML_BACKEND_DL=ON -DGGML_LLAMAFILE=ON
+            cohere_options: -DMM_SERVER_WITH_REAL_ESRGAN=ON
           - name: linux-arm64
             runner: ubuntu-24.04-arm
             jobs: 4
@@ -296,6 +297,11 @@ jobs:
           cp -- build/ggml-sdk/bin/libggml-cpu-*.so build/image-server-tests/bin/
           ctest --test-dir build/image-server-tests -j 4 --no-tests=error --output-on-failure \
             -R '^(image_settings|qwen_image_cpu_weights|qwen_image_prefix|flux2_klein|flux_cpu_q8|flux_fused_block|flux_conditioning|minimax_h3_weights|phase_memory)$'
+      - name: Test Real-ESRGAN on the Linux x64 CPU
+        if: matrix.name == 'linux-x64'
+        env:
+          MM_REQUIRE_REAL_ESRGAN_CPU: 1
+        run: ctest --test-dir build/cohere -R '^mm_real_esrgan_test$' --no-tests=error --output-on-failure
       - name: Compile the KittenTTS 2 engine on this ggml
         if: runner.os != 'Windows'
         run: |

@@ -24,6 +24,32 @@ SYSTEMS = {"linux-x64": "linux-x86_64", "linux-arm64": "linux-arm64", "macos-arm
 # Known gaps (issue #392): (package, model, precision), one per line. Delete your own lines when they run there; the
 # test fails until you do. Keep the blank lines: they let pull requests delete neighbouring entries without a conflict.
 GAPS = {
+    # Real-ESRGAN is not yet packaged for iPhone or Android.
+    ("android-arm64", "real-esrgan-x4plus", "f16"),
+    ("android-arm64", "real-esrgan-x4plus", "f32"),
+    ("android-arm64", "real-esrnet-x4plus", "f16"),
+    ("android-arm64", "real-esrnet-x4plus", "f32"),
+    ("android-arm64", "real-esrgan-x4plus-anime", "f16"),
+    ("android-arm64", "real-esrgan-x4plus-anime", "f32"),
+    ("android-arm64", "real-esrgan-x2plus", "f16"),
+    ("android-arm64", "real-esrgan-x2plus", "f32"),
+    ("android-arm64", "real-esr-animevideov3", "f16"),
+    ("android-arm64", "real-esr-animevideov3", "f32"),
+    ("android-arm64", "real-esr-general-x4v3", "f16"),
+    ("android-arm64", "real-esr-general-x4v3", "f32"),
+    ("ios-arm64", "real-esrgan-x4plus", "f16"),
+    ("ios-arm64", "real-esrgan-x4plus", "f32"),
+    ("ios-arm64", "real-esrnet-x4plus", "f16"),
+    ("ios-arm64", "real-esrnet-x4plus", "f32"),
+    ("ios-arm64", "real-esrgan-x4plus-anime", "f16"),
+    ("ios-arm64", "real-esrgan-x4plus-anime", "f32"),
+    ("ios-arm64", "real-esrgan-x2plus", "f16"),
+    ("ios-arm64", "real-esrgan-x2plus", "f32"),
+    ("ios-arm64", "real-esr-animevideov3", "f16"),
+    ("ios-arm64", "real-esr-animevideov3", "f32"),
+    ("ios-arm64", "real-esr-general-x4v3", "f16"),
+    ("ios-arm64", "real-esr-general-x4v3", "f32"),
+
     ("linux-x64-cpu", "ast-audioset", "q8_0"),
 
 

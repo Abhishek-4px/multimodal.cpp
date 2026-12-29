@@ -205,6 +205,7 @@ class RunnerPool {
     std::optional<std::list<std::condition_variable>::iterator> waiter;
     bool selecting = false;
     bool live = false;  // nobody knows when it ends: a WebSocket session, or a request that outlasted one in line
+    bool alone = false;  // a video to upscale: no other request goes to its runner until it ends
     Clock::time_point arrived;
     double memory_gb = 0;  // what it stands in line for
     Clock::time_point began;  // when it got that memory
@@ -232,9 +233,10 @@ class RunnerPool {
   }
 
   std::shared_ptr<Lease> admit(const Model& model, const Precision& precision, const Device& device, bool live,
-                               std::shared_ptr<Lease> lease = {}) {
+                               std::shared_ptr<Lease> lease = {}, bool alone = false) {
     if (!lease) lease = std::make_shared<Lease>(*this);
     lease->live = live;
+    lease->alone = alone;
     lease->arrived = Clock::now();
     const std::string id = model.id + ":" + precision.tag;
     std::lock_guard lock(mutex_);
@@ -248,7 +250,7 @@ class RunnerPool {
     Slot& slot = slots_[id + ' ' + precision.text_encoder + ' ' + device.name + ' ' + device.visible];
     slot.id = id;
     slot.device = device.name;
-    if (!open(slot) || !slot.waiters.empty()) {
+    if (!open(slot, alone) || !slot.waiters.empty()) {
       if (waiting_ >= queue_limit_) overloaded();
       lease->waiter = slot.waiters.emplace(slot.waiters.end());
       ++waiting_;
@@ -271,7 +273,7 @@ class RunnerPool {
     check_open();
     const bool waited = stuck || lease.waiter;
     if (lease.waiter) {
-      while (!closing_ && (!open(slot) || *lease.waiter != slot.waiters.begin()) && connected())
+      while (!closing_ && (!open(slot, lease.alone) || *lease.waiter != slot.waiters.begin()) && connected())
         (*lease.waiter)->wait_for(lock, disconnect_poll_interval);
       check_open();
       if (!connected()) throw ServeError{499, "the client disconnected", "", "client_disconnected"};
@@ -504,9 +506,12 @@ class RunnerPool {
 
  private:
   // Whether the runner can take one more request now.
-  static bool open(const Slot& slot) {
+  static bool open(const Slot& slot, bool alone) {
     return !slot.held && (!slot.busy || (slot.runner && !slot.loading && !slot.unloading &&
-                                         slot.requests.size() < size_t(slot.seats) && runner_alive(*slot.runner)));
+                                         slot.requests.size() < size_t(alone ? 1 : slot.seats) &&
+                                         std::none_of(slot.requests.begin(), slot.requests.end(),
+                                                      [](const Lease* other) { return other->alone; }) &&
+                                         runner_alive(*slot.runner)));
   }
 
   static bool idle(const Slot& slot) {
@@ -1479,13 +1484,15 @@ std::optional<std::pair<std::string, std::string>> saved_for(const httplib::Requ
     return std::pair{std::string(std::istreambuf_iterator<char>(file), {}), saved->words};
 }
 
+bool video_bytes(const std::string& encoded);
+
 ForwardRequest generic_request(const httplib::Request& request, const Model& model, const Precision& precision, bool phone) {
     const auto body = proxy_json(request);
     auto inputs = body.value("inputs", json::object());
     const auto given = body.value("params", json::object());
     if (!inputs.is_object() || !given.is_object())
         invalid_proxy_input("inputs and params must be JSON objects", "send inputs by role and params by name");
-    if (model.kind == "image" || model.kind == "video") {
+    if (model.kind == "image" || model.kind == "video" || model.kind == "upscale") {
         static constexpr std::array accepted{"model", "task", "prompt", "inputs", "params", "device", "preview"};
         for (const auto& [key, value] : body.items()) {
             const bool no_effect = value.is_null() || key == "user" || (key == "stream" && value == false) ||
@@ -1651,7 +1658,16 @@ ForwardRequest generic_request(const httplib::Request& request, const Model& mod
         if (phone) wav_upload_for_phone(form);
         return multipart_proxy(std::move(target), form);
     }
-    if (!fields.contains(text_field) || fields[text_field] == "")
+    if (model.kind == "upscale") {  // a picture or a video, and no prompt
+        if (!fields.contains("image")) invalid_proxy_input("a picture or video is required", "send inputs.image");
+        if (video_bytes(fields["image"].get_ref<const std::string&>())) {
+            fields["video"] = std::move(fields["image"]);
+            fields.erase("image");
+            fields.erase("prompt");
+            target = "/v1/videos/upscale";
+        }
+    }
+    else if (!fields.contains(text_field) || fields[text_field] == "")
         invalid_proxy_input("a prompt is required", "send a nonempty prompt or the model's main text input");
     if (model.kind == "image" && fields.contains("image")) target = "/v1/images/edits";
     if (preview) {
@@ -1667,6 +1683,15 @@ ForwardRequest generic_request(const httplib::Request& request, const Model& mod
     } catch (const json::type_error&) {
         invalid_proxy_input("invalid text input", "encode UTF-8 text as base64 or provide a text URL");
     }
+}
+
+// Whether base64 data starts as a video container does: MP4 or MOV, Matroska or WebM, AVI, FLV or GIF.
+bool video_bytes(const std::string& encoded) {
+    const auto start = httplib::detail::base64_encode("\x1a\x45\xdf");
+    if (encoded.starts_with(start) || encoded.starts_with("R0lGOD") || encoded.starts_with("RkxW")) return true;  // Matroska, GIF, FLV
+    if (encoded.size() < 16) return false;
+    if (encoded.compare(6, 4, "Z0eX") == 0) return true;  // "ftyp" at byte 4
+    return encoded.starts_with("UklGR") && encoded.compare(11, 5, "BVkkg") == 0;  // RIFF....AVI
 }
 
 // One more field in a forwarded multipart body.
@@ -1704,8 +1729,10 @@ ForwardRequest map_request(const httplib::Request& request, const Model& model, 
     const bool asr = path == "/v1/audio/transcriptions" || path == "/v1/audio/translations" ||
                      path == "/v1/audio/transcriptions/stream" || path == "/v1/realtime";
     const bool image = path == "/v1/images/generations" || path == "/v1/images/edits";
+    const bool upscale = path == "/v1/images/upscale" || path == "/v1/videos/upscale";
     if ((speech && model.kind != "speech") || (asr && model.kind != "transcription") ||
-        (image && model.kind != "image") || (!speech && !asr && !image && model.kind != "video"))
+        (image && model.kind != "image") || (upscale && model.kind != "upscale") ||
+        (!speech && !asr && !image && !upscale && model.kind != "video"))
         invalid_proxy_input("model '" + model.id + "' cannot serve this route", "see the model's route at GET /v1/models/" + model.id);
 
     if (request.method == "GET") {
@@ -3020,7 +3047,8 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
                     "invalid_request");
     }
     // A server that anyone on the network can use keeps the smaller limit, because an upload is held in memory.
-    const bool recording = local_only && (req.path == "/v1/audio/transcriptions" || req.path == "/v1/audio/translations");
+    const bool recording = local_only && (req.path == "/v1/audio/transcriptions" || req.path == "/v1/audio/translations" ||
+                                          req.path == "/v1/videos/upscale");
     const auto limit = (recording ? max_recording_mb : max_request_mb) << 20;
     if (lengths && req.get_header_value_u64("Content-Length", limit + 1) > limit) {
       return reject(413, "request body exceeds " + std::to_string(limit >> 20) + " MiB",
@@ -3312,7 +3340,8 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
     auto forward = map_request(req, *model, precision, !device.phone.empty());
     request_log.resizes_pictures = model->params.contains("output_resolution") && forward.target.starts_with("/v1/images/edits");
     if (!device.phone.empty()) encode_on_host(forward, *model, req);
-    auto lease = runners.admit(*model, precision, device, is_websocket_upgrade(req), std::move(session));
+    auto lease = runners.admit(*model, precision, device, is_websocket_upgrade(req), std::move(session),
+                               forward.target.starts_with("/v1/videos/upscale"));
     return {model, &precision, std::move(device), std::move(forward), std::move(lease)};
   };
   const auto log_from_here = [](const fs::path& log) {
@@ -3695,7 +3724,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
     });
   });
   server.Get(R"(/v1/(realtime|audio/(speech|transcriptions)/stream))", route);
-  server.Post(R"(/v1/(generate|audio/(speech|transcriptions|translations)|images/(generations|edits)|clips|videos))", route);
+  server.Post(R"(/v1/(generate|audio/(speech|transcriptions|translations)|images/(generations|edits|upscale)|clips|videos|videos/upscale))", route);
 
   interrupted.clear(std::memory_order_relaxed);
   std::signal(SIGINT, on_signal);
