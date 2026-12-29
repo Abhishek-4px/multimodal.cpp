@@ -592,9 +592,9 @@ void Model::Impl::build_encoder(int batch, int states) {
   }
   for (size_t i = 0; i < windows.size(); ++i) g.in[2 + i] = masks[i];  // load() allows at most three
 
-  // Macs with SME2: the large F32 products on the matrix unit. The conv taps (strided views) stay in ggml.
+  // Macs with SME2: the large F32 products on the matrix unit, the conv taps' strided inputs included.
   const bool matrix_unit = !gpu && mm_diar::apple_sme2();
-  const auto times = [&](ggml_tensor* w, ggml_tensor* x) { return mm::mul_mat(c, w, x, matrix_unit); };
+  const auto times = [&](ggml_tensor* w, ggml_tensor* x) { return mm::mul_mat(c, w, x, matrix_unit, true); };
   const auto flat = [&](ggml_tensor* t) { return ggml_reshape_2d(c, t, t->ne[0], ggml_nelements(t) / t->ne[0]); };
   // [channels, time, batch] -> the causal stride-two convolution of 5 taps -> [out channels, time / 2, batch].
   // A matrix product a tap over views of the padded input: im2col would first copy every window (2.5 times the input).
