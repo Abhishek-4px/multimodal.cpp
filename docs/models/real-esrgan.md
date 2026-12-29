@@ -1,6 +1,7 @@
 # Real-ESRGAN
 
-Upscales pictures and videos with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD-3-Clause). The release packages include it for x86-64 Linux (CPUs, NVIDIA and AMD GPUs), ARM64 Linux, Windows (CPUs) and macOS (Apple silicon GPUs and CPUs).
+Upscales pictures and videos with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD-3-Clause). The release packages include it for x86-64 Linux (CPUs, NVIDIA and AMD GPUs), ARM64 Linux, Windows (CPUs and NVIDIA GPUs),
+macOS (Apple silicon GPUs and CPUs), Android (CPU) and iPhone (GPU and CPU).
 
 ## Run it
 
@@ -67,3 +68,6 @@ Give a setting with `--set name=value`, or as a field of the request.
 Pictures: PNG, JPEG, WebP, BMP and TIFF. The result has the input's format; `-o` with another ending picks a different one. The release packages cannot write WebP (their FFmpeg has no WebP encoder), so give a WebP picture another ending: `-o photo_out.png`. 16-bit pictures stay 16-bit and transparency is kept in PNG and TIFF. Grey pictures stay grey in PNG; a JPEG of one has three channels.
 
 Videos: MP4, MOV, MKV, WebM, AVI, FLV, GIF and MPEG-TS. The result is MP4 with H.264 video and the input's sound. Video, WebP, BMP and TIFF need FFmpeg, which the release packages include.
+
+The iPhone upscales pictures only (`--device iphone`): it takes PNG and JPEG, and this computer's FFmpeg converts the other
+formats on the way there and back.
