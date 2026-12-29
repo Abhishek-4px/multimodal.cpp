@@ -46,7 +46,8 @@
     const post = (path, body) => fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
     await post("/v1/models/pull", {model});
     while (!(await (await fetch("/v1/models")).json()).data.find(one => one.id === model)?.pulled) await sleep(1000);
-    const speech = await post("/v1/audio/speech", {model, input: "Hello, xyzzyplugh.", voice: "Bella"});
+    // With the precision, as the page sends it.
+    const speech = await post("/v1/audio/speech", {model: model + ":f32", input: "Hello, xyzzyplugh.", voice: "Bella"});
     const sound = await speech.blob();
     say(`speech ${speech.status} ${sound.size} bytes`);
     await post("/v1/audio/speech", {model: "/home/xyzzyplugh/secret.gguf", input: "xyzzyplugh"});
