@@ -202,6 +202,21 @@ await addRefs([new File(["x"], "wide.png", {type: "image/png"})]);
 assert.deepEqual(S.values[edits.id] ?? {}, {});
 unref("image", "image", 0);
 
+// A picture made here, added to be worked from while its own seed is still set: that seed would give the picture back.
+const madeWith = seed => {
+  const data = Buffer.concat([Buffer.from("multimodal\0\0\0\0\0"), Buffer.from(JSON.stringify({model: klein.id, prompt: "a kite", settings: {seed}}))]), head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length);
+  head.write("iTXt", 4);
+  return new File([Buffer.from("\x89PNG\r\n\x1a\n", "latin1"), head, data, Buffer.alloc(4)], "made.png", {type: "image/png"});
+};
+for (const [kind, seed, left] of [["image", 7, undefined], ["image", 8, 8], ["video", 7, 7]]) {
+  const m = kind === "image" ? klein : wan;
+  Object.assign(S, {kind, values: {[m.id]: {seed}}, before: {}, [kind]: {model: m.id, refs: {}}});
+  await addRefs([madeWith(7)], "image");
+  assert.equal(S.values[m.id].seed, left, `${kind} with seed ${seed}`);
+  unref(kind, "image", 0);
+}
+
 // A page with work to do asks before it is left.
 assert.ok(!reload());
 Object.assign(S, {kind: "video", takes: [], runOn: {}});

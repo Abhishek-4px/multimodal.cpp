@@ -115,6 +115,9 @@ export async function addRefs(files, role) {
       else {
         const {width, height} = await drawn(file);
         if (!pictured(kind)) takeShape(m, width / height);
+        // A picture made here, worked from with the seed that made it, comes out almost unchanged.
+        const seed = S.values[m.id]?.seed;
+        if (kind === "image" && seed >= 0 && (await settingsIn(file).catch(() => null))?.settings?.seed === seed) delete S.values[m.id].seed;
         ref.url = URL.createObjectURL(file);
       }
       const list = at.refs[to] ??= [];

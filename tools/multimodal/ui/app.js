@@ -513,9 +513,21 @@ async function erase(gone, more) {
   S.takes = [...S.takes, ...stay].sort((a, b) => a.id - b.id);
   drawList();
 }
+// WebKit (Safari, the desktop app) loses a stored picture whose record is written back as it was read, and with it the
+// copy this tab holds. So the pictures of a result are copied into memory before its record is written again.
+const copy = async blob => new Blob([await blob.arrayBuffer()], {type: blob.type});
+async function pictures(take) {
+  if (take.thumb) take.thumb = await copy(take.thumb);
+  for (const ref of Object.values(take.refs ?? {}).flat()) ref.blob = await copy(ref.blob);
+  return {...take.thumb && {thumb: take.thumb}, ...take.refs && {refs: take.refs}};
+}
 // Another tab may have changed the result since, or deleted it, so only these fields are written.
-const amend = (take, fields) => records("readwrite", takes => {
-  takes.get(take.id).onsuccess = ({target: {result}}) => { if (result) takes.put({...result, ...fields}); else note("This result is no longer stored in the browser."); };
+let amending = Promise.resolve(); // one at a time, in the order asked for
+const amend = (take, fields) => amending = amending.then(async () => {
+  const kept = await pictures(take);
+  await records("readwrite", takes => {
+    takes.get(take.id).onsuccess = ({target: {result}}) => { if (result) takes.put({...result, ...kept, ...fields}); else note("This result is no longer stored in the browser."); };
+  });
 }).catch(() => note("The browser could not keep this change."));
 async function keep(take, sound) {
   const old = S.takes.filter(t => t.done && !t.star).slice(0, -KEEP);
@@ -1339,7 +1351,7 @@ function drawVoices() {
   swap($("#voices"), (m ? drawCopy(m) : "") + (all.length ? `<div class="head"><h2>${all.length} voices</h2>${all.length > 12 ? `<input type="search" id="voice-find" placeholder="Search voices" aria-label="Search voices">` : ""}</div><div class="cards">${all.map((x, i) => { const [name, region] = voiceName(x); return `<button type="button" data-voice="${esc(x)}" data-tone="${i % TONES}" aria-pressed="${x === value(m, "voice")}"><span><b${vietnamese(name)}>${esc(name)}</b><small>${region}</small></span>${glyph(x)}</button>`; }).join("")}</div><p class="dim" id="voice-none" hidden>No voice matches.</p>` : ""));
   drawCast();
 }
-const voiceLabel = m => S.ref ? "Your recording" : copied(m) || (value(m, "voice") ? voiceName(value(m, "voice"))[0] : refRequired(m) ? "Choose a voice" : "Voice");
+const voiceLabel = m => S.ref && refRole(m) ? "Your recording" : copied(m) || (value(m, "voice") ? voiceName(value(m, "voice"))[0] : refRequired(m) ? "Choose a voice" : "Voice");
 function drawCast() { // who will read the text
   const el = $("#cast"), m = S.manifests[S.model];
   drawLineMode(m);

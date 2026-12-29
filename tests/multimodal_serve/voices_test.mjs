@@ -48,6 +48,12 @@ const {drawCopy, useRecording, useVoices} = await import("data:text/javascript,"
 const m = S.manifests.qwen, act = name => useVoices(name, m), turn = () => new Promise(setImmediate);
 const reset = () => { saved.clear(); saved.set("Anna", {text: words, bytes: sound}); S.saved = ["Anna"]; S.values = {qwen: {voice: "Anna"}}; S.speech.problem = null; calls.length = 0; breaks = ""; };
 
+// A recording held for a model that copies voices does not name the voice of one that has its own.
+const label = new Function("S", "refRole", "copied", "value", "voiceName", "refRequired", app.match(/^const voiceLabel = .*$/m)[0] + " return voiceLabel;")(
+  {ref: {name: "me.wav"}}, m => m.copies ? "ref_audio" : undefined, () => "", () => "af_heart", () => ["Heart"], () => false);
+assert.equal(label({copies: true}), "Your recording");
+assert.equal(label({copies: false}), "Heart");
+
 // The chosen voice offers all three.
 reset();
 for (const action of ["ask-name", "export", "download"]) assert.match(drawCopy(m), new RegExp(`data-voices="${action}"`));
