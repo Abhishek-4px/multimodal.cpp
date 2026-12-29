@@ -1,0 +1,31 @@
+diff --git a/src/models/omnivoice/generator.cpp b/src/models/omnivoice/generator.cpp
+--- a/src/models/omnivoice/generator.cpp
++++ b/src/models/omnivoice/generator.cpp
+@@ -2403,23 +2403,14 @@
+                 if (fill_counts[item] <= 0 || options[item].class_temperature != 0.0F) {
+                     continue;
+                 }
+-                // Keep the candidate order of the single-request scorer, which
+-                // split the slots into per-thread blocks and listed the last
+-                // block first. The position noise below is drawn in this
+-                // order, so it decides the result for a given seed.
++                // The position noise below is drawn in candidate order, so the order must not depend on the thread
++                // count. Second half first is what two threads (the default) have always given.
+                 auto & item_candidates = candidates[item];
+                 const size_t item_slots = item_candidates.size();
+-                const unsigned item_workers = std::min<unsigned>(
+-                    desired_threads,
+-                    static_cast<unsigned>(std::max<size_t>(1, item_slots)));
+-                const size_t item_block = (item_slots + item_workers - 1) / item_workers;
+-                size_t last_block_begin = 0;
+-                for (unsigned worker = 1; worker < item_workers; ++worker) {
+-                    last_block_begin = std::min(item_slots, last_block_begin + item_block);
+-                }
++                const size_t second_half = item_slots > 1 ? (item_slots + 1) / 2 : 0;
+                 std::rotate(
+                     item_candidates.begin(),
+-                    item_candidates.begin() + static_cast<std::ptrdiff_t>(last_block_begin),
++                    item_candidates.begin() + static_cast<std::ptrdiff_t>(second_half),
+                     item_candidates.end());
+                 if (options[item].position_temperature <= 0.0F) {
+                     continue;
