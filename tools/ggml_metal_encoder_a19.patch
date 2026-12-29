@@ -3,8 +3,9 @@ caller that also sets GGML_TENSOR_FLAG_METAL_TAIL_WIDE gets the matmul-tail fusi
 (the tensor kernel reads them as it reads F16) and for the exact GELU (GELU_ERF, the same formula as its own kernel);
 without it, as for Whisper, the fusion is what ggml_metal_mul_mat_tail.patch made it: F16 weights and no erf. The
 per-SIMD-group attention kernel needs MPP's input cooperative tensors, which iOS 26.0 does not have: probe for them and
-fall back to ggml's tensor kernel without them. Apply after those two. Test: test-backend-ops -o FLASH_ATTN_EXT and
--o MUL_MAT_TAIL on the chip.
+fall back to ggml's tensor kernel without them. When Metal cannot wrap host memory, buffer_from_host_ptr returns no
+buffer (not one around no context), so a caller can copy instead. Apply after those two. Test: test-backend-ops
+-o FLASH_ATTN_EXT and -o MUL_MAT_TAIL on the chip.
 
 diff --git a/include/ggml.h b/include/ggml.h
 index c3b1693..eb9b6f6 100644
@@ -138,6 +139,20 @@ index 36db4dd..2ea24a6 100644
 +        const bool sg = (op->flags & GGML_TENSOR_FLAG_METAL_ENCODER) && props_dev->is_m6 && props_dev->has_tensor_coop && ne00 == 64 && ne20 == 64 && ne01 >= 896 &&
              op->src[0]->type == GGML_TYPE_F32 && op->src[1]->type == GGML_TYPE_F16 && op->src[2]->type == GGML_TYPE_F16 &&
              !has_sinks && !has_bias && !has_scap;
+ 
+diff --git a/src/ggml-metal/ggml-metal.cpp b/src/ggml-metal/ggml-metal.cpp
+index 8f64573..8d4f9e0 100644
+--- a/src/ggml-metal/ggml-metal.cpp
++++ b/src/ggml-metal/ggml-metal.cpp
+@@ -821,6 +821,9 @@ static ggml_backend_buffer_t ggml_backend_metal_device_buffer_mapped(ggml_backen
+     ggml_metal_device_t ctx_dev = (ggml_metal_device_t)dev->context;
+ 
+     ggml_metal_buffer_t res = ggml_metal_buffer_map(ctx_dev, ptr, size, max_tensor_size);
++    if (!res) {
++        return NULL;  // not a buffer around no context: the caller can copy the data instead
++    }
+ 
+     const ggml_metal_device_props * props_dev = ggml_metal_device_get_props(ctx_dev);
  
 diff --git a/src/ggml-metal/kernels/mul_mm_tensor.metal b/src/ggml-metal/kernels/mul_mm_tensor.metal
 index c3bd54e..40c1aa3 100644
