@@ -64,7 +64,7 @@ if [[ $backend == metal ]]; then
   # A graph the GPU could not run (out of memory) fails its own request, and the next one runs.
   git -C "$source/ggml" apply -C2 "$tool_dir/ggml_metal_report_failure.patch"
 fi
-if [[ $backend == cpu ]]; then
+if [[ $backend == cpu || $backend == android ]]; then
   # aarch64 NEON: BF16 weights x F32 activations (ggml's BF16 dot is scalar there and rounds activations to BF16);
   # bit-identical to the F32 talker's GEMVs at half the weight bytes. Compiled out on x86.
   git -C "$source/ggml" apply "$tool_dir/qwen_tts_ggml_cpu_bf16_f32.patch"

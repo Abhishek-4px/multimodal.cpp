@@ -681,7 +681,7 @@ CliOptions parse_cli(int argc, char** argv) {
     else if (!literal && (run || listen || serve) && arg == "--threads") {
       options.threads = number(next(), arg, 1, std::numeric_limits<int>::max());
     } else if (!literal && run && arg == "--in") options.inputs.push_back(assignment(next(), arg));
-    else if (!literal && (run || listen) && arg == "--set") options.params.push_back(assignment(next(), arg));
+    else if (!literal && (run || listen || serve) && arg == "--set") options.params.push_back(assignment(next(), arg));
     else if (!literal && listen && arg == "--mic") options.mic = next();
     else if (!literal && listen && arg == "--list-mics") options.list_mics = true;
     else if (!literal && (run || listen) && (arg == "--seed" || arg == "--steps" || arg == "--size" ||
@@ -1332,7 +1332,10 @@ void warn_low_memory(const Model& model, const Precision& precision, const Devic
       else alternatives.push_back(id + ":" + tag);
     }
   }
-  if (card && (model.kind == "video" || alternatives.empty())) alternatives.push_back("--offload auto");
+  if (card && (model.kind == "video" ||
+               (alternatives.empty() && offload_auto_applies(runner_config(model, precision, device.backend, "."), device)))) {
+    alternatives.push_back("--offload auto");
+  }
   std::cerr << "warning: " << id << ':' << precision.tag << " needs about " << format_memory_gb(required)
             << (card ? " and this GPU has " : " of memory and this computer has ") << format_memory_gb(have)
             << (free_memory ? " free" : "");

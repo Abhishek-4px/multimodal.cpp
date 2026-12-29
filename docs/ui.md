@@ -19,7 +19,7 @@ Pick a model and a voice, type the text and press **Generate**. With models that
 While a request is running, type the next text and choose **Queue speech**. Requests run in the order you add them. Use **Cancel** beside a waiting request to remove it, or **Stop** to end the current request.
 
 - Start two or more lines with a voice name, such as `Bella: Hello.`, to read a text with several voices. `[pause:2s]` makes a pause.
-- Models that clone voices copy a recording of one person, from a file or the microphone: press the voice button beside the model. 5 to 30 seconds works best. Save the voice to use it again.
+- Models that clone voices copy a recording of one person, from a file or the microphone: press the voice button beside the model. 5 to 30 seconds works best. Save the voice to use it again. You can rename a saved voice, or export it to a file and add that file on another computer the same way as a recording.
 - Play, download, edit, repeat or keep each result as a favourite. **Command and API request** shows how to make a result without the page. A text with several voices gives one for each voice's part, each in its own file.
 - Write at least two spoken lines and choose **Make editable lines** to make one recording. Under **Recording lines**, play, redo, edit, move or remove a line. **Stop** cancels a redo and keeps the previous recording. **Save WAV** downloads the whole recording.
 
@@ -61,6 +61,12 @@ Describe what you want and press **Run**. The page shows each step while it work
 Download and delete models, choose a precision, and see the memory and disk space they need and the device they run on.
 
 **Memory**, at the bottom of the sidebar, shows the main memory that loaded models use. Open it to unload one of them, or all that are idle. On a phone-width window, open the sidebar with the button at the top left.
+
+## KittenML Cloud
+
+With a Cloud address set (below), the model button also offers KittenML Cloud and lists models that run there instead of on your computer: **your input leaves this computer**. Paste your KittenML API key, from platform.kittenml.com, and press **Deploy**. The first week is free, then use is billed to your KittenML account per second of GPU time. The key stays in your browser, and **Remove key** deletes it. Live words while you speak, translation, speaker labels and saved voices work only on your computer.
+
+Cloud is off until it is live. To offer it, start the server with `MULTIMODAL_CLOUD_URL=https://cloud.kittenml.com`. Opening the page still sends nothing there: it is first contacted when you choose **Use KittenML Cloud** or save a key.
 
 ## Good to know
 

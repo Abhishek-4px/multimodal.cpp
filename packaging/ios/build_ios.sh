@@ -341,7 +341,7 @@ cohere-asr|kitten2)
   # Metal, the Arm CPU backend and Accelerate. The plugins link them through find_package(ggml).
   [[ -n $framework ]] || { echo "$route is a runner framework: use $0 app OUT $route" >&2; exit 2; }
   clone https://github.com/ggml-org/ggml.git 4b326040f9303c302abf1ab9703261be2286b167 "$S/cohere-ggml" nosub
-  for patch in ggml_arm_f16_f32 ggml_arm_bf16 ggml_cpu_repack ggml_cpu_attention_tiles; do
+  for patch in ggml_arm_f16_f32 ggml_arm_bf16 ggml_cpu_repack ggml_cpu_attention_tiles ggml_alloc_topology; do
     git -C "$S/cohere-ggml" apply --reverse --check "$repo/tools/$patch.patch" 2>/dev/null ||
       git -C "$S/cohere-ggml" apply "$repo/tools/$patch.patch"
   done
@@ -362,8 +362,10 @@ image)
   # Qwen Image 2.1, FLUX.3 Image Klein and MiniMax-H3-Image (server-side GGML media backends): ggml 4b32604 with Metal,
   # libpng and ICU (tokenizer) as static iOS libraries.
   clone https://github.com/ggml-org/ggml.git 4b326040f9303c302abf1ab9703261be2286b167 "$S/media-ggml" nosub
-  git -C "$S/media-ggml" apply --reverse --check "$repo/tools/ggml_arm_bf16.patch" 2>/dev/null ||
-    git -C "$S/media-ggml" apply "$repo/tools/ggml_arm_bf16.patch"
+  for patch in ggml_arm_bf16 ggml_alloc_topology; do
+    git -C "$S/media-ggml" apply --reverse --check "$repo/tools/$patch.patch" 2>/dev/null ||
+      git -C "$S/media-ggml" apply "$repo/tools/$patch.patch"
+  done
   on_demand_kernels "$S/media-ggml"
   report_failures "$S/media-ggml"
   P="$out/sdk/media"

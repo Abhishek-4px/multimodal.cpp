@@ -22,6 +22,7 @@
 #endif
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
+#include <sys/sysctl.h>
 #endif
 
 namespace mm {
@@ -415,6 +416,23 @@ std::string& cpu_platform_override() {
   return platform;
 }
 
+bool& sme2_override() {
+  static bool present = false;
+  return present;
+}
+
+// Apple's matrix unit, in M4 and later chips.
+bool has_sme2() {
+  if (!cpu_platform_override().empty()) return sme2_override();
+#if defined(__APPLE__)
+  int value = 0;
+  std::size_t size = sizeof value;
+  return sysctlbyname("hw.optional.arm.FEAT_SME2", &value, &size, nullptr, 0) == 0 && value != 0;
+#else
+  return false;
+#endif
+}
+
 // The platform of the package this CLI ships in. Phones get their own names, so a runner built for desktop Arm
 // (linux-arm64, darwin-arm64) is not offered on Android or iOS. $cpu_platform patches fall back to "other".
 const char* cpu_platform() {
@@ -444,6 +462,8 @@ void patch_cpu_platform(json& config, const json& patches) {
 #endif
   const auto* platform = cpu_platform();
   apply_patch(config, patches, patches.contains(platform) ? platform : "other");
+  // On top, for a Mac whose chip has SME2: what was measured there and does not hold without it.
+  if (std::string_view(platform) == "darwin-arm64" && has_sme2()) apply_patch(config, patches, "darwin-arm64-sme2");
 }
 
 std::optional<int> dimension(std::string_view text) {
@@ -1168,6 +1188,9 @@ std::string render_show(const Model& model) {
   return out.str();
 }
 
-void override_cpu_platform(std::string platform) { cpu_platform_override() = std::move(platform); }
+void override_cpu_platform(std::string platform, bool sme2) {
+  cpu_platform_override() = std::move(platform);
+  sme2_override() = sme2;
+}
 
 } // namespace mm

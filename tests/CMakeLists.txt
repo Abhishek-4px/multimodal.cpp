@@ -124,6 +124,8 @@ if(TARGET mm_model_cohere_asr OR TARGET kt2n_ggml)
   mm_add_test(mm_ggml_cpu_attention_test
     SOURCES ggml_cpu_attention_test.cc ../models/kitten_tts/kt2n/src/ggml/device.cc
     LIBS ggml::ggml mm_platform LABELS cpu)
+  # tools/ggml_alloc_topology.patch; on a ggml without it the test fails.
+  mm_add_test(mm_ggml_alloc_topology_test SOURCES ggml_alloc_topology_test.cc LIBS ggml::ggml LABELS cpu)
 endif()
 
 if(TARGET mm_model_cohere_asr)

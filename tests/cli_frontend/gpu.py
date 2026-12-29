@@ -312,6 +312,17 @@ esac
             env["MULTIMODAL_CATALOG_DIR"] = str(catalog)
             cpu_for_missing_precisions(root, catalog, env, check, "CUDA" if backend == "cuda" else "ROCm", binary)
         if backend == "cuda":
+            # A model whose runner has nothing to offload is not told to use --offload auto.
+            full = root / "full-catalog"
+            full.mkdir()
+            speech = json.loads((catalog / "chatterbox-turbo-clone.json").read_text())
+            for precision in speech["precisions"].values():
+                precision["memory_by_backend"]["cuda"]["memory_gb"] = 100
+            (full / "chatterbox-turbo-clone.json").write_text(json.dumps(speech))
+            env["MULTIMODAL_CATALOG_DIR"] = str(full)
+            check(["pull", "chatterbox-turbo-clone", "--device", "cuda:1"], 3, "could not download '",
+                  warning="chatterbox-turbo-clone:f32 needs about 110 GB and this GPU has 26 GB")
+            env["MULTIMODAL_CATALOG_DIR"] = str(catalog)
             # MiniMax-H3 streams by default on CUDA: its 24 GB estimate says nothing about a 16 GB card. It is converted,
             # so `pull` prints the command and downloads nothing.
             result = subprocess.run([binary, "pull", "minimax-h3-image", "--device", "cuda:0"], env=env,

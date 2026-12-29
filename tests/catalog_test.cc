@@ -506,6 +506,19 @@ int main(int argc, char** argv) {
     require(mm::render_show(kitten2).find("ggml-tts, kitten2") != std::string::npos,
             "KittenTTS 2 show should list both runners");
 
+    // Diarization takes 8 requests at once on a Mac's processor only where the chip has SME2: without it 4 live streams
+    // at once fall behind.
+    for (const auto& [platform, sme2, seats] :
+         {std::tuple{"darwin-arm64", true, 8}, std::tuple{"darwin-arm64", false, 0}, std::tuple{"ios-arm64", true, 0},
+          std::tuple{"linux-x86_64", false, 8}}) {
+      mm::override_cpu_platform(platform, sme2);
+      const auto& diar = find(catalog, "nemotron-3-diarization");
+      for (const auto& [tag, precision] : diar.precisions)
+        require(mm::runner_config(diar, precision, "cpu", ".").at("models").at(0).value("cpu_max_inflight", 0) == seats,
+                "Wrong diarization CPU seats for " + tag + " on " + platform + (sme2 ? " with SME2" : " without SME2"));
+      mm::override_cpu_platform("");
+    }
+
     // Kyutai and Mithi runners ship only in some packages. A package without one refuses the model before any
     // download: the iPhone app has neither.
     const auto cpu_here = [&](const char* platform, const char* id, const char* tag) {
@@ -551,6 +564,10 @@ int main(int argc, char** argv) {
       mm::override_cpu_platform("");
       require(mm::default_precision(find(there, "chatterbox-turbo-clone"), "cpu") == tag,
               std::string("Wrong CPU default for Turbo cloning on ") + platform);
+      // NVIDIA cloning ships in the Linux x86-64 package only, at the same F32 default as its CPU.
+      require(mm::default_precision(find(there, "chatterbox-turbo-clone"), "cuda") ==
+                  (std::string(platform) == "linux-x86_64" ? "f32" : ""),
+              std::string("Wrong NVIDIA default for Turbo cloning on ") + platform);
     }
     // The image models' BF16 needs more than a 16 GB Arm board has at 1024x1024, so Arm64 Linux defaults lower.
     for (const auto& [id, arm] : {std::pair{"z-image-turbo", "q4_k"}, std::pair{"flux-2-klein-4b", "q8_0"},
@@ -745,6 +762,12 @@ int main(int argc, char** argv) {
                 gpu_here("android-arm64") == std::vector<std::string>{"cpu"},
             "VieNeu BF16 should run on the x86-64 CPU and NVIDIA GPUs of Linux and Windows, on AMD GPUs of Linux and, "
             "on the CPU only, on Linux Arm64 and Android");
+
+    // The Linux package's CUDA libraries start at compute capability 7.5: an older card clones on the CPU.
+    for (const auto& [tag, precision] : find(catalog, "chatterbox-turbo-clone").precisions) {
+      require(precision.cuda_min_compute_capability == std::pair{7, 5},
+              "chatterbox-turbo-clone:" + tag + " lacks its CUDA floor");
+    }
 
     // Every platform-specific CUDA floor must become the effective requirement on that package.
     for (const auto* platform : {"linux-x86_64", "windows"}) {
