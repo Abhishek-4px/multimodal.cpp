@@ -311,7 +311,7 @@ def report(app, events, arrived, start, name):
     if not WINDOWS and not MAC:  # the real menu: F10 opens Help, the only menu, and Report a problem comes first
         subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "^Multimodal.cpp$", "windowactivate", "--sync"], check=True)
         time.sleep(1)
-        subprocess.run(["xdotool", "key", "--delay", "500", "F10", "Home"], check=True)
+        subprocess.run(["xdotool", "key", "--delay", "500", "F10", "Down"], check=True)
         screenshot(f"{name}-menu")
         subprocess.run(["xdotool", "key", "Return"], check=True)
     shown = wait("the report window", 60, lambda: app.said("TITLE E2E preview "))
