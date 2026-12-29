@@ -559,25 +559,6 @@ esac
         answer = call("DELETE", "/v1/models/qwen-image-2.1")
         assert answer["id"] == "qwen-image-2.1:bf16" and q8_0.exists(), answer
 
-    # With --set weights the file has its own precision, so none is picked for the card.
-    own = root / "own-weights"
-    own.mkdir()
-    whisper = json.loads((catalog / "whisper-turbo.json").read_text())
-    whisper["precisions"]["q8_0"]["fallback_on"] = ["cuda"]  # no published precision of it has this yet
-    (own / "whisper-turbo.json").write_text(json.dumps(whisper))
-    (own / "talk.wav").touch()
-    (own / "own.gguf").touch()
-    card(2000, 24576)  # holds q8_0, not the default f16
-    saved = dict(env)
-    env.update(MULTIMODAL_CATALOG_DIR=str(own), MULTIMODAL_RUNNER_DIR=str(own))  # no runner: it stops before a load
-    try:
-        for extra, picks in (([], True), (["--set", "weights=" + str(own / "own.gguf")], False)):
-            result = run("run", "whisper-turbo", str(own / "talk.wav"), *extra)
-            assert ("picked whisper-turbo:q8_0" in result.stderr) == picks, (extra, result)
-    finally:
-        env.clear()
-        env.update(saved)
-    print("PASS a given weights file keeps the default precision")
     # Cancel stops what pull started: q8_0 on this card, where DELETE names the published default.
     with socket.socket() as stalled:  # it takes the connection and never answers, so the download stays running
         stalled.bind(("127.0.0.1", 0))
@@ -593,6 +574,28 @@ esac
         card(free, total)
         result = run("pull", "qwen-image-2.1")
         assert "picked " not in result.stderr, result
+
+    # With --set weights the file has its own precision, so none is picked for the card.
+    own = root / "own-weights"
+    own.mkdir()
+    whisper = json.loads((catalog / "whisper-turbo.json").read_text())
+    whisper["precisions"]["q8_0"]["fallback_on"] = ["cuda"]  # no published precision of it has this yet
+    (own / "whisper-turbo.json").write_text(json.dumps(whisper))
+    (own / "talk.wav").touch()
+    (own / "own.gguf").touch()
+    (own / "whisper").mkdir()
+    command(own / "whisper" / "multimodal-server", "exit 1\n")  # a stand-in: no model is loaded
+    card(2000, 24576)  # holds q8_0, not the default f16
+    saved = dict(env)
+    env.update(MULTIMODAL_CATALOG_DIR=str(own), MULTIMODAL_RUNNER_DIR=str(own))
+    try:
+        for extra, picks in (([], True), (["--set", "weights=" + str(own / "own.gguf")], False)):
+            result = run("run", "whisper-turbo", str(own / "talk.wav"), *extra)
+            assert ("picked whisper-turbo:q8_0" in result.stderr) == picks, (extra, result)
+    finally:
+        env.clear()
+        env.update(saved)
+    print("PASS a given weights file keeps the default precision")
 
 
 if __name__ == "__main__":
