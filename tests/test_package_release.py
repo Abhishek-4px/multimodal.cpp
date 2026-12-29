@@ -275,6 +275,7 @@ def windows_archives(root, backend, only):
         "LICENSE", "NOTICE", "tools/multimodal/ui/OFL.txt", "models/sano/NOTICE",
         "models/sano/hip/third_party/httplib/LICENSE", "packaging/licenses/silero-vad.txt",
         "packaging/licenses/umap-learn.txt", "packaging/licenses/hdbscan.txt", "packaging/licenses/nlohmann-json.txt",
+        "packaging/licenses/pytorch.txt", "packaging/licenses/mlx.txt",
         "ffmpeg/bin/ffmpeg.exe", "ffmpeg/share/licenses/ffmpeg/COPYING",
         "espeak/libespeak-ng.dll", "espeak/espeak-ng-data/phontab", "espeak/share/licenses/espeak-ng/COPYING",
     ):
