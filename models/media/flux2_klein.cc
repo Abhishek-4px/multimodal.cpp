@@ -656,12 +656,10 @@ class Graph {
     }
     if (room_.lent && room_.budget) hold_budget(data);
     for (;;) {
-      const char* missing = allocate(data);
-      if (!missing) return;
+      const char* failed = allocate(data);
+      if (!failed) return;
       // the places of the lent blocks may be all that a graph without them needs
-      if (!room_.lent || (!(!blocks_ && room_.lent->free_places()) && !room_.lent->lend()))
-        throw std::runtime_error("FLUX.2 graph " + std::string(missing) +
-                                 " allocation failed (the image or the references are too large for this device)");
+      if (!room_.lent || (!(!blocks_ && room_.lent->free_places()) && !room_.lent->lend())) throw std::runtime_error(failed);
     }
   }
 
@@ -690,19 +688,20 @@ class Graph {
     }
   }
 
-  // What the card has no memory for, or null. A later call goes on from there.
+  // Null, or the error of what the card has no memory for. A later call goes on from there.
   const char* allocate(ggml_context* data) {
-    if (blocks_ && room_.lent && !room_.lent->reserve_places()) return "weights";
+    const char* buffers = "FLUX.2 graph buffer allocation failed (the image or the references are too large for this device)";
+    if (blocks_ && room_.lent && !room_.lent->reserve_places()) return buffers;
     if (!inputs_) inputs_.reset(ggml_backend_alloc_ctx_tensors(data, backend_));
-    if (!inputs_) return "input";
+    if (!inputs_) return buffers;
     if (!workspace_) {
       workspace_.reset(ggml_gallocr_new(ggml_backend_get_default_buffer_type(backend_)));
       if (!workspace_ || !ggml_gallocr_alloc_graph(workspace_.get(), graph_)) {
         workspace_.reset();
-        return "buffer";
+        return buffers;
       }
     }
-    return scratch_.fits(graph_) ? nullptr : "scratch";
+    return scratch_.fits(graph_) ? nullptr : "FLUX.2 graph scratch allocation failed";
   }
 
   ggml_backend* backend_;

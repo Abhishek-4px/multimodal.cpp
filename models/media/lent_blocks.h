@@ -84,7 +84,7 @@ class LentBlocks {
     while (held(on_card(), reads ? lent_ : 0) > limit_ && lend()) {}
     if (!reads) return;
     restore(0);
-    if (lent_ == 0) free_places();
+    if (lent_ < places_.size()) free_places();  // fewer lent than places: held() counts one place for each
   }
 
   // The card memory of `cards` bytes of blocks and of the places that `lent` blocks take turns in.
@@ -371,7 +371,8 @@ class LentBlocks {
   std::unique_ptr<ggml_backend, Free> copies_;
   size_t place_bytes_ = 0, lent_ = 0, turn_ = 0;
   size_t limit_ = SIZE_MAX;  // hold()
-  bool told_, divided_ = false;
+  bool told_;              // lend() keeps quiet
+  bool divided_ = false;
   bool shortage_ = false;  // lend() was called since the last trim()
 };
 
