@@ -70,7 +70,7 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 
 | Model | Device | Setup | Engine | Time to finish |
 |---|---|---|---|---|
-| Kokoro | AMD Radeon RX 7900 XTX | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **102 ms**<br>942 ms<br>333 ms |
+| Kokoro | AMD Radeon RX 7900 XTX | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **113 ms**<br>631 ms<br>367 ms |
 | Chatterbox Turbo | AMD Radeon RX 7900 XTX | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **344 ms**<br>1.56 s<br>1.36 s |
 | Qwen3-TTS Base | AMD Radeon RX 7900 XTX | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **744 ms**<br>981 ms<br>2.90 s |
 | Qwen3-TTS CustomVoice | AMD Radeon RX 7900 XTX | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **1.05 s**<br>1.43 s<br>4.89 s |
