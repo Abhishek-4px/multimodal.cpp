@@ -17,29 +17,45 @@ const db = new Map(), notes = [];
 const takes = {
   get(id) {
     const request = {};
-    queueMicrotask(() => request.onsuccess({target: {result: db.has(id) ? stored(db.get(id), blob => blob) : undefined}}));
+    queueMicrotask(() => { request.result = db.has(id) ? stored(db.get(id), blob => blob) : undefined; request.onsuccess?.({target: request}); });
     return request;
   },
   put(record) {
+    if (pictures(record).some(blob => blob.gone)) throw Error("UnknownError"); // refused, as WebKit refuses it
     const next = stored(record, fileOf);
     for (const file of pictures(db.get(record.id))) file.gone = true;
     db.set(record.id, next);
   },
 };
-const records = async (mode, work) => { work(takes); await new Promise(setImmediate); };
-const amend = new Function("records", "note", app.slice(app.indexOf("async function erase("), app.indexOf("async function keep(")) + "return amend")(records, text => notes.push(text));
+const records = async (mode, work) => { const request = work(takes); await new Promise(setImmediate); return request?.result; };
+const source = app.slice(app.indexOf("async function erase("), app.indexOf("async function keep("));
+const {amend, loadPictures} = new Function("records", "note", source + "return {amend, loadPictures}")(records, text => notes.push(text));
 
 const bytes = async blob => (await blob.arrayBuffer()).byteLength;
 db.set(1, stored({id: 1, star: false, thumb: new Blob(["thumb"], {type: "image/webp"}), refs: {image: [{name: "a.png", blob: new Blob(["reference"])}]}}, fileOf));
-const take = stored(db.get(1), blob => blob); // what a page holds after a visit
+const take = stored(db.get(1), blob => blob), other = stored(db.get(1), blob => blob); // what two tabs hold after a visit
+const again = {refs: take.refs}; // "Again" makes a result that shares them
 
-// Favourite, and not, before the first is written.
+// "Change the prompt" puts the pictures into the form; then favourite, and not, before the first is written.
+await loadPictures(take);
+const form = take.refs.image.map(ref => ({...ref}));
 amend(take, {star: true});
 await amend(take, {star: false});
+await amend(other, {star: true}); // the other tab's handles are gone by now
 assert.deepEqual(notes, []);
-assert.equal(db.get(1).star, false);
-for (const record of [take, db.get(1)]) assert.deepEqual(await Promise.all(pictures(record).map(bytes)), [5, 9]);
+assert.equal(db.get(1).star, true);
+for (const record of [take, other, db.get(1)]) assert.deepEqual(await Promise.all(pictures(record).map(bytes)), [5, 9]);
+for (const held of [form[0], again.refs.image[0]]) assert.equal(await bytes(held.blob), 9);
 assert.equal(take.thumb.type, "image/webp");
+
+// A picture that is already lost does not stop the change, or the other pictures from being kept.
+db.set(4, stored({id: 4, thumb: new Blob(["thumb"]), refs: {image: [{name: "a.png", blob: new Blob(["reference"])}]}}, fileOf));
+db.get(4).refs.image[0].blob.gone = true;
+await amend({id: 4}, {star: true});
+assert.deepEqual(notes, []);
+assert.equal(db.get(4).star, true);
+assert.deepEqual(db.get(4).refs, {});
+assert.equal(await bytes(db.get(4).thumb), 5);
 
 // A result with no pictures, and one that is gone.
 db.set(2, {id: 2, text: "old"});

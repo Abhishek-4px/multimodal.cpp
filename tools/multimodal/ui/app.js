@@ -514,21 +514,39 @@ async function erase(gone, more) {
   drawList();
 }
 // WebKit (Safari, the desktop app) loses a stored picture whose record is written back as it was read, and with it the
-// copy this tab holds. So the pictures of a result are copied into memory before its record is written again.
+// handles this tab holds to it. So a result's pictures are copied into memory before its record is written again.
 const copy = async blob => new Blob([await blob.arrayBuffer()], {type: blob.type});
+// Read from the store afresh, as another tab may have written them again. A lost one is left out: written back, it
+// would refuse the whole change.
 async function pictures(take) {
-  if (take.thumb) take.thumb = await copy(take.thumb);
-  for (const ref of Object.values(take.refs ?? {}).flat()) ref.blob = await copy(ref.blob);
-  return {...take.thumb && {thumb: take.thumb}, ...take.refs && {refs: take.refs}};
+  const stored = await records("readonly", takes => takes.get(take.id)), kept = {};
+  const read = blob => copy(blob).catch(() => null);
+  if (stored?.thumb) kept.thumb = await read(stored.thumb);
+  if (stored?.refs) kept.refs = {};
+  for (const [role, list] of Object.entries(stored?.refs ?? {})) {
+    const held = [];
+    for (const [i, ref] of list.entries()) {
+      const blob = await read(ref.blob);
+      if (!blob) continue;
+      held.push({...ref, blob});
+      if (take.refs?.[role]?.[i]) take.refs[role][i].blob = blob; // a result being made again shares these
+    }
+    if (held.length) kept.refs[role] = held;
+  }
+  Object.assign(take, kept);
+  return kept;
 }
+// One at a time, in the order asked for.
+let turn = Promise.resolve();
+const inTurn = (work, failed) => turn = turn.then(work).catch(failed);
+const loadPictures = take => inTurn(() => pictures(take), () => {});
 // Another tab may have changed the result since, or deleted it, so only these fields are written.
-let amending = Promise.resolve(); // one at a time, in the order asked for
-const amend = (take, fields) => amending = amending.then(async () => {
+const amend = (take, fields) => inTurn(async () => {
   const kept = await pictures(take);
   await records("readwrite", takes => {
     takes.get(take.id).onsuccess = ({target: {result}}) => { if (result) takes.put({...result, ...kept, ...fields}); else note("This result is no longer stored in the browser."); };
   });
-}).catch(() => note("The browser could not keep this change."));
+}, () => note("The browser could not keep this change."));
 async function keep(take, sound) {
   const old = S.takes.filter(t => t.done && !t.star).slice(0, -KEEP);
   S.takes = S.takes.filter(t => !old.includes(t));
@@ -1864,4 +1882,4 @@ route();
 setInterval(drawRequests, 2000);
 if (S.page === "models") show(S.kind);
 follow();
-export {$, $$, S, TONES, WORDLESS, amend, api, base64, choose, clock, curlJson, current, decode, discard, download, drawBox, drawDock, drawEmpty, drawPlayer, drawTake, drawTakes, drawVoices, drop, esc, eventsOf, fields, fileName, giveBack, glyph, grow, has, hush, icon, isCold, isRefText, keep, keyOf, letters, list, manifest, measure, meterOf, note, params, path, play, problem, quote, said, ready, records, refRequired, refRole, renameVoice, select, soundOf, squeeze, tagOf, tick, tool, useDevice, value, wavHeader, who};
+export {$, $$, S, TONES, WORDLESS, amend, api, base64, choose, clock, curlJson, current, decode, discard, download, drawBox, drawDock, drawEmpty, drawPlayer, drawTake, drawTakes, drawVoices, drop, esc, eventsOf, fields, fileName, giveBack, glyph, grow, has, hush, icon, isCold, isRefText, keep, keyOf, letters, list, loadPictures, manifest, measure, meterOf, note, params, path, play, problem, quote, said, ready, records, refRequired, refRole, renameVoice, select, soundOf, squeeze, tagOf, tick, tool, useDevice, value, wavHeader, who};
