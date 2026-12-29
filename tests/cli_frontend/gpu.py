@@ -373,6 +373,30 @@ def gpu_without_a_driver(root, env, check, backend, binary):
             check(["pull", "kokoro", "--device", "cpu"], 3, "could not download '")
             check(["pull", "kokoro", "--device", "cuda:0"], 2, "CUDA is not available in this package",
                   fix + ", then install the cuda package or use --device cpu")
+        if name == "AMD" or (backend == "cpu" and os.uname().machine != "x86_64") or backend not in ("cpu", "cuda"):
+            return
+        # A loaded driver whose nvidia-smi fails, or hangs, may well work: said, never refused, and no reboot advised.
+        loaded = system / "proc/driver/nvidia/version"
+        loaded.parent.mkdir(parents=True)
+        loaded.write_text("NVRM\n")
+        env["MULTIMODAL_TEST_DRIVER_WAIT_MS"] = "200"
+        for smi in ("exit 9\n", "exec sleep 5\n"):
+            command(broken / "nvidia-smi", smi)
+            check(["pull", "kokoro"], 3, "could not download '",
+                  note="nvidia-smi fails or does not answer here; run it to see why" if backend == "cuda" else
+                  "the NVIDIA GPU here is not used: nvidia-smi fails or does not answer, run it to see why "
+                  "(--device cpu hides this)")
+        # Without the driver in a container, --gpus all alone cannot help: the host has none loaded.
+        loaded.unlink()
+        command(broken / "nvidia-smi", "exit 9\n")
+        (system / ".dockerenv").touch()
+        inside = "install the NVIDIA driver on the host, then start the container with --gpus all"
+        if backend == "cuda":
+            check(["pull", "kokoro"], 2, f"the {name} GPU here has no working driver", inside + ", or use --device cpu")
+        else:
+            check(["pull", "kokoro"], 3, "could not download '",
+                  note=f"the {name} GPU here has no working driver, so the CPU is used. To use it, {inside}, then run the "
+                       "installer again (--device cpu hides this)")
     finally:
         env.clear()
         env.update(saved)

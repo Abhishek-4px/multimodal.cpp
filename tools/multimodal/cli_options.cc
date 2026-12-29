@@ -1037,31 +1037,29 @@ void note_free_memory(const Device& device) { first_memory(device); }
 std::string driver_fix(const std::string& backend) {
 #ifdef __linux__
   std::error_code error;
-  std::string flags, command;
+  std::string in_container, command;
   if (backend == "cuda") {
-    const bool loaded = fs::exists(system_path("/proc/driver/nvidia/version"), error);
-    // A computer set up without nvidia-smi still has a working driver.
-    if (!pci_gpu("0x10de") || !smi_uuids().empty() || (loaded && !on_path("nvidia-smi"))) return {};
-    flags = "--gpus all";
-    // A loaded driver that nvidia-smi cannot use was updated after the computer started.
-    command = loaded ? "sudo reboot" : "sudo apt-get update && sudo ubuntu-drivers install && sudo reboot";
+    // A loaded driver may well work while nvidia-smi fails or is slow: gpu_note() says that, and nothing is refused.
+    if (!pci_gpu("0x10de") || fs::exists(system_path("/proc/driver/nvidia/version"), error) || !smi_uuids().empty())
+      return {};
+    in_container = "install the NVIDIA driver on the host, then start the container with --gpus all";
+    command = "sudo apt-get update && sudo ubuntu-drivers install && sudo reboot";
   } else if (backend == "rocm") {
     if (!pci_gpu("0x1002")) return {};
     if (const auto kfd = system_path("/dev/kfd"); fs::exists(kfd, error)) {
       return ::access(kfd.c_str(), R_OK | W_OK) == 0 ? "" : "run: sudo usermod -aG render,video $USER, then log in again";
     }
-    flags = "--device /dev/kfd --device /dev/dri";
+    in_container = "start the container with --device /dev/kfd --device /dev/dri";
     command = "sudo apt-get install -y linux-modules-extra-$(uname -r) && sudo modprobe amdgpu";
   } else {
     return {};
   }
   if (fs::exists(system_path("/.dockerenv"), error) || fs::exists(system_path("/run/.containerenv"), error))
-    return "start the container with " + flags;
+    return in_container;
   std::ifstream release(system_path("/etc/os-release"));
   for (std::string row; std::getline(release, row);) {
     if (row == "ID=ubuntu") return "run: " + command;
   }
-  if (command == "sudo reboot") return "run: " + command;
   return backend == "cuda" ? "install the NVIDIA driver for your distribution"
                            : "install the AMD driver (https://rocm.docs.amd.com)";
 #else
@@ -1070,15 +1068,28 @@ std::string driver_fix(const std::string& backend) {
 #endif
 }
 
-std::string unused_gpu_note() {
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)
+// The driver is loaded and nvidia-smi is there, but it fails or does not answer: the GPU may well work.
+static bool smi_is_silent() {
+  std::error_code error;
+  return pci_gpu("0x10de") && fs::exists(system_path("/proc/driver/nvidia/version"), error) && on_path("nvidia-smi") &&
+         smi_uuids().empty();
+}
+#endif
+
+std::string gpu_note() {
 #if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)  // where there are GPU downloads
-  if (build_backend() != "cpu") return {};
+  const auto build = build_backend();
+  if (build == "cuda" && smi_is_silent()) return "nvidia-smi fails or does not answer here; run it to see why";
+  if (build != "cpu") return {};
   for (const std::string backend : {"cuda", "rocm"}) {
     const std::string vendor = backend == "cuda" ? "NVIDIA" : "AMD";
     if (!pci_gpu(backend == "cuda" ? "0x10de" : "0x1002")) continue;
     if (const auto fix = driver_fix(backend); !fix.empty())
       return "the " + vendor + " GPU here has no working driver, so the CPU is used. To use it, " + fix +
              ", then run the installer again";
+    if (backend == "cuda" && smi_is_silent())
+      return "the NVIDIA GPU here is not used: nvidia-smi fails or does not answer, run it to see why";
     // Only where the installer would take the GPU download: glibc 2.38, and compute capability 7.5 on NVIDIA.
     int major = 2, minor = 38;
 #if defined(__GLIBC__)

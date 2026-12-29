@@ -91,8 +91,9 @@ void note_free_memory(const Device& device);
 // What to do about an NVIDIA ("cuda") or AMD ("rocm") GPU that is in this computer and has no working driver. "" when the
 // driver works, when there is no such GPU, and off Linux.
 std::string driver_fix(const std::string& backend);
-// For the CPU package: a line saying that this computer's GPU is not used and what to run. "" when there is nothing to say.
-std::string unused_gpu_note();
+// A line about this computer's GPU: the CPU package does not use it (and what to run), or nvidia-smi fails or does not
+// answer with the driver loaded. "" when there is nothing to say.
+std::string gpu_note();
 // --device iphone: a CPU-only precision of a model that has Metal precisions has no runner in the iPhone app.
 void check_phone_precision(const Model& model, const Precision& precision, const Device& device,
                            std::string_view display_id);

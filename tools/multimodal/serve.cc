@@ -2965,7 +2965,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
   note_free_memory(select_device(args.device));
   if (args.device.empty()) {
     for (const auto& choice : device_choices()) note_free_memory(chosen_device(choice.id));
-    if (const auto unused = unused_gpu_note(); !unused.empty()) std::cerr << "note     " << unused << '\n';
+    if (const auto note = gpu_note(); !note.empty()) std::cerr << "note     " << note << '\n';
   }
   const Seconds idle_time(quantity(args.keep_alive, "--keep-alive",
       {{"", 1}, {"MS", 0.001}, {"S", 1}, {"M", 60}, {"H", 3600}}, "5m"));

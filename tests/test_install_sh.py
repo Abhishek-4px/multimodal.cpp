@@ -578,6 +578,18 @@ esac"""}
             self.assertIn("ubuntu-drivers install", result.stderr)
             self.assertNotIn("installed", result.stdout)
 
+            # The driver is loaded and only nvidia-smi fails: nothing is refused and no reboot is advised.
+            loaded = root / "system/proc/driver/nvidia/version"
+            loaded.parent.mkdir(parents=True)
+            loaded.write_text("NVRM\n")
+            for tag, package, options in (("v5", "linux-x64-cpu", ()), ("v6", "linux-x64-cuda", ("--backend", "cuda"))):
+                result = self.install(root, tag, "echo ok", package, *options, system=broken)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("nvidia-smi fails or does not answer", result.stderr)
+                self.assertNotIn("reboot", result.stderr)
+                self.assertNotIn("error:", result.stderr)
+            loaded.unlink()
+
             # A working driver, and --backend cpu: nothing to say.
             for tag, system, options in (("v3", {"ARCH": "x86_64"}, ()), ("v4", broken, ("--backend", "cpu"))):
                 package = "linux-x64-cpu" if options else "linux-x64-cuda"
