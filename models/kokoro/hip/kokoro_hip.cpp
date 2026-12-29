@@ -506,7 +506,7 @@ struct Engine {
     // 2-D tensors that no gemm takes: kernels index them as stored, and the .fc.w are read into fcw above
     auto not_linear = [](const std::string& k) {
       auto ends = [&](const char* s) { return k.size() >= strlen(s) && k.compare(k.size() - strlen(s), strlen(s), s) == 0; };
-      return k == "bert.wemb" || k == "bert.pemb" || k == "bert.temb" || k == "te.emb" || ends(".whhT_f") || ends(".whhT_b") ||
+      return k == "bert.wemb" || k == "bert.pemb" || k == "te.emb" || ends(".whhT_f") || ends(".whhT_b") ||
              ends(".pool.w") || ends(".fc.w");
     };
     for (auto& kv : W) {
