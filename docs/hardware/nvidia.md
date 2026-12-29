@@ -64,7 +64,7 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 
 | Model | Device | Setup | Engine | Time to finish |
 |---|---|---|---|---|
-| Kokoro | NVIDIA RTX 4090 | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **58.3 ms**<br>313 ms<br>94.1 ms |
+| Kokoro | NVIDIA RTX 4090 | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **68.1 ms**<br>374 ms<br>121 ms |
 | Chatterbox Turbo | NVIDIA RTX 4090 | 32-bit | Multimodal.cpp<br>PyTorch | **164 ms**<br>565 ms |
 | Chatterbox Turbo | NVIDIA Tesla T4 | 32-bit | Multimodal.cpp<br>audio.cpp | **606 ms**<br>1.68 s |
 | Qwen3-TTS Base | NVIDIA RTX 4090 | 16-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | 844 ms<br>**749 ms**<br>8.63 s |
