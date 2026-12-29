@@ -15,7 +15,7 @@ multimodal mcp
 multimodal --version
 ```
 
-Leave off `:precision` to use the selected device's default for the model. When that default does not fit the GPU's free memory, some models take a smaller precision with checked quality instead, and `pull` and `run` say which and why. A precision that you name, or a default that is already downloaded, is never changed. An existing file after the model name fills its main input role, such as an audio file for transcription or a text file for speech. Use `--in` for named inputs. The CLI checks roles, parameter names and values before it loads the model. See [`serve` options](server.md).
+Leave off `:precision` to use the selected device's default for the model. When that default does not fit the GPU's free memory, some models take a smaller precision with checked quality instead, and `pull` and `run` say which and why. A precision that you name, a default that is already downloaded, or the default with `--offload`, is never changed. An existing file after the model name fills its main input role, such as an audio file for transcription or a text file for speech. Use `--in` for named inputs. The CLI checks roles, parameter names and values before it loads the model. See [`serve` options](server.md).
 
 For speech, image and video models, `-` or `/dev/stdin` reads the text from standard input. Speech models also read piped input when no text is given.
 

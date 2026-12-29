@@ -1098,7 +1098,7 @@ std::string unused_gpu_note() {
 static const Precision* smaller_default(const Model& model, const Precision& usual, const Device& device,
                                         std::string_view display_id, std::string* why) {
   const auto& backend = device.backend;
-  if ((backend != "cuda" && backend != "rocm") || !device.phone.empty()) return nullptr;
+  if (device.keep_default || (backend != "cuda" && backend != "rocm") || !device.phone.empty()) return nullptr;
   std::vector<const Precision*> others;
   for (const auto& [tag, precision] : model.precisions) {
     const auto allowed = model.manifest.at("precisions").at(tag).value("fallback_on", std::vector<std::string>{});
@@ -1121,21 +1121,15 @@ static const Precision* smaller_default(const Model& model, const Precision& usu
     return options.value("offload", json("none")) != "none" || options.value("dit_offload", false) ||
            options.value("mapped_weights", false);
   };
-  // Free memory decides, and a downloaded precision that the card holds is not swapped because another program has
-  // the memory just now. --offload streams the default: only a smaller one that is already downloaded replaces it.
-  const auto usable = [&](const Precision& precision) {
-    if (device.keep_default) return here(precision);
-    return fits(precision, memory->free) || (fits(precision, memory->total) && here(precision));
-  };
   // The measured peak is of the heaviest request (for Qwen Image an edit); "generation_gb" is what a new picture takes.
   const auto needs = model.manifest.at("precisions").at(usual.tag).value("memory_by_backend", json::object())
                          .value(backend, json::object()).value("generation_gb", minimum_memory_gb(usual, backend));
-  if ((!device.keep_default && needs <= memory->free) || usable(usual)) return nullptr;
+  if (needs <= memory->free || fits(usual, memory->free)) return nullptr;
   std::sort(others.begin(), others.end(), [&](const Precision* a, const Precision* b) {
     return memory_gb(*a, backend) > memory_gb(*b, backend);
   });
   for (const auto* other : others) {
-    if (!usable(*other)) continue;
+    if (!fits(*other, memory->free) && !(fits(*other, memory->total) && here(*other))) continue;
     if (why) {
       // On a card this small the default only runs with its weights streamed, where the runner can.
       const bool streamed = offload_auto_applies(runner_config(model, usual, backend, "."), device);

@@ -446,6 +446,13 @@ esac
     keeps_bf16("run", "qwen-image-2.1", "a kite", "--offload", "auto", "-o", str(root / "kite.png"))
     card(10000, 24576)  # another program fills the card, and nothing is downloaded yet
     check(["pull", "qwen-image-2.1", "--device", "cuda:0"], 3, fetching, note=picked.format("10 GB"))
+    # --offload streams the default, whatever else is downloaded.
+    downloaded("q8_0")
+    for index in ("cuda:0", "cuda:1"):
+        result = subprocess.run(
+            [binary, "run", "qwen-image-2.1", "a kite", "--offload", "auto", "-o", str(root / "kite.png"), "--device", index],
+            env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+        assert result.returncode == 3 and "picked " not in result.stderr, (index, result)
     # A downloaded bf16 is never replaced by a download.
     downloaded("bf16")
     for free, total in ((10000, 24576), (15258, 16380)):

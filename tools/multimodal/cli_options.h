@@ -49,7 +49,7 @@ struct Device {
   std::string visible{};
   // Why the CPU was chosen on a computer whose GPU cannot run the model, or "".
   std::string cpu_reason{};
-  // --offload streams weights from system memory, so the default precision is kept on a small card.
+  // --offload streams weights from system memory, so the published default is taken whatever the card holds.
   bool keep_default = false;
 };
 
