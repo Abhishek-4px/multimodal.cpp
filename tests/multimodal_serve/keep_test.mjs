@@ -104,3 +104,25 @@ console.log("PASS a changed result keeps its pictures, in the store and on scree
   assert.equal(warnings.length, 2);
 }
 console.log("PASS a refused recording stays usable without blocking the next save");
+
+// A synchronous clone error on the second put must roll back the first put.
+{
+  const committed = {takes: [], sounds: []};
+  const disk = {transaction() {
+    const pending = [];
+    let aborted = false;
+    queueMicrotask(() => { if (!aborted) for (const [store, value] of pending) committed[store].push(value); });
+    return {
+      objectStore: store => ({put: value => pending.push([store, structuredClone(value)])}),
+      abort() { aborted = true; },
+    };
+  }};
+  const write = new Function("disk", app.slice(app.indexOf("async function records("),
+    app.indexOf("async function erase(")) + "return records;")(disk);
+  await assert.rejects(write("readwrite", (takes, sounds) => {
+    sounds.put(new Blob(["audio"]), 1);
+    takes.put({id: 1, callback() {}});
+  }), {name: "DataCloneError"});
+  assert.deepEqual(committed, {takes: [], sounds: []});
+}
+console.log("PASS a synchronous metadata failure leaves neither a result nor a recording");

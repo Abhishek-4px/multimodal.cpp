@@ -487,12 +487,16 @@ async function records(mode, work, signal) {
   signal?.throwIfAborted();
   if (!db) throw Error("no storage");
   return new Promise((done, fail) => {
-    const change = db.transaction(["takes", "sounds"], mode), result = work(change.objectStore("takes"), change.objectStore("sounds"));
+    const change = db.transaction(["takes", "sounds"], mode);
     const abort = () => {
       try { change.abort(); } catch (error) {
         if (error.name !== "InvalidStateError") throw error;
       }
     };
+    // A synchronous failure (e.g. uncloneable metadata) must also roll back earlier requests.
+    let result;
+    try { result = work(change.objectStore("takes"), change.objectStore("sounds")); }
+    catch (error) { abort(); throw error; }
     const detach = () => signal?.removeEventListener("abort", abort);
     signal?.addEventListener("abort", abort, {once: true});
     change.oncomplete = () => { detach(); done(result?.result); };
