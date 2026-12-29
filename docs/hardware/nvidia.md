@@ -73,9 +73,9 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | BreezeTTS 2 | NVIDIA RTX 4090 | 16-bit, BF16 cache | Multimodal.cpp<br>PyTorch | 1.37 s<br>**1.20 s** |
 | Whisper large-v3-turbo | NVIDIA RTX 4090 | 16-bit, greedy | Multimodal.cpp<br>audio.cpp<br>PyTorch | 78.5 ms<br>**75.8 ms**<br>102 ms |
 | Whisper large-v3-turbo | NVIDIA RTX 4090 | 16-bit, beam 5 | Multimodal.cpp<br>PyTorch | **97.8 ms**<br>186 ms |
-| Qwen3-ASR 0.6B | NVIDIA RTX 4090 | 16-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **130 ms**<br>221 ms<br>301 ms |
+| Qwen3-ASR 0.6B | NVIDIA RTX 4090 | 16-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **132 ms**<br>198 ms<br>197 ms |
 | Parakeet TDT 0.6B v3 | NVIDIA RTX 4090 | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **46.9 ms**<br>59.3 ms<br>93.6 ms |
-| Nemotron 3.5 ASR | NVIDIA RTX 4090 | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **46.0 ms**<br>89.0 ms<br>57.0 ms |
+| Nemotron 3.5 ASR | NVIDIA RTX 4090 | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **31.1 ms**<br>55.2 ms<br>33.3 ms |
 | Nemotron 3.5 ASR | NVIDIA RTX 4090 | 16-bit, F16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | **40.6 ms**<br>73.4 ms<br>55.0 ms |
 | Nemotron 3.5 ASR | NVIDIA RTX 4090 | 16-bit, BF16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | **37.8 ms**<br>66.3 ms<br>54.4 ms |
 | Nemotron 3.5 ASR | NVIDIA RTX 4090 | 8-bit | Multimodal.cpp<br>audio.cpp<br>NeMo-⁠Speech.cpp | **47.1 ms**<br>81.3 ms<br>181 ms |
@@ -96,7 +96,7 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | Moonshine Streaming Medium | NVIDIA RTX 4090 | 16-bit, F16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | **88.5 ms**<br>144 ms<br>921 ms |
 | Moonshine Streaming Medium | NVIDIA RTX 4090 | 16-bit, BF16 | Multimodal.cpp<br>PyTorch | **89.2 ms**<br>899 ms |
 | Moonshine Streaming Medium | NVIDIA RTX 4090 | 8-bit | Multimodal.cpp<br>audio.cpp | **87.1 ms**<br>143 ms |
-| AST AudioSet | NVIDIA RTX 4090 | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **7.7 ms**<br>13.8 ms<br>11.5 ms |
+| AST AudioSet | NVIDIA RTX 4090 | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **7.6 ms**<br>12.8 ms<br>11.0 ms |
 | AST AudioSet | NVIDIA RTX 4090 | 16-bit, F16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | **5.8 ms**<br>12.6 ms<br>7.0 ms |
 | AST AudioSet | NVIDIA RTX 4090 | 16-bit, BF16 | Multimodal.cpp<br>audio.cpp<br>PyTorch | **6.2 ms**<br>12.7 ms<br>6.9 ms |
 | AST AudioSet | NVIDIA RTX 4090 | 8-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **6.5 ms**<br>13.1 ms<br>25.5 ms |
