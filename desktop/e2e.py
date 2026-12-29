@@ -327,7 +327,7 @@ def report(app, events, arrived, start, name):
             assert f"{key}: {value if isinstance(value, str) else json.dumps(value)}" in shown, (key, value, shown)
     assert properties["description"] == "E2E: it stopped", properties
     assert properties["engine_version"] and properties["ram_gb"] > 0 and properties["device"], properties
-    assert "no model named '<path>'" in properties["last_error"], properties
+    assert properties["last_error"] == "HTTP 409 voice_exists", properties
     for private in ("xyzzyplugh", "secret", str(HOME), "/home/", "/Users/"):
         assert private not in json.dumps(sent), f"{private!r} is in the report: {sent}"
     return properties
@@ -355,6 +355,9 @@ def hooked(path):
     menu = [line.removeprefix("MENU Help: ") for line in app.lines if line.startswith("MENU Help: ")]
     assert menu[-2:] == ["Report a problem…", "Send anonymous usage statistics"], menu
     probe = wait("the microphone check", 900, lambda: app.said("TITLE E2E probe "))
+    tried = wait("the app's commands tried from the server's page", 60, lambda: app.said("TITLE E2E commands "))
+    refused = {command: f"Command {command} not allowed by ACL" for command in ("report_draft", "report_send")}
+    assert json.loads(tried.removeprefix("TITLE E2E commands ")) == refused, tried
     done = wait("the requests", 600, lambda: app.said("TITLE E2E done") or app.said("TITLE E2E error"))
     assert done == "TITLE E2E done", done
     wait("the events", 30, lambda: len(events) >= 5)

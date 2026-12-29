@@ -59,6 +59,12 @@
       stream.getTracks().forEach(track => track.stop());
     } catch (error) { found.microphone = String(error); }
     say("probe " + JSON.stringify(found));
+    // This page is the server's: the app's own commands are not for it. Neither call would send anything.
+    const commands = {};
+    for (const command of ["report_draft", "report_send"]) {
+      commands[command] = await window.__TAURI__.core.invoke(command).then(() => "allowed", String);
+    }
+    say("commands " + JSON.stringify(commands));
 
     const model = "kitten-tts-nano-0.8";
     const post = (path, body) => fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
@@ -105,8 +111,13 @@
     picker.dispatchEvent(new Event("change", {bubbles: true}));
     picker.remove();
     await transcribe();
-    // Last, an error that names a path: the report must not.
-    await post("/v1/audio/speech", {model: "/home/xyzzyplugh/secret.gguf", input: "xyzzyplugh"});
+    // Last, an error whose message names a voice, from saving one a second time: the report must not.
+    for (let time = 0; time < 2; time++) {
+      const form = new FormData();
+      form.append("name", "xyzzyplugh");
+      form.append("audio_sample", new Blob([wave]), "xyzzyplugh.wav");
+      await (await fetch("/v1/audio/voices", {method: "POST", body: form})).text();
+    }
     const link = document.createElement("a");
     link.href = URL.createObjectURL(sound);
     link.download = "multimodal-e2e.wav";
