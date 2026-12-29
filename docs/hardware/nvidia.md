@@ -170,7 +170,7 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | Wan2.2 TI2V-5B | NVIDIA RTX 4090 | 768x448, 49 frames, mixed | Multimodal.cpp<br>stable-⁠diffusion.cpp | **13.7 s**<br>22.9 s |
 | Wan2.2 TI2V-5B | NVIDIA RTX 5090 | 768x448, 49 frames, 16-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **14.2 s**<br>20.3 s |
 | Wan2.2 TI2V-5B | NVIDIA RTX 5090 | 768x448, 49 frames, mixed | Multimodal.cpp<br>stable-⁠diffusion.cpp | **10.9 s**<br>17.8 s |
-| LTX-2.5 | NVIDIA RTX 4090 | 768x448, 49 frames, 8-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **20.6 s**<br>28.0 s |
+| LTX-2.5 | NVIDIA RTX 4090 | 768x448, 49 frames, 8-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **15.3 s**<br>26.9 s |
 | LTX-2.5 | NVIDIA RTX 5090 | 768x448, 49 frames, 8-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **14.5 s**<br>22.7 s |
 | LTX-2.5 | NVIDIA RTX 3060 | 768x448, 49 frames, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **87.3 s**<br>129 s |
 | LTX-2.5 | NVIDIA RTX PRO 6000 | 768x448, 49 frames, 16-bit | Multimodal.cpp<br>PyTorch | **9.69 s**<br>11.4 s |
