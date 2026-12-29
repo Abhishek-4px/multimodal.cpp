@@ -13,7 +13,7 @@
     "macos-arm64-metal": ["-G", "Ninja", "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DGGML_METAL=ON", "-DGGML_METAL_EMBED_LIBRARY=ON", "-DGGML_BLAS=ON", "-DGGML_BLAS_VENDOR=Apple", "-DCMAKE_INSTALL_RPATH=@loader_path", "-DGGML_BACKEND_DL=ON", "-DGGML_OPENMP=OFF"],
     "macos-arm64-cpu": ["-G", "Ninja", "-DCMAKE_INSTALL_RPATH=@loader_path", "-DGGML_METAL=OFF", "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DGGML_BACKEND_DL=ON", "-DGGML_OPENMP=OFF"],
     "windows-x64-cpu": ["-G", "Ninja", "-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++", "-DGGML_OPENMP_FETCH=ON"],
-    "windows-x64-cuda": ["-G", "Visual Studio 17 2022", "-A", "x64", "-DGGML_CUDA=ON", "-DCMAKE_CUDA_ARCHITECTURES=${arch}"],
+    "windows-x64-cuda": ["-G", "Visual Studio 17 2022", "-A", "x64", "-DGGML_CUDA=ON", "-DCMAKE_CUDA_ARCHITECTURES=${arch}", "-DGGML_CUDA_GRAPHS=ON"],
     "android-arm64": ["-G", "Ninja", "-DCMAKE_TOOLCHAIN_FILE=${toolchain}", "-DCMAKE_INSTALL_RPATH=$ORIGIN", "-DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16", "-DGGML_OPENMP=ON", "-DGGML_LLAMAFILE=ON"]
   },
   "platforms": {
@@ -1326,19 +1326,18 @@
           ["git", "-C", "${downloads}/qwentts.cpp", "remote", "add", "origin", "https://github.com/ServeurpersoCom/qwentts.cpp.git"],
           ["git", "-C", "${downloads}/qwentts.cpp", "fetch", "--depth", "1", "origin", "2edb35f87b709a070b2d5379f77e5c52a1daa585"],
           ["git", "-C", "${downloads}/qwentts.cpp", "-c", "core.autocrlf=false", "checkout", "--detach", "FETCH_HEAD"],
-          ["git", "-C", "${downloads}/qwentts.cpp", "-c", "core.autocrlf=false", "submodule", "update", "--init", "--recursive", "--depth", "1"],
           ["git", "-C", "${downloads}/qwentts.cpp", "apply", "${root}/tools/qwen_tts_min_new_tokens.patch", "${root}/tools/qwen_tts_greedy_repetition.patch", "${root}/tools/qwen_tts_reference_codec_tail.patch", "${root}/tools/qwen_tts_host_text_embedding.patch", "${root}/tools/qwen_tts_kv_grow.patch", "${root}/tools/qwen_tts_release_encoders.patch", "${root}/tools/qwen_tts_kv_sets.patch", "${root}/tools/qwen_tts_codec_f32.patch"],
-          ["git", "-C", "${downloads}/qwentts.cpp/ggml", "apply", "${root}/tools/qwen_tts_ggml_cuda_trim.patch", "${root}/tools/qwen_tts_ggml_cuda_conv2d_f32.patch"],
-          ["git", "-C", "${downloads}/qwentts.cpp/ggml", "apply", "${root}/tools/ggml_cuda_report_failure.patch", "${root}/tools/ggml_cuda_report_failure_chunks.patch", "${root}/tools/ggml_cuda_report_failure_cublas.patch"],
-          ["cmake", "-S", "${downloads}/qwentts.cpp", "-B", "${build}-dep", "-G", "Visual Studio 17 2022", "-A", "x64", "-DQWEN_SHARED=ON", "-DBUILD_SHARED_LIBS=OFF", "-DGGML_NATIVE=OFF", "-DGGML_CUDA=ON", "-DCMAKE_CUDA_ARCHITECTURES=${arch}"],
+          ["git", "-C", "${downloads}/qwentts.cpp", "apply", "--ignore-whitespace", "--whitespace=nowarn", "${root}/tools/qwen_tts_shared_ggml.patch"],
+          ["cmake", "-S", "${downloads}/qwentts.cpp", "-B", "${build}-dep", "-G", "Visual Studio 17 2022", "-A", "x64", "-DQWEN_SHARED=ON", "-DBUILD_SHARED_LIBS=OFF", "-DCMAKE_PREFIX_PATH=${ggml}"],
           ["cmake", "--build", "${build}-dep", "--config", "Release", "--parallel", "${jobs}", "--target", "qwen"],
           ["cmake", "-E", "make_directory", "${sdk}/include", "${sdk}/lib", "${sdk}/bin", "${sdk}/share/licenses/qwen-native"],
           ["cmake", "-E", "copy", "${downloads}/qwentts.cpp/src/qwen.h", "${sdk}/include/qwen.h"],
           ["cmake", "-E", "copy", "${build}-dep/Release/qwen.lib", "${sdk}/lib/qwen.lib"],
           ["cmake", "-E", "copy", "${build}-dep/Release/qwen.dll", "${sdk}/bin/qwen.dll"],
-          ["cmake", "-E", "copy", "${downloads}/qwentts.cpp/LICENSE", "${sdk}/share/licenses/qwen-native/LICENSE.qwentts"],
-          ["cmake", "-E", "copy", "${downloads}/qwentts.cpp/ggml/LICENSE", "${sdk}/share/licenses/qwen-native/LICENSE.ggml"]
-        ]
+          ["cmake", "-E", "copy", "${downloads}/qwentts.cpp/LICENSE", "${sdk}/share/licenses/qwen-native/LICENSE.qwentts"]
+        ],
+        "shared_ggml": true,
+        "sdk_dirs": ["${sdk}", "${ggml}"]
       },
       "ggml-tts": {
         "models": ["omnivoice", "breeze", "drama", "kitten-tts-2-gguf"],
