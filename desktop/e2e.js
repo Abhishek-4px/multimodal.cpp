@@ -9,7 +9,8 @@
   if (location.hostname !== "127.0.0.1") { // the app's own loading page
     let shown = "";
     setInterval(() => {
-      const text = document.getElementById("status").textContent;
+      const retry = document.getElementById("retry").hidden ? "" : ", Try again";
+      const text = document.getElementById("status").textContent + retry;
       if (text !== shown) say("shows " + (shown = text));
     }, 1000);
     const look = setInterval(async () => {

@@ -106,7 +106,7 @@ def screenshot(name):
 
 class App:
     def __init__(self, path, name, env=None):
-        self.lines = []
+        self.lines, self.times = [], []
         self.started = time.time()
         self.process = subprocess.Popen([path], env={**os.environ, **(env or {})}, stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
@@ -115,10 +115,15 @@ class App:
     def read(self, log):
         with open(log, "w", encoding="utf-8") as file:
             for line in self.process.stdout:
+                self.times.append(time.time())
                 self.lines.append(line.rstrip())
                 file.write(f"{time.time() - self.started:7.1f} {line}")
                 file.flush()
                 print(f"  {log.stem} {time.time() - self.started:7.1f} {line.rstrip()}", flush=True)
+
+    def heard(self, start):
+        """When the app first said this, also after it has shown an error."""
+        return next((when for when, line in zip(self.times, self.lines) if line.startswith(start)), None)
 
     def alive(self):
         assert self.process.poll() is None, f"the app ended with {self.process.returncode}: {self.lines[-20:]}"
@@ -324,10 +329,14 @@ def hooked(path):
     # A server that stops under the app: its page must not go on talking to whoever takes the port next.
     app = App(path, "server-gone", env)
     wait("the requests", 600, lambda: app.said("TITLE E2E done"))
+    # An app that only looks now and then would be late here, if it looked when its page came and every 2 s after.
+    time.sleep((0.3 - (time.time() - app.heard("TITLE Speech"))) % 2)
     server.terminate()
     server.wait(timeout=30)
-    wait("the app saying that the engine stopped", 30,
-         lambda: any(line.startswith("failed: The engine stopped") for line in app.lines))
+    ended = time.time()
+    left = wait("the app saying that the engine stopped", 30, lambda: app.heard("failed: The engine stopped"))
+    wait("the app's own page with Try again", 30, lambda: app.heard("TITLE E2E shows Something went wrong, Try again"))
+    assert left - ended < 0.5, f"the server's page stayed for {left - ended:.1f} s after its server"
     app.quit()
     return {"probe": heard, "saved": saved, "events": sent}
 
