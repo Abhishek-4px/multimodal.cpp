@@ -29,6 +29,7 @@ Open a model for its chart and exact numbers on every device.
 | [KittenTTS 2 Mini](benchmarks/kittentts-2-mini.md) | RTX 4090 | – | Ryzen 9 7950X3D | – | – |
 | [KittenTTS 2 Nano](benchmarks/kittentts-2-nano.md) | RTX 4090 | – | Ryzen 9 7950X3D | – | – |
 | [KittenTTS 2 Pico](benchmarks/kittentts-2-pico.md) | RTX 4090 | – | Ryzen 9 7950X3D | – | – |
+| [KittenTTS Mini 0.8](benchmarks/kittentts-mini-0-8.md) | RTX 4090 | – | Ryzen 9 7950X3D | – | – |
 
 ### Transcription
 

@@ -80,6 +80,8 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | KittenTTS 2 Mini | NVIDIA RTX 4090 | 8-bit | Multimodal.cpp<br>audio.cpp | **47.0 ms**<br>225 ms |
 | KittenTTS 2 Nano | NVIDIA RTX 4090 | 32-bit | Multimodal.cpp<br>PyTorch | **20.7 ms**<br>63.4 ms |
 | KittenTTS 2 Pico | NVIDIA RTX 4090 | 32-bit | Multimodal.cpp<br>PyTorch | **17.0 ms**<br>54.8 ms |
+| KittenTTS Mini 0.8 | NVIDIA RTX 4090 | 32-bit | Multimodal.cpp<br>audio.cpp<br>ONNX Runtime | **137 ms**<br>217 ms<br>6.55 s |
+| KittenTTS Mini 0.8 | NVIDIA RTX 4090 | 8-bit | Multimodal.cpp<br>audio.cpp<br>ONNX Runtime | **191 ms**<br>222 ms<br>6.59 s |
 | Whisper large-v3-turbo | NVIDIA RTX 4090 | 16-bit, greedy | Multimodal.cpp<br>audio.cpp<br>CTranslate2<br>PyTorch | 87.3 ms<br>86.4 ms<br>111 ms<br>106 ms |
 | Whisper large-v3-turbo | NVIDIA RTX 4090 | 16-bit, beam 5 | Multimodal.cpp<br>CTranslate2<br>PyTorch | **109 ms**<br>117 ms<br>196 ms |
 | Qwen3-ASR 0.6B | NVIDIA RTX 4090 | 16-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **132 ms**<br>198 ms<br>197 ms |
