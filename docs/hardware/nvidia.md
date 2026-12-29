@@ -76,6 +76,8 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | OmniVoice | NVIDIA RTX 4090 | 8-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | 304 ms<br>**260 ms**<br>272 ms |
 | KittenTTS 2 | NVIDIA RTX 4090 | mixed (ternary) | Multimodal.cpp<br>PyTorch | **610 ms**<br>4.24 s |
 | KittenTTS 2 | NVIDIA RTX 4090 | 8-bit | Multimodal.cpp<br>audio.cpp | 2.52 s<br>2.51 s |
+| KittenTTS 2 Mini | NVIDIA RTX 4090 | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **46.7 ms**<br>230 ms<br>88.3 ms |
+| KittenTTS 2 Mini | NVIDIA RTX 4090 | 8-bit | Multimodal.cpp<br>audio.cpp | **47.0 ms**<br>225 ms |
 | Whisper large-v3-turbo | NVIDIA RTX 4090 | 16-bit, greedy | Multimodal.cpp<br>audio.cpp<br>CTranslate2<br>PyTorch | 87.3 ms<br>86.4 ms<br>111 ms<br>106 ms |
 | Whisper large-v3-turbo | NVIDIA RTX 4090 | 16-bit, beam 5 | Multimodal.cpp<br>CTranslate2<br>PyTorch | **109 ms**<br>117 ms<br>196 ms |
 | Qwen3-ASR 0.6B | NVIDIA RTX 4090 | 16-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **132 ms**<br>198 ms<br>197 ms |

@@ -70,6 +70,9 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | OmniVoice | Ryzen 7 7700X CPU | 8-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | 16.7 s<br>17.0 s<br>**5.62 s** |
 | KittenTTS 2 | Ryzen 9 7950X3D CPU | mixed (ternary) | Multimodal.cpp<br>audio.cpp<br>PyTorch | **8.55 s**<br>20.3 s<br>48.8 s |
 | KittenTTS 2 | Ryzen 9 7950X3D CPU | 8-bit | Multimodal.cpp<br>audio.cpp | **29.3 s**<br>30.4 s |
+| KittenTTS 2 Mini | Ryzen 9 7950X3D CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **678 ms**<br>3.00 s<br>2.13 s |
+| KittenTTS 2 Mini | Ryzen 9 7950X3D CPU | 8-bit | Multimodal.cpp<br>audio.cpp<br>ONNX Runtime | **680 ms**<br>2.98 s<br>2.78 s |
+| KittenTTS 2 Mini | Ryzen 9 7950X3D CPU | 4-bit | Multimodal.cpp<br>ONNX Runtime | **679 ms**<br>3.03 s |
 | Whisper large-v3-turbo | Ryzen 9 9950X CPU | 32-bit, greedy | Multimodal.cpp<br>audio.cpp<br>CTranslate2<br>PyTorch | **2.20 s**<br>3.11 s<br>2.44 s<br>2.57 s |
 | Whisper large-v3-turbo | Ryzen 9 9950X CPU | 16-bit, greedy | Multimodal.cpp<br>audio.cpp<br>PyTorch | 1.28 s<br>2.41 s<br>**1.18 s** |
 | Whisper large-v3-turbo | Ryzen 9 9950X CPU | 8-bit, greedy | Multimodal.cpp<br>audio.cpp<br>CTranslate2 | 1.95 s<br>1.91 s<br>**1.65 s** |
