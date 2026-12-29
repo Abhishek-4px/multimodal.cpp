@@ -99,7 +99,8 @@ bool in_a_container();  // Docker or Podman, on Linux
 void check_phone_precision(const Model& model, const Precision& precision, const Device& device,
                            std::string_view display_id);
 void check_architecture(const Model& model, const Precision& precision, const Device& device,
-                        std::string_view display_id);
+                        std::string_view display_id,
+                        bool running = true);  // false: only downloading, which needs no driver
 // A runner on the iPhone that ran out of memory (std::bad_alloc, a failed allocation or mapping, or iOS stopping the
 // app at its memory limit) becomes one clear error: what the model needs, what the app may use, and smaller precisions.
 std::optional<RunnerError> phone_memory_error(const RunnerError& error, const Model& model, const Precision& precision,

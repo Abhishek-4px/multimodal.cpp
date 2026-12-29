@@ -1244,10 +1244,10 @@ void check_phone_precision(const Model& model, const Precision& precision, const
 }
 
 void check_architecture(const Model& model, const Precision& precision, const Device& device,
-                        std::string_view display_id) {
+                        std::string_view display_id, bool running) {
   check_phone_precision(model, precision, device, display_id);
-  // Before a download or a load that would only fail.
-  if (const auto fix = device.phone.empty() ? driver_fix(device.backend) : std::string(); !fix.empty()) {
+  // Before a load that would only fail. A download alone needs no driver.
+  if (const auto fix = running && device.phone.empty() ? driver_fix(device.backend) : std::string(); !fix.empty()) {
     throw CliError(2, std::string("the ") + (device.backend == "cuda" ? "NVIDIA" : "AMD") + " GPU here has no working driver",
                    fix + ", or use --device cpu");
   }

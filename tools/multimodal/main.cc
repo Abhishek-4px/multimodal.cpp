@@ -566,7 +566,12 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
     return 0;
   }
 
-  check_architecture(*model, precision, device, id);
+  check_architecture(*model, precision, device, id, options.command != "pull");
+  if (options.command == "pull" && device.phone.empty()) {
+    if (const auto fix = driver_fix(device.backend); !fix.empty())
+      std::cerr << "warning: the " << (device.backend == "cuda" ? "NVIDIA" : "AMD")
+                << " GPU here has no working driver. To run the model, " << fix << '\n';
+  }
   if (show_stages && !device.cpu_reason.empty()) std::cerr << "note     " << label << " runs on the CPU: " << device.cpu_reason << '\n';
   // A `multimodal serve` on this computer keeps models loaded between commands, so `run` sends its work there.
   // --verbose shows this command's own model log, and a phone takes its model from the command that started it.

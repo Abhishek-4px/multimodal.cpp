@@ -3555,7 +3555,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
     const auto& precision = select_text_encoder(*model, listed, encoder);
     request_log.model = model->id + ":" + precision.tag;
     if (pull) {
-      check_architecture(*model, precision, device, model->id);
+      check_architecture(*model, precision, device, model->id, false);
       if (needs_conversion(*model, precision)) {
         throw ServeError{400, request_log.model + " needs conversion",
                          conversion_hint(precision, device.backend, converted_dir(home, *model, precision)),

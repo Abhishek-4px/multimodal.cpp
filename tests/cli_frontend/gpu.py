@@ -367,7 +367,10 @@ def gpu_without_a_driver(root, env, check, backend, binary):
            else "run: sudo apt-get update && sudo ubuntu-drivers install && sudo reboot")
     try:
         if backend in ("cuda", "rocm"):
-            check(["pull", "kokoro"], 2, f"the {name} GPU here has no working driver", fix + ", or use --device cpu")
+            check(["run", "kokoro", "hi"], 2, f"the {name} GPU here has no working driver", fix + ", or use --device cpu")
+            # A download needs no driver (a Docker build has none): said, not refused.
+            check(["pull", "kokoro"], 3, "could not download '",
+                  warning=f"the {name} GPU here has no working driver. To run the model, {fix}")
         elif backend == "cpu" and os.uname().machine == "x86_64":
             note = (f"the {name} GPU here has no working driver, so the CPU is used. To use it, {fix}, then run the "
                     "installer again (--device cpu hides this)")
@@ -394,7 +397,8 @@ def gpu_without_a_driver(root, env, check, backend, binary):
         (system / ".dockerenv").touch()
         inside = "install the NVIDIA driver on the host, then start the container with --gpus all"
         if backend == "cuda":
-            check(["pull", "kokoro"], 2, f"the {name} GPU here has no working driver", inside + ", or use --device cpu")
+            check(["run", "kokoro", "hi"], 2, f"the {name} GPU here has no working driver",
+                  inside + ", or use --device cpu")
         else:
             check(["pull", "kokoro"], 3, "could not download '",
                   note=f"the {name} GPU here has no working driver, so the CPU is used. To use it, {inside}, then run the "
