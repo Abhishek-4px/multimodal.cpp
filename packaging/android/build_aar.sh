@@ -32,7 +32,7 @@ if [[ ";$PACKAGED_MODELS;" == *';turbo;'* ]]; then
   fi
 fi
 if grep -qx 'MM_GPL:BOOL=ON' "$BUILD/CMakeCache.txt"; then
-  cp "$SRC/subbackends/tts08/licenses/GPL-3.0.txt" "$W/assets/multimodal/"
+  cp "$SRC/models/kitten_tts/tts08/licenses/GPL-3.0.txt" "$W/assets/multimodal/"
   cp "$SRC/models/sano/NOTICE" "$W/assets/multimodal/NOTICE.sano"
 fi
 LIB=$BUILD/lib/libmultimodal.so

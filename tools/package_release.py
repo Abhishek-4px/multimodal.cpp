@@ -11,15 +11,19 @@ import re
 import shlex
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import zipfile
 
 from check_glibc_floor import check_glibc_floor
-from check_windows_dlls import check_windows_dlls
+from check_windows_dlls import check_windows_dlls, windows_dll_references
 from iphone_tools import stage_iphone
 from package_runtime import bundle_release, link_duplicate_libraries, prepare_runtimes, sha256_stream
+from package_windows_ffmpeg import bundle_video_ffmpeg_from_bin
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -115,6 +119,9 @@ def shared_ggml_sdk(profile, cache, variables, env, log):
     patches.append(ROOT / "tools" / "ggml_arm_bf16.patch")
     if variables["backend"] == "cuda":
         patches.append(ROOT / "tools" / "ggml_cuda_q8_mmq_admission.patch")
+    if variables["backend"] in ("cuda", "rocm"):
+        # A graph the GPU could not run (out of memory) fails its own request, and the next one runs.
+        patches += [ROOT / "tools" / f"ggml_cuda_report_failure{part}.patch" for part in ("", "_chunks", "_cublas")]
     flags = [expand(flag, variables) for flag in profile]
     system_compiler = False
     if not shutil.which("g++-14", path=env.get("PATH")):
@@ -463,17 +470,61 @@ def bundle_windows_ggml(runtime, runners):
         (common / "runners.txt").write_text("\n".join(names) + "\n", encoding="ascii")
 
 
+# Windows looks in System32 before PATH, and an older Microsoft C++ runtime there crashes our programs, so each runner
+# keeps this runtime beside its executable.
+MICROSOFT_RUNTIME = ("concrt140", "msvcp140", "vcomp140", "vcruntime140")
+# Keep the C++ and VC runtime families together. The concurrency and OpenMP add-ons
+# are standalone libraries and only their referenced copies are necessary.
+OPTIONAL_MICROSOFT_RUNTIME = {"concrt140.dll", "vcomp140.dll"}
 # VieNeu's CUDA runner loads these by name, and from its own folder only.
 WINDOWS_DLLS_BESIDE_RUNNER = {"sea_g2p_rs.dll", "soxr.dll"}
+
+
+def prune_windows_runtime(runtime, runners, cuda_files):
+    """Remove unused copies of the standalone concurrency and OpenMP runtimes."""
+    savings = 0
+    references = {}
+    for name, _, backend in runners:
+        folder = runtime.parent / name
+        redist = {path.name.lower(): path for path in folder.glob("*.dll")
+                  if path.name.lower() in OPTIONAL_MICROSOFT_RUNTIME}
+        if not redist:
+            continue
+        files = [path for path in folder.rglob("*") if path.is_file() and path.suffix.lower() in (".dll", ".exe")
+                 and path not in redist.values()]
+        if backend == "cuda":
+            files.extend(cuda_files)
+        candidates = frozenset(redist)
+        needed = set()
+        # Complete dependency discovery before allowing any staged file to be removed.
+        # Every remaining CRT DLL is scanned too, including forwarded exports.
+        try:
+            while files:
+                path = files.pop()
+                key = (path, candidates)
+                if key not in references:
+                    references[key] = windows_dll_references(path, candidates)
+                added = candidates.intersection(references[key]) - needed
+                needed.update(added)
+                files.extend(redist[library] for library in added)
+        except (OSError, ValueError, StopIteration, struct.error) as error:
+            print(f"  {name:<14} retained its full Microsoft runtime ({error})", flush=True)
+            continue
+        for library in sorted(candidates - needed):
+            path = redist[library]
+            savings += path.stat().st_size
+            path.unlink()
+    return savings
 
 
 def bundle_duplicate_windows_dlls(runtime, runners):
     groups = {}
     for name, _, _ in runners:
         for dll in sorted((runtime.parent / name).glob("*.dll")):
-            if dll.name.casefold() in WINDOWS_DLLS_BESIDE_RUNNER:
+            library = dll.name.casefold()
+            if library.startswith(MICROSOFT_RUNTIME) or library in WINDOWS_DLLS_BESIDE_RUNNER:
                 continue
-            groups.setdefault((dll.name.casefold(), dll.stat().st_size), []).append(dll)
+            groups.setdefault((library, dll.stat().st_size), []).append(dll)
     manifests = {}
     group_number = 0
     for files in groups.values():
@@ -495,7 +546,15 @@ def bundle_duplicate_windows_dlls(runtime, runners):
             for dll in copies:
                 manifests.setdefault(dll.parent, []).append(target.relative_to(runtime / "dlls").as_posix())
     for directory, libraries in manifests.items():
-        (directory / "shared-dlls.txt").write_text("\n".join(sorted(libraries)) + "\n", encoding="ascii")
+        path = directory / "shared-dlls.txt"
+        existing = path.read_text(encoding="ascii").splitlines() if path.is_file() else []
+        path.write_text("\n".join(sorted(set(existing).union(libraries))) + "\n", encoding="ascii")
+
+
+def bundle_windows_shared_dlls(stage, runtime, runners):
+    # Reuse the bin copy before moving matching video runner DLLs into runtime/dlls.
+    bundle_video_ffmpeg_from_bin(stage, runners)
+    bundle_duplicate_windows_dlls(runtime, runners)
 
 
 def check_arm_baseline(library):
@@ -539,14 +598,24 @@ def check_installed(stage, runners, clean_env, log, build_dir, windows_cuda, run
     for name, recipe, backend in runners:
         server = stage / "libexec" / "multimodal" / name / ("multimodal-server.exe" if os.name == "nt" else "multimodal-server")
         runner_env = dict(clean_env)
-        paths = [runner_env["PATH"]]
-        if windows_cuda and backend == "cuda":
-            paths.insert(0, str(runtime))
-        if os.name == "nt" and recipe.get("shared_ggml"):
-            paths.insert(0, str(runtime / "ggml" / backend))
+        paths = []
+        uses_bin_dlls = False
         shared = server.parent / "shared-dlls.txt"
         if shared.is_file():
-            paths[:0] = [str((runtime / "dlls" / entry).parent) for entry in shared.read_text().splitlines()]
+            for entry in shared.read_text(encoding="ascii").splitlines():
+                if re.fullmatch(r"bin/[A-Za-z0-9_][A-Za-z0-9._+-]*(?i:\.dll)", entry):
+                    uses_bin_dlls = True
+                elif re.fullmatch(r"[1-9][0-9]*/[A-Za-z0-9_][A-Za-z0-9._+-]*(?i:\.dll)", entry):
+                    paths.append(str((runtime / "dlls" / entry).parent))
+                else:
+                    raise ValueError(f"{name} has an invalid shared DLL path: {entry}")
+        if os.name == "nt" and recipe.get("shared_ggml"):
+            paths.append(str(runtime / "ggml" / backend))
+        if windows_cuda or paths:
+            paths.append(str(runtime))
+        if uses_bin_dlls:
+            paths.append(str(stage / "bin"))
+        paths.append(runner_env["PATH"])
         runner_env["PATH"] = os.pathsep.join(paths)
         library = server.parent / "libaudiocpp.so"
         if platform.machine() == "aarch64" and library.is_file():
@@ -597,7 +666,20 @@ def split_cuda_runtime(stage, companion, paths):
 
 def archive_release(output, name, stage, windows, backend, jobs, quick=False):
     if windows:
-        return [Path(shutil.make_archive(str(output / name), "zip", stage))]
+        path = output / f"{name}.zip"
+        started = time.monotonic()
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+            for member in sorted(stage.rglob("*")):
+                archive.write(member, member.relative_to(stage).as_posix())
+            largest = sorted(
+                (entry for entry in archive.infolist() if not entry.is_dir()),
+                key=lambda entry: entry.compress_size, reverse=True,
+            )[:12]
+        print(f"  zip level 9   {path.name} took {time.monotonic() - started:.2f} s", flush=True)
+        for entry in largest:
+            print(f"    {entry.compress_size:>12,} B compressed / {entry.file_size:>12,} B {entry.filename}",
+                  flush=True)
+        return [path]
     if quick:  # for a package installed right where it was built: one archive, compressed lightly
         gzip = output / f"{name}.tar.gz"
         with tarfile.open(gzip, "w:gz", compresslevel=1) as archive:
@@ -978,8 +1060,10 @@ def package(args):
         runtime = stage / "libexec" / "multimodal" / "runtime"
         windows_cuda = os.name == "nt" and args.backend == "cuda"
         if os.name == "nt":
+            savings = prune_windows_runtime(runtime, runners, cuda_files)
+            print(f"  windows        removed {savings:,} staged bytes of unreferenced Microsoft runtime DLLs", flush=True)
             bundle_windows_ggml(runtime, runners)
-            bundle_duplicate_windows_dlls(runtime, runners)
+            bundle_windows_shared_dlls(stage, runtime, runners)
         if args.backend == "cuda":
             gpu_runners = [name for name, _, backend in runners if backend == "cuda"]
             (runtime / "cuda-runners.txt").write_text("\n".join(gpu_runners) + "\n", encoding="ascii")

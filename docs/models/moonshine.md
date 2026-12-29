@@ -1,4 +1,4 @@
-# Moonshine Streaming
+# Moonshine Streaming speech-to-text
 
 Moonshine Streaming transcribes English speech, from recordings or from live audio. It comes in three sizes: `moonshine-streaming-tiny`, `moonshine-streaming-small` and `moonshine-streaming-medium`. Bigger is more accurate and slower.
 

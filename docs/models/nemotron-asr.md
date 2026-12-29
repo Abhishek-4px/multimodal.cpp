@@ -1,4 +1,4 @@
-# Nemotron 3.5 ASR
+# Nemotron 3.5 ASR speech-to-text
 
 Nemotron 3.5 ASR transcribes speech in 40 language-locales, from recordings or from live audio as it arrives.
 

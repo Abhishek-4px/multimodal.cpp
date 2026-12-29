@@ -18,8 +18,8 @@ Open a model for its chart and exact numbers on every device.
 |---|---|---|---|---|---|
 | [Kokoro](benchmarks/kokoro.md) | RTX 4090 | RX 7900 XTX | Ryzen 5 3600 | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro, Galaxy S25 |
 | [Chatterbox Turbo](benchmarks/chatterbox-turbo.md) | RTX 4090, Tesla T4 | RX 7900 XTX | Ryzen 5 3600 | M6 Mac CPU, M6 Mac GPU | Galaxy S25, iPhone 17 Pro |
-| [Qwen3-TTS Base](benchmarks/qwen3-tts-base.md) | RTX 4090 | RX 7900 XTX | Ryzen 5 3600X, Ryzen 9 9950X | M6 Mac CPU | Galaxy S25, iPhone 17 Pro |
-| [Qwen3-TTS CustomVoice](benchmarks/qwen3-tts-customvoice.md) | RTX 4090 | RX 7900 XTX | Ryzen 9 9950X | M6 Mac CPU | – |
+| [Qwen3-TTS Base](benchmarks/qwen3-tts-base.md) | RTX 4090 | RX 7900 XTX | Ryzen 5 3600X, Ryzen 9 9950X | M6 Mac CPU, M6 Mac GPU | Galaxy S25, iPhone 17 Pro |
+| [Qwen3-TTS CustomVoice](benchmarks/qwen3-tts-customvoice.md) | RTX 4090 | RX 7900 XTX | Ryzen 9 9950X | M6 Mac CPU, M6 Mac GPU | – |
 | [BreezeTTS 2](benchmarks/breezetts-2.md) | RTX 4090 | RX 7900 XTX | EPYC 7713 | M4 Mac GPU | Galaxy S25 |
 
 ### Transcription
@@ -33,9 +33,9 @@ Open a model for its chart and exact numbers on every device.
 | [IndicConformer 600M](benchmarks/indicconformer-600m.md) | RTX 4090 | RX 7900 XTX | Ryzen 5 3600 | M6 Mac CPU, M6 Mac GPU | Galaxy S25, iPhone 17 Pro |
 | [Cohere Transcribe 2.0](benchmarks/cohere-transcribe-2-0.md) | RTX 4090 | RX 7900 XTX | Ryzen 9 7950X | M6 Mac GPU, M6 Mac CPU | Galaxy S25, iPhone 17 Pro |
 | [Cohere Transcribe 2.0 Nano](benchmarks/cohere-transcribe-2-0-nano.md) | RTX 4090 | RX 7900 XTX | Ryzen 9 7950X | M6 Mac GPU, M6 Mac CPU | Galaxy S25, iPhone 17 Pro |
-| [Moonshine Streaming Tiny](benchmarks/moonshine-streaming-tiny.md) | RTX 4090 | RX 7900 XTX | EPYC 9654 | – | iPhone 17 Pro |
-| [Moonshine Streaming Small](benchmarks/moonshine-streaming-small.md) | RTX 4090 | RX 7900 XTX | EPYC 9654 | – | iPhone 17 Pro |
-| [Moonshine Streaming Medium](benchmarks/moonshine-streaming-medium.md) | RTX 4090 | RX 7900 XTX | EPYC 9654 | – | iPhone 17 Pro |
+| [Moonshine Streaming Tiny](benchmarks/moonshine-streaming-tiny.md) | RTX 4090 | RX 7900 XTX | EPYC 9654 | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro, Galaxy S25 |
+| [Moonshine Streaming Small](benchmarks/moonshine-streaming-small.md) | RTX 4090 | RX 7900 XTX | EPYC 9654 | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro, Galaxy S25 |
+| [Moonshine Streaming Medium](benchmarks/moonshine-streaming-medium.md) | RTX 4090 | RX 7900 XTX | EPYC 9654 | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro, Galaxy S25 |
 
 ### Sound classification
 
@@ -47,13 +47,13 @@ Open a model for its chart and exact numbers on every device.
 
 | Model | NVIDIA | AMD | CPU | Mac | Phones |
 |---|---|---|---|---|---|
-| [WeSpeaker ResNet34-LM](benchmarks/wespeaker-resnet34-lm.md) | RTX 4090 | – | EPYC 9V74 | – | iPhone 17 Pro |
+| [WeSpeaker ResNet34-LM](benchmarks/wespeaker-resnet34-lm.md) | RTX 4090 | RX 7900 XTX | EPYC 9V74 | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro |
 
 ### Diarization
 
 | Model | NVIDIA | AMD | CPU | Mac | Phones |
 |---|---|---|---|---|---|
-| [Nemotron 3 Diarization](benchmarks/nemotron-3-diarization.md) | RTX 4090 | RX 7900 XT, RX 7900 XTX | Ryzen 9 7950X3D | – | iPhone 17 Pro |
+| [Nemotron 3 Diarization](benchmarks/nemotron-3-diarization.md) | RTX 4090 | RX 7900 XT, RX 7900 XTX | Ryzen 9 7950X3D | M6 Mac CPU, M6 Mac GPU | iPhone 17 Pro |
 
 ### Images
 

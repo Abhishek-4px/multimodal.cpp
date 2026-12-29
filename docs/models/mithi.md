@@ -1,8 +1,10 @@
-# Mithi V1 Flash
+# Mithi V1 Flash text-to-speech
 
 ## Run it
 
 Mithi uses a Python text frontend on desktop. On Android the frontend is native and comes with the package. On both, follow the instructions from `pull` to prepare the model pack on a computer.
+
+On Windows, first install the current [Microsoft Visual C++ x64 Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe). With an older one, preparing the pack and running Mithi fail.
 
 ```sh
 multimodal pull mithi
