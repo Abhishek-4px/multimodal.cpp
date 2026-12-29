@@ -71,6 +71,7 @@ export const where = (id, remote) => {
 // Models and precisions
 const list = kind => [...S.models.values()].filter(m => m.kind === kind);
 const has = (id, tag) => S.models.get(id).pulled_precisions?.includes(tag) ?? false;
+const needsSetup = (id, p) => !p.available || (p.needs_conversion && !has(id, p.id));
 const usable = m => m.precisions.filter(p => p.available && !p.needs_conversion);
 // The device that runs a model which the server's own choice of hardware cannot: the processor beside an old card, say.
 const otherDevice = m => m.precisions.some(p => p.available) ? undefined : m.devices[0];
@@ -1312,7 +1313,7 @@ function drawDock() {
     if (focus.id === "queue-speech") target?.scrollIntoView({block: "nearest", inline: "nearest"});
   }
   const elsewhere = otherDevice(S.models.get(m.id)), hint = elsewhere ? `Choose ${deviceName(elsewhere)} under Run on, in Settings.` : `See: multimodal show ${m.id}`;
-  const failed = S.problem ?? (remote ? null : job?.state === "failed" ? job.error : !p.available || p.needs_conversion ? {message: "This model cannot be downloaded here.", hint} : null), warn = !remote && !failed && !ready(m.id) && !active(job) && advice(S.models.get(m.id));
+  const failed = S.problem ?? (remote ? null : job?.state === "failed" ? job.error : needsSetup(m.id, p) ? {message: "This model cannot be downloaded here.", hint} : null), warn = !remote && !failed && !ready(m.id) && !active(job) && advice(S.models.get(m.id));
   const suggestion = !remote && !failed && !active(job) && modelSuggestion(S.kind);
   const alert = $("#alert"), html = failed ? problem(failed) : suggestion ? `<div class="suggestion"><p class="warn">${esc(short(S.models.get(m.id), p))}</p><button type="button" class="chip" id="suggest-try" data-suggest="${esc(suggestion.id)}">Try ${esc(suggestion.name)}</button><button type="button" class="chip" id="suggest-dismiss" data-act="suggest-dismiss" aria-label="Dismiss suggestion">Dismiss</button></div>` : warn ? `<p class="warn">${esc(warn)}</p>` : "";
   if (alert.innerHTML !== html) swap(alert, html);
