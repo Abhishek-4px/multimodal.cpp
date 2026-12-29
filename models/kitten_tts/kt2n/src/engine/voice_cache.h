@@ -44,6 +44,8 @@ struct VoiceCacheLimits {  // 0 = no limit on that dimension
   uint64_t max_bytes = 0;
   int max_pages = 0;
   uint64_t max_lm_bytes = 0;
+  int max_voice_pages = 0;  // one voice alone, where create backs less than the budget (elastic seats)
+  uint64_t max_voice_lm_bytes = 0;
 };
 
 // The GPU side of a load, implemented by the engine (and by fakes in tests).

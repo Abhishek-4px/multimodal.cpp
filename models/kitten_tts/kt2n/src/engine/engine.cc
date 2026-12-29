@@ -4279,9 +4279,13 @@ static int32_t engine_create_attempt(const kt2n_engine_config* cfg, kt2n_engine*
       if (ro.prewarm_rows <= 0) ro.prewarm_rows = std::min(20, ro.slots);
       ro.slots = std::min(64, burst + 4);
       ro.max_rows = ro.slots;
+      // One voice still has to fit what create backs, or it would be taken and then fail until the seats grow.
+      cache_lim.max_voice_pages = std::min(cache_base_pages, cache_lim.max_pages);
+      cache_lim.max_voice_lm_bytes = cache_base_lm;
       // The seats' slot state and the pool's 2 MiB pieces cost about 100 MiB. S_urgent's workspace sized to the calls it
-      // can get (the low-memory profile's bound) gives back more, so a model that fits beside one seat still fits.
-      ro.urgent_ws_prompt_tokens = std::max(250, max_prompt);
+      // can get (prompts up to the longest voice that fits) gives back more, so a model that fits beside one seat still
+      // fits.
+      ro.urgent_ws_prompt_tokens = (cache_lim.max_voice_pages - 1) * kt2n::render::kPageTokens;
       ro.urgent_ws_long_rows = true;
     }
 #if KT2N_ENGINE_WITH_L7

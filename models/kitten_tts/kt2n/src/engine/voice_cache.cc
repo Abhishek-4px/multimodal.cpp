@@ -36,6 +36,8 @@ bool VoiceCache::fits_alone(const VoiceCost& c) const {
   if (lim_.max_bytes && c.total() > lim_.max_bytes) return false;
   if (lim_.max_pages && c.pages > lim_.max_pages) return false;
   if (lim_.max_lm_bytes && c.lm_bytes > lim_.max_lm_bytes) return false;
+  if (lim_.max_voice_pages && c.pages > lim_.max_voice_pages) return false;
+  if (lim_.max_voice_lm_bytes && c.lm_bytes > lim_.max_voice_lm_bytes) return false;
   return true;
 }
 

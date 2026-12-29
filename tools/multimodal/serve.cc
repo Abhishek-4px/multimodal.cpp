@@ -192,6 +192,7 @@ class RunnerPool {
     bool phone = false;
     std::string shared_on;  // the device whose memory it shares; empty for a phone, which holds one runner
     bool shared = false;  // whether the runner was told to keep to its estimate
+    int telling = 0;      // /v1/device calls to the runner that it has not answered
   };
 
  public:
@@ -323,6 +324,12 @@ class RunnerPool {
       slot.shared_on = device.phone.empty() ? device.name : "";
       slot.shared = false;
       tell_shared(lock);
+      // Another load may have told a runner on this device just before: it gives memory back until it answers.
+      changed_.wait(lock, [&] {
+        return std::none_of(slots_.begin(), slots_.end(), [&](const auto& entry) {
+          return entry.second.telling && entry.second.shared_on == slot.shared_on;
+        });
+      });
       lock.unlock();
       try {
         const auto dir = options_.home / "runners";
@@ -522,15 +529,18 @@ class RunnerPool {
             return &entry.second != &slot && entry.second.shared_on == slot.shared_on && entry.second.memory_gb > 0;
           }));
       if (closing_ || !slot.runner || slot.shared == shared) continue;
-      // shortcut: the runner counts as told before it answers, and is not told again when it does not. A model that loads at
-      // that moment may find the memory still taken, and then its load is tried once more. Wait here if that is not enough.
+      // shortcut: a runner that does not answer counts as told and is not told again. A model then loads beside what it
+      // still holds, and that load is tried once more.
       slot.shared = shared;
       httplib::Client runner("127.0.0.1", slot.runner->port);
       runner.set_connection_timeout(1s);
       runner.set_read_timeout(65s);  // a busy speech runner first finishes the requests it has started
+      ++slot.telling;
       lock.unlock();
       runner.Post("/v1/device", json({{"shared", shared}}).dump(), "application/json");
       lock.lock();
+      --slot.telling;
+      wake();
     }
   }
 
