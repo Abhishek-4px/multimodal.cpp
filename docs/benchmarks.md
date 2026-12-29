@@ -23,6 +23,7 @@ Open a model for its chart and exact numbers on every device.
 | [BreezeTTS 2](benchmarks/breezetts-2.md) | RTX 4090 | RX 7900 XTX | EPYC 7713 | M4 Mac GPU | Galaxy S25 |
 | [Sano](benchmarks/sano.md) | – | RX 7900 XTX | Ryzen 7 7700X | – | – |
 | [VieNeu V3 Turbo](benchmarks/vieneu-v3-turbo.md) | RTX 4090 | RX 7900 XTX | Ryzen 7 7700X | – | – |
+| [Drama3 Small](benchmarks/drama3-small.md) | RTX 4090 | RX 7900 XTX | Ryzen 7 7700X | – | – |
 
 ### Transcription
 
