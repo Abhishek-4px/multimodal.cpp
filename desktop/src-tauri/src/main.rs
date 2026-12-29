@@ -93,21 +93,26 @@ fn prepare(shared: &Shared, folder: &std::path::Path, reinstall: bool) -> Result
     Ok((port, installed))
 }
 
+/// The app's own page, as Tauri serves it. The window cannot be asked: before that page has loaded it says about:blank.
+const OWN_PAGE: &str = if cfg!(windows) { "http://tauri.localhost/" } else { "tauri://localhost/" };
+
 /// Shows the server's page for as long as its server runs, and reports what the person does there. Returns why it
 /// stopped.
 fn show(window: &WebviewWindow, port: u16, tracker: &track::Tracker) -> String {
     let base = format!("http://127.0.0.1:{port}");
-    let shown = window.url().and_then(|loading| {
-        window.navigate(tauri::Url::parse(&base).expect("a loopback address"))?;
-        Ok(loading)
+    if let Err(error) = window.navigate(tauri::Url::parse(&base).expect("a loopback address")) {
+        return error.to_string();
+    }
+    // Beside the loop below, so that the page is left at once: whoever takes the port next must not get what is typed.
+    let (gone, stopped) = mpsc::channel();
+    let page = window.clone();
+    std::thread::spawn(move || {
+        engine::until_gone(port);
+        let _ = page.navigate(tauri::Url::parse(OWN_PAGE).expect("an address"));
+        let _ = gone.send(());
     });
-    let loading = match shown {
-        Ok(loading) => loading,
-        Err(error) => return error.to_string(),
-    };
     let (send, made) = mpsc::channel::<String>();
-    while engine::ours(port) {
-        std::thread::sleep(Duration::from_secs(2));
+    while stopped.recv_timeout(Duration::from_secs(2)) == Err(mpsc::RecvTimeoutError::Timeout) {
         made.try_iter().for_each(|reply| track::report(&base, &reply, tracker));
         if track::token().is_some() {
             let send = send.clone();
@@ -116,8 +121,6 @@ fn show(window: &WebviewWindow, port: u16, tracker: &track::Tracker) -> String {
             });
         }
     }
-    // Whoever takes the port next must not get what is typed in the page.
-    let _ = window.navigate(loading);
     "The engine stopped.".to_string()
 }
 

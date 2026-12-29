@@ -288,9 +288,8 @@ fn serves_page(port: u16) -> bool {
     get(port, "/").is_some_and(|page| page.contains("<title>Multimodal.cpp"))
 }
 
-/// Whether the server on this port is this user's own. Each `multimodal serve` holds a lock in its user's folder for
-/// as long as it has the port. Anyone else on the computer can serve a page that looks the same.
-pub fn ours(port: u16) -> bool {
+/// The lock each `multimodal serve` holds in its user's folder for as long as it has the port.
+fn lock_path(port: u16) -> Option<PathBuf> {
     // `multimodal_home()` in tools/multimodal/download.cc.
     let home = var("MULTIMODAL_HOME").or_else(|| {
         if cfg!(windows) {
@@ -299,7 +298,20 @@ pub fn ours(port: u16) -> bool {
             var("HOME").map(|folder| folder.join(".cache/multimodal"))
         }
     });
-    home.is_some_and(|home| held(&home.join(format!("serve/{port}.lock"))))
+    home.map(|home| home.join(format!("serve/{port}.lock")))
+}
+
+/// Whether the server on this port is this user's own. Anyone else on the computer can serve a page that looks the same.
+pub fn ours(port: u16) -> bool {
+    lock_path(port).is_some_and(|lock| held(&lock))
+}
+
+/// Returns when the server on this port ends, however it ends: the system then drops its lock.
+/// shortcut: a server stopped gently closes its port a moment before that; closing the gap needs a proof from the engine.
+pub fn until_gone(port: u16) {
+    if let Some(Ok(lock)) = lock_path(port).map(fs::File::open) {
+        let _ = lock.lock_shared();
+    }
 }
 
 fn held(lock: &Path) -> bool {
