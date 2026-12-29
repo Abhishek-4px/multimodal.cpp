@@ -397,13 +397,13 @@ else
     tmp=$(mktemp -d "$build_dir/install.XXXXXX") ||
         die "could not write to $build_dir" 'set MULTIMODAL_BUILD_DIR to a writable directory' 3
 fi
-installed=
+installed= unpacking=
 # $tmp/stop ends an unpack that still waits for its download, and emptying the downloads ends one that has them all.
 # Nothing is removed while it may be writing, and a second Ctrl-C does not cut that short. The wait names the job:
-# bash can loop for ever on a bare wait after a signal.
+# bash can loop for ever on a bare wait after a signal, and macOS's bash rejects ${!-} under set -u.
 trap 'trap "" HUP INT TERM; : >"$tmp/stop"
     for file in "$tmp"/*.tar.*; do [ ! -f "$file" ] || : >"$file"; done
-    [ -z "${!-}" ] || wait "$!" 2>/dev/null || :
+    [ -z "$unpacking" ] || wait "$unpacking" 2>/dev/null || :
     rm -rf "$tmp"; if [ -n "$installed" ]; then rm -rf "$installed"; fi' 0
 trap 'exit 129' HUP
 trap 'exit 130' INT
