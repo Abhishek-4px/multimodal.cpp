@@ -2965,6 +2965,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
   note_free_memory(select_device(args.device));
   if (args.device.empty()) {
     for (const auto& choice : device_choices()) note_free_memory(chosen_device(choice.id));
+    if (const auto unused = unused_gpu_note(); !unused.empty()) std::cerr << "note     " << unused << '\n';
   }
   const Seconds idle_time(quantity(args.keep_alive, "--keep-alive",
       {{"", 1}, {"MS", 0.001}, {"S", 1}, {"M", 60}, {"H", 3600}}, "5m"));
@@ -3314,7 +3315,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
     const auto& precision = select_text_encoder(*model, select_precision(*model, tag, device), encoder);
     check_phone_precision(*model, precision, device, model->id);
     // A runner this CPU cannot run is refused with that reason, not as a model to pull.
-    if (!asked.empty() || !cpu_can_run(precision.runner, device.backend))
+    if (!asked.empty() || !cpu_can_run(precision.runner, device.backend) || !driver_fix(device.backend).empty())
       check_architecture(*model, precision, device, model->id);
     request_log.model = model->id + ":" + precision.tag;
     auto forward = map_request(req, *model, precision, !device.phone.empty());

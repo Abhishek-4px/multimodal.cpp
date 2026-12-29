@@ -201,6 +201,7 @@ esac
             no_proxy="127.0.0.1,localhost",
             PATH=str(root) + os.pathsep + os.environ.get("PATH", ""),
             LD_LIBRARY_PATH=str(hip.parent),
+            MULTIMODAL_SYSTEM_ROOT=str(root / "system"),  # an empty one: this computer's own GPUs are not looked at
         )
         env.pop("HF_TOKEN", None)
 
@@ -336,8 +337,42 @@ esac
             )
 
         # Last: these download, or stand in another nvidia-smi.
+        if sys.platform == "linux":
+            gpu_without_a_driver(root, env, check, backend, binary)
         if backend == "cuda":
             default_precision_fits_the_card(root, catalog, env, check, binary)
+
+
+def gpu_without_a_driver(root, env, check, backend, binary):
+    """A GPU on the PCI bus whose driver does not work is named, with the command, before anything is downloaded."""
+    system = root / "no-driver"
+    device = system / "sys/bus/pci/devices/0000:01:00.0"
+    device.mkdir(parents=True)
+    vendor, name = ("0x1002", "AMD") if backend == "rocm" else ("0x10de", "NVIDIA")
+    (device / "vendor").write_text(vendor + "\n")
+    (device / "class").write_text("0x030000\n")
+    (system / "etc").mkdir()
+    (system / "etc/os-release").write_text("ID=ubuntu\n")
+    broken = root / "no-driver-path"
+    broken.mkdir()
+    command(broken / "nvidia-smi", "exit 9\n")
+    saved = dict(env)
+    env.update(MULTIMODAL_SYSTEM_ROOT=str(system), PATH=str(broken) + os.pathsep + env["PATH"])
+    fix = ("run: sudo apt-get install -y linux-modules-extra-$(uname -r) && sudo modprobe amdgpu" if name == "AMD"
+           else "run: sudo apt-get update && sudo ubuntu-drivers install && sudo reboot")
+    try:
+        if backend in ("cuda", "rocm"):
+            check(["pull", "kokoro"], 2, f"the {name} GPU here has no working driver", fix + ", or use --device cpu")
+        elif backend == "cpu" and os.uname().machine == "x86_64":
+            note = (f"the {name} GPU here has no working driver, so the CPU is used. To use it, {fix}, then run the "
+                    "installer again (--device cpu hides this)")
+            check(["pull", "kokoro"], 3, "could not download '", note=note)
+            check(["pull", "kokoro", "--device", "cpu"], 3, "could not download '")
+            check(["pull", "kokoro", "--device", "cuda:0"], 2, "CUDA is not available in this package",
+                  fix + ", then install the cuda package or use --device cpu")
+    finally:
+        env.clear()
+        env.update(saved)
 
 
 def default_precision_fits_the_card(root, catalog, env, check, binary):

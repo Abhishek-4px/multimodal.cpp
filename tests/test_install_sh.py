@@ -19,7 +19,7 @@ STUBS = {
     "gh": "exit 1",
     "uname": 'case "$1" in -m) echo "${ARCH:-aarch64}" ;; -o) echo GNU/Linux ;; *) echo "${SYSTEM:-Linux}" ;; esac',
     "getconf": 'echo "glibc ${GLIBC:-2.39}"',
-    "nvidia-smi": 'case "$*" in *compute_cap*) echo "${CAPS:-8.6}" ;; *) echo "GPU 0: stand-in" ;; esac',
+    "nvidia-smi": '[ -z "${NO_DRIVER:-}" ] || exit 9; case "$*" in *compute_cap*) echo "${CAPS:-8.6}" ;; *) echo "GPU 0: stand-in" ;; esac',
     "curl": """
 for arg; do
     if [ "${previous:-}" = -o ]; then out=$arg; fi
@@ -94,7 +94,8 @@ class InstallTest(unittest.TestCase):
         (releases / "releases.json").write_text(json.dumps(
             [{"tag_name": tag, "draft": False, "published_at": "2026-01-01T00:00:00Z", "assets": assets}]))
         env = {"HOME": str(root), "MULTIMODAL_PREFIX": str(root / "prefix"), "RELEASES": str(releases),
-               "PATH": f"{root / 'stubs'}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(root), **(system or {})}
+               "PATH": f"{root / 'stubs'}{os.pathsep}{os.environ['PATH']}", "TMPDIR": str(root),
+               "MULTIMODAL_SYSTEM_ROOT": str(root / "system"), **(system or {})}
         return subprocess.run(["sh", str(INSTALLER), *options], env=env, capture_output=True, text=True, timeout=60)
 
     def test_prebuilt_stage_ignores_inherited_source_label(self):
@@ -553,6 +554,36 @@ esac"""}
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("error: the cuda package needs glibc 2.38", result.stderr)
             self.assertNotIn("installed", result.stdout)
+
+    @unittest.skipUnless("avx2" in (Path("/proc/cpuinfo").read_text() if Path("/proc/cpuinfo").exists() else ""),
+                         "the x86-64 branch reads the real CPU flags")
+    def test_gpu_without_a_working_driver_is_named_with_the_command(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            device = root / "system/sys/bus/pci/devices/0000:01:00.0"
+            device.mkdir(parents=True)
+            (device / "vendor").write_text("0x10de\n")
+            (device / "class").write_text("0x030000\n")
+            (root / "system/etc").mkdir()
+            (root / "system/etc/os-release").write_text("ID=ubuntu\n")
+            broken = {"ARCH": "x86_64", "NO_DRIVER": "1"}
+            result = self.install(root, "v1", "echo v1", "linux-x64-cpu", system=broken)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("the NVIDIA GPU here has no working driver. To use it, run: sudo apt-get update && "
+                          "sudo ubuntu-drivers install && sudo reboot", result.stderr)
+
+            result = self.install(root, "v2", "echo v2", "linux-x64-cuda", "--backend", "cuda", system=broken)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("error: the NVIDIA GPU here has no working driver", result.stderr)
+            self.assertIn("ubuntu-drivers install", result.stderr)
+            self.assertNotIn("installed", result.stdout)
+
+            # A working driver, and --backend cpu: nothing to say.
+            for tag, system, options in (("v3", {"ARCH": "x86_64"}, ()), ("v4", broken, ("--backend", "cpu"))):
+                package = "linux-x64-cpu" if options else "linux-x64-cuda"
+                result = self.install(root, tag, "echo ok", package, *options, system=system)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("working driver", result.stderr)
 
 
 if __name__ == "__main__":

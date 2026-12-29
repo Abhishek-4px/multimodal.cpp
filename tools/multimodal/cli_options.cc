@@ -46,6 +46,9 @@ extern char** environ;
 
 #ifdef __linux__
 #include <dlfcn.h>
+#if defined(__GLIBC__)
+#include <gnu/libc-version.h>
+#endif
 #if defined(MM_HAVE_HIP_HEADERS)
 #define __HIP_PLATFORM_AMD__ 1
 #include <hip/hip_runtime_api.h>
@@ -615,6 +618,36 @@ std::uint64_t total_ram() {
 #endif
 }
 
+#ifdef __linux__
+// The computer's /sys, /dev and /etc, as install.sh reads them: MULTIMODAL_SYSTEM_ROOT stands in for / in the tests.
+fs::path system_path(const char* path) {
+  const char* root = std::getenv("MULTIMODAL_SYSTEM_ROOT");
+  return fs::path(std::string(root ? root : "") + path);
+}
+
+// Whether a GPU of this PCI vendor is in the computer, with or without a driver (AMD's Instinct cards are class 0x12).
+bool pci_gpu(std::string_view vendor) {
+  std::error_code error;
+  for (const auto& device : fs::directory_iterator(system_path("/sys/bus/pci/devices"), error)) {
+    std::string made_by, kind;
+    std::ifstream(device.path() / "vendor") >> made_by;
+    std::ifstream(device.path() / "class") >> kind;
+    if (made_by == vendor && (kind.starts_with("0x03") || (vendor == "0x1002" && kind.starts_with("0x12")))) return true;
+  }
+  return false;
+}
+
+bool on_path(const char* program) {
+  const char* path = std::getenv("PATH");
+  std::istringstream folders(path ? path : "");
+  std::error_code error;
+  for (std::string folder; std::getline(folders, folder, ':');) {
+    if (fs::exists(fs::path(folder) / program, error)) return true;
+  }
+  return false;
+}
+#endif
+
 // What runs the models: the graphics card, or the processor. Falls back to the backend's name.
 std::string hardware_name(const Device& device) {
   std::string name;
@@ -802,9 +835,10 @@ Device select_device(const std::string& requested, const Model* model, std::stri
     throw CliError(2, "invalid device '" + requested + "'", "use --device cpu, cuda:N, rocm:N, metal or iphone");
   }
   if (result.backend != "cpu" && result.backend != build) {
+    auto hint = "install the " + result.backend + " package or use --device cpu";
+    if (const auto fix = driver_fix(result.backend); !fix.empty()) hint = fix + ", then " + hint;
     throw CliError(2, device_name(result.backend) + " is not available in this package (" +
-                       device_name(build) + " build)",
-                   "install the " + result.backend + " package or use --device cpu");
+                       device_name(build) + " build)", hint);
   }
   result.label = device_name(result.backend);
   result.name = result.backend;
@@ -1000,6 +1034,65 @@ const Precision& select_text_encoder(const Model& model, const Precision& precis
 
 void note_free_memory(const Device& device) { first_memory(device); }
 
+std::string driver_fix(const std::string& backend) {
+#ifdef __linux__
+  std::error_code error;
+  std::string flags, command;
+  if (backend == "cuda") {
+    const bool loaded = fs::exists(system_path("/proc/driver/nvidia/version"), error);
+    // A computer set up without nvidia-smi still has a working driver.
+    if (!pci_gpu("0x10de") || !smi_uuids().empty() || (loaded && !on_path("nvidia-smi"))) return {};
+    flags = "--gpus all";
+    // A loaded driver that nvidia-smi cannot use was updated after the computer started.
+    command = loaded ? "sudo reboot" : "sudo apt-get update && sudo ubuntu-drivers install && sudo reboot";
+  } else if (backend == "rocm") {
+    if (!pci_gpu("0x1002")) return {};
+    if (const auto kfd = system_path("/dev/kfd"); fs::exists(kfd, error)) {
+      return ::access(kfd.c_str(), R_OK | W_OK) == 0 ? "" : "run: sudo usermod -aG render,video $USER, then log in again";
+    }
+    flags = "--device /dev/kfd --device /dev/dri";
+    command = "sudo apt-get install -y linux-modules-extra-$(uname -r) && sudo modprobe amdgpu";
+  } else {
+    return {};
+  }
+  if (fs::exists(system_path("/.dockerenv"), error) || fs::exists(system_path("/run/.containerenv"), error))
+    return "start the container with " + flags;
+  std::ifstream release(system_path("/etc/os-release"));
+  for (std::string row; std::getline(release, row);) {
+    if (row == "ID=ubuntu") return "run: " + command;
+  }
+  if (command == "sudo reboot") return "run: " + command;
+  return backend == "cuda" ? "install the NVIDIA driver for your distribution"
+                           : "install the AMD driver (https://rocm.docs.amd.com)";
+#else
+  (void)backend;
+  return {};
+#endif
+}
+
+std::string unused_gpu_note() {
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__x86_64__)  // where there are GPU downloads
+  if (build_backend() != "cpu") return {};
+  for (const std::string backend : {"cuda", "rocm"}) {
+    const std::string vendor = backend == "cuda" ? "NVIDIA" : "AMD";
+    if (!pci_gpu(backend == "cuda" ? "0x10de" : "0x1002")) continue;
+    if (const auto fix = driver_fix(backend); !fix.empty())
+      return "the " + vendor + " GPU here has no working driver, so the CPU is used. To use it, " + fix +
+             ", then run the installer again";
+    // Only where the installer would take the GPU download: glibc 2.38, and compute capability 7.5 on NVIDIA.
+    int major = 2, minor = 38;
+#if defined(__GLIBC__)
+    std::sscanf(gnu_get_libc_version(), "%d.%d", &major, &minor);
+#endif
+    if (std::pair{major, minor} < std::pair{2, 38}) continue;
+    if (backend == "cuda" && !(cuda_capability(0) >= std::optional(std::pair{7, 5}))) continue;
+    return "the " + vendor + " GPU here is not used, as this is the CPU package. For the " +
+           (backend == "cuda" ? "CUDA" : "ROCm") + " package run the installer again";
+  }
+#endif
+  return {};
+}
+
 // The default precision is published for a larger card than some: the largest precision that the catalog allows in its
 // place ("fallback_on": its quality is checked on that backend) and that fits, or nullptr to keep the default.
 static const Precision* smaller_default(const Model& model, const Precision& usual, const Device& device,
@@ -1134,6 +1227,11 @@ void check_phone_precision(const Model& model, const Precision& precision, const
 void check_architecture(const Model& model, const Precision& precision, const Device& device,
                         std::string_view display_id) {
   check_phone_precision(model, precision, device, display_id);
+  // Before a download or a load that would only fail.
+  if (const auto fix = device.phone.empty() ? driver_fix(device.backend) : std::string(); !fix.empty()) {
+    throw CliError(2, std::string("the ") + (device.backend == "cuda" ? "NVIDIA" : "AMD") + " GPU here has no working driver",
+                   fix + ", or use --device cpu");
+  }
   if (device.phone.empty() && !cpu_can_run(precision.runner, device.backend)) {
     throw CliError(2, std::string(display_id) + ":" + precision.tag + " needs an ARMv8.2 CPU with dot-product and FP16 "
                           "instructions, which this one lacks",

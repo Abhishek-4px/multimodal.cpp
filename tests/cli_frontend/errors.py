@@ -121,6 +121,7 @@ def main(executable, published_catalog=None, backend="cpu"):
             HF_ENDPOINT="http://127.0.0.1:1",
             MULTIMODAL_HOME=temp,
             MULTIMODAL_CATALOG_DIR=str(catalog),
+            MULTIMODAL_SYSTEM_ROOT=temp,  # no GPU of this computer: its note would join the expected lines
         )
         check_errors(executable, env, cases)
         # A bad time limit stops a command before it loads anything.

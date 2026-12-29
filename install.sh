@@ -39,6 +39,42 @@ pci_gpu() {
     return 1
 }
 
+# What to do about an NVIDIA (cuda) or AMD (rocm) GPU that is in the computer and cannot be used. Nothing when it can,
+# or when there is none.
+driver_fix() {
+    if [ "$1" = cuda ]; then
+        pci_gpu 0x10de || return 0
+        # A computer set up without nvidia-smi still has a working driver.
+        if command -v nvidia-smi >/dev/null; then
+            ! nvidia-smi -L </dev/null 2>/dev/null | grep -q '^GPU [0-9]' || return 0
+        elif [ -e "$system_root/proc/driver/nvidia/version" ]; then
+            return 0
+        fi
+        gpu_flags='--gpus all'
+        gpu_command='sudo apt-get update && sudo ubuntu-drivers install && sudo reboot'
+        # A loaded driver that nvidia-smi cannot use was updated after the computer started.
+        [ ! -e "$system_root/proc/driver/nvidia/version" ] || gpu_command='sudo reboot'
+    else
+        pci_gpu 0x1002 || return 0
+        if [ -e "$system_root/dev/kfd" ]; then
+            [ -r "$system_root/dev/kfd" ] && [ -w "$system_root/dev/kfd" ] ||
+                echo 'run: sudo usermod -aG render,video $USER, then log in again'
+            return 0
+        fi
+        gpu_flags='--device /dev/kfd --device /dev/dri'
+        gpu_command='sudo apt-get install -y linux-modules-extra-$(uname -r) && sudo modprobe amdgpu'
+    fi
+    if [ -e "$system_root/.dockerenv" ] || [ -e "$system_root/run/.containerenv" ]; then
+        echo "start the container with $gpu_flags"
+    elif [ "$gpu_command" = 'sudo reboot' ] || grep -qs '^ID=ubuntu$' "$system_root/etc/os-release"; then
+        echo "run: $gpu_command"
+    elif [ "$1" = cuda ]; then
+        echo 'install the NVIDIA driver for your distribution'
+    else
+        echo 'install the AMD driver (https://rocm.docs.amd.com)'
+    fi
+}
+
 # The compute capability of each NVIDIA GPU the driver lists: 8.6 is written 86.
 nvidia_caps() {
     nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null </dev/null | tr -d '. \r' |
@@ -142,6 +178,23 @@ case "$system:$arch" in
             else
                 backend=cpu
             fi
+        fi
+        # A GPU that cannot be used is said aloud, with the command, rather than left unused or to fail later.
+        if [ -z "$only" ]; then
+            case "$requested:$backend" in
+                cpu:*) gpus= ;;
+                :cpu) gpus='cuda rocm' ;;
+                *) gpus=$backend ;;
+            esac
+            for gpu in $gpus; do
+                fix=$(driver_fix "$gpu")
+                [ -n "$fix" ] || continue
+                case "$gpu" in cuda) vendor=NVIDIA ;; *) vendor=AMD ;; esac
+                # The CUDA package does not install without the driver; the ROCm one does, and runs once it is there.
+                [ "$requested" != cuda ] ||
+                    die 'the NVIDIA GPU here has no working driver' "$fix, then run this installer again" 2
+                say note "the $vendor GPU here has no working driver. To use it, $fix, then run this installer again."
+            done
         fi
         ;;
     Android:aarch64|Android:arm64)

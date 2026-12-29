@@ -717,6 +717,10 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   }
 
   if (show_stages && !picked.empty()) std::cerr << "note     picked " << label << ": " << picked << '\n';
+  if (show_stages && options.device.empty() && device.backend == "cpu") {
+    if (const auto unused = unused_gpu_note(); !unused.empty())
+      std::cerr << "note     " << unused << " (--device cpu hides this)\n";
+  }
   // Before anything large is downloaded. A server's model takes a card's memory, so a card is not judged then; main
   // memory is this computer's either way.
   const bool card = device.backend == "cuda" || device.backend == "rocm";
