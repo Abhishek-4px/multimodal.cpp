@@ -51,7 +51,8 @@ struct Job {
   int32_t format = MM_AUDIO_IN_PCM_F32;
   std::vector<float> pcm;  // 16 kHz mono that is not transcribed yet
   int64_t base = 0;        // samples transcribed and dropped from the front of pcm
-  size_t retry = 0, remainder = 0;  // sizes of the next two pieces of a part that gave no text
+  size_t pieces[4] = {};  // a part that gave no text, in reverse order so the next piece is last
+  int retry = 0;
   size_t scanned = 0;      // samples already searched for a pause
   double heard = 0;        // mean power of the last part that went to the model
   int32_t cancellation = MM_OK;
@@ -104,18 +105,31 @@ size_t quietest(const std::vector<float>& pcm, size_t from, size_t to, float* ra
   return at;
 }
 
-// A long part can yield just the end token. Try each side of a pause once, without moving the
-// original end or multiplying an explicit token budget. Both sides must rise above the pause.
+// The encoder reads whole frames. Leave a partial frame only at the original end.
+size_t pause_in(const Job& job, size_t begin, size_t end) {
+  const size_t quarter = (end - begin) / 4;
+  const size_t from = begin + quarter / mm_moonshine::kFrame * mm_moonshine::kFrame;
+  float ratio;
+  const size_t at = quietest(job.pcm, from, end - quarter, &ratio);
+  if (ratio >= kPause || power(job.pcm.data() + begin, at - begin) < kPause * job.heard ||
+      power(job.pcm.data() + at, end - at) < kPause * job.heard) return 0;
+  return at;
+}
+
+// A long part can yield just the end token. Try shorter phrases once, without moving the
+// original end or multiplying an explicit token budget.
 bool retry_at_pause(Job& job) {
   if (job.retry || job.max_tokens || job.part < 4 * kSampleRate) return false;
-  float ratio;
-  // The encoder reads whole frames. Leave a partial frame only at the original end.
-  const size_t from = job.part / 4 / mm_moonshine::kFrame * mm_moonshine::kFrame;
-  const size_t at = quietest(job.pcm, from, 3 * job.part / 4, &ratio);
-  if (ratio >= kPause || power(job.pcm.data(), at) < kPause * job.heard ||
-      power(job.pcm.data() + at, job.part - at) < kPause * job.heard) return false;
-  job.retry = at;
-  job.remainder = job.part - at;
+  const size_t mid = pause_in(job, 0, job.part);
+  if (!mid) return false;
+  const auto push = [&](size_t begin, size_t end) {
+    // Even half a long passage can come back empty. Use another pause if it is still over 10 s.
+    const size_t split = end - begin > 10 * kSampleRate ? pause_in(job, begin, end) : 0;
+    if (split) job.pieces[job.retry++] = end - split;
+    job.pieces[job.retry++] = (split ? split : end) - begin;
+  };
+  push(mid, job.part);
+  push(0, mid);
   return true;
 }
 
@@ -130,7 +144,7 @@ bool ends_quiet(const std::vector<float>& pcm) {
 // How many samples of the job's audio to transcribe now; 0 = wait. A live stream is written part by part: when the
 // speaker pauses, or at its quietest point once 20 s have arrived without a pause.
 size_t ready_part(Job& job) {
-  if (job.retry) return job.retry;
+  if (job.retry) return job.pieces[job.retry - 1];
   const size_t n = job.pcm.size(), longest = static_cast<size_t>(job.max_part_s) * kSampleRate;
   float ratio = 1.f;
   if (job.closed) {
@@ -578,8 +592,7 @@ class Instance final : public vc::ModelInstance {
             std::lock_guard guard(mutex_);
             job.slot = -1;
             if (!empty || !retry_at_pause(job)) {
-              job.retry = job.remainder;
-              job.remainder = 0;
+              if (job.retry) --job.retry;
               job.base += static_cast<int64_t>(job.part);
               job.pcm.erase(job.pcm.begin(), job.pcm.begin() + static_cast<std::ptrdiff_t>(job.part));
               job.scanned = 0;

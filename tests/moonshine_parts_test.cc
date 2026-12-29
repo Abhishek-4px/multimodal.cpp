@@ -216,10 +216,12 @@ int main() {
     expect(sink.transcripts == before + written, "wrong number of transcripts after an empty part");
     const std::lock_guard lock(encoded_mutex);
     expect(encoded.size() == attempts, "wrong number of attempts on an empty part");
+    if (encoded.size() > 1) {
+      expect(std::accumulate(encoded.begin() + 1, encoded.end(), int64_t{0}) == encoded[0], "lost or repeated audio");
+    }
     if (encoded.size() == 3) {
       expect(encoded[1] >= 3 * 16000 && encoded[1] <= 4 * 16000, "missed the pause");
       expect(encoded[1] % mm_moonshine::kFrame == 0, "the retry split an input frame");
-      expect(encoded[1] + encoded[2] == encoded[0], "lost or repeated audio in the retry");
     }
   };
   empty_part(50, 6 * 16000, nullptr, 2, 3);
@@ -229,6 +231,12 @@ int main() {
   empty_part(53, 1, nullptr, 0, 1);  // no pause
   pair = tone(8, 0.f);
   empty_part(54, 1, nullptr, 0, 1);
+  pair = tone(24, 0.1f);
+  for (int sec : {5, 17}) std::fill_n(pair.begin() + sec * 16000, 16000, 0.001f);
+  std::fill_n(pair.begin() + 12 * 16000, 16000, 0.f);
+  empty_part(56, 10 * 16000, nullptr, 4, 5);
+  empty_part(57, 1, nullptr, 0, 5);  // no further splits
+
   // More audio arrives while the first part is being encoded. The louder second half must not make
   // the following soft word count as the end of a pause. Times must still cover the original 8 s.
   pair = tone(8, 0.12f);
