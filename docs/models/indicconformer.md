@@ -1,4 +1,4 @@
-# IndicConformer 600M
+# IndicConformer 600M speech-to-text
 
 ## Run it
 

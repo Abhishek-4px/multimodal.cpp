@@ -1,4 +1,4 @@
-# Qwen3-ASR 0.6B
+# Qwen3-ASR 0.6B speech-to-text
 
 ## Run it
 

@@ -49,7 +49,7 @@ def cpu_for_missing_precisions(root, catalog, env, check, gpu, binary):
     """With no --device, the CPU takes what the first GPU cannot run, if main memory holds it. It says so before the download."""
     old, missing = "runs on the CPU: this GPU cannot run it", f"runs on the CPU: it has no {gpu} version"
     started = "could not download '"
-    for verb in (["pull"], ["run", "Hello"]):
+    for verb in (["pull"], ["run", "Hello"]):  # not `command`, the stand-in writer used below
         for model, note in (("vieneu", f"vieneu-v3-turbo:int8 {old}"), ("vieneu:bf16", f"vieneu-v3-turbo:bf16 {old}"),
                             ("vieneu:int8", f"vieneu-v3-turbo:int8 {missing}")):
             check([verb[0], model, *verb[1:]], 3, started, note=note)
