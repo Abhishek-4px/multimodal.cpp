@@ -1,0 +1,251 @@
+diff --git a/include/audiocpp.h b/include/audiocpp.h
+index 7abe93d..d611d5a 100644
+--- a/include/audiocpp.h
++++ b/include/audiocpp.h
+@@ -296,6 +296,15 @@ AUDIOCPP_API audiocpp_status audiocpp_session_run(audiocpp_session * session,
+                                                   const audiocpp_request * request,
+                                                   audiocpp_result ** out_result);
+ 
++#define AUDIOCPP_HAS_RUN_BATCH 1
++/* Runs count offline requests together, sharing the model passes (OmniVoice). Each request keeps its own seed
++ * and gives the result it gives alone, up to floating-point rounding. All succeed or none: on an error no result
++ * is returned. AUDIOCPP_ERR_NOT_AVAILABLE when the model has no batched path. */
++AUDIOCPP_API audiocpp_status audiocpp_session_run_batch(audiocpp_session * session,
++                                                        const audiocpp_request * const * requests,
++                                                        size_t count,
++                                                        audiocpp_result ** out_results);
++
+ /* ------------------------------------------------------------------ */
+ /* Request                                                             */
+ /* ------------------------------------------------------------------ */
+diff --git a/src/capi/audiocpp.cpp b/src/capi/audiocpp.cpp
+index 1be0b92..6a07634 100644
+--- a/src/capi/audiocpp.cpp
++++ b/src/capi/audiocpp.cpp
+@@ -771,6 +771,43 @@ audiocpp_status audiocpp_session_run(audiocpp_session * session,
+     });
+ }
+ 
++audiocpp_status audiocpp_session_run_batch(audiocpp_session * session,
++                                           const audiocpp_request * const * requests,
++                                           size_t count,
++                                           audiocpp_result ** out_results) {
++    if (session == nullptr || requests == nullptr || out_results == nullptr || count == 0) {
++        return fail(AUDIOCPP_ERR_INVALID_ARGUMENT, "session, requests and out_results must be non-null");
++    }
++    for (size_t index = 0; index < count; ++index) {
++        out_results[index] = nullptr;
++        if (requests[index] == nullptr) return fail(AUDIOCPP_ERR_INVALID_ARGUMENT, "requests must be non-null");
++    }
++    auto * batched = dynamic_cast<rt::IBatchedOfflineVoiceTaskSession *>(session->session.get());
++    if (session->mode != rt::RunMode::Offline || batched == nullptr) {
++        return fail(AUDIOCPP_ERR_NOT_AVAILABLE, "session has no batched offline path");
++    }
++    return guard([&] {
++        std::vector<rt::TaskRequest> tasks;
++        tasks.reserve(count);
++        for (size_t index = 0; index < count; ++index) {
++            RequestSeedScope seed(*session, requests[index]);
++            tasks.push_back(requests[index]->request);
++        }
++        /* Prepared empty: preparation keeps its request's text, voice and instruction as session defaults, which
++         * would leak into the other requests of the batch. */
++        session->session->prepare(rt::SessionPreparationRequest{});
++        auto results = batched->run_batch(tasks);
++        if (results.size() != count) throw std::runtime_error("batched run returned the wrong number of results");
++        std::vector<std::unique_ptr<audiocpp_result>> handles(count);
++        for (size_t index = 0; index < count; ++index) {
++            handles[index] = std::make_unique<audiocpp_result>();
++            handles[index]->result = std::move(results[index]);
++        }
++        for (size_t index = 0; index < count; ++index) out_results[index] = handles[index].release();
++        return AUDIOCPP_OK;
++    });
++}
++
+ /* ------------------------------------------------------------------ */
+ /* Request                                                             */
+ /* ------------------------------------------------------------------ */
+diff --git a/src/models/omnivoice/audio_tokenizer.cpp b/src/models/omnivoice/audio_tokenizer.cpp
+index 43937b6..d2575b1 100644
+--- a/src/models/omnivoice/audio_tokenizer.cpp
++++ b/src/models/omnivoice/audio_tokenizer.cpp
+@@ -1006,7 +1006,8 @@ std::shared_ptr<const HiggsAudioV2TokenizerWeights> load_weights(
+     core::BackendType backend_type,
+     size_t weight_context_bytes,
+     assets_ns::TensorStorageType storage_type,
+-    assets_ns::TensorStorageType codebook_storage_type) {
++    assets_ns::TensorStorageType codebook_storage_type,
++    bool with_encoder) {
+     const auto & config = assets.config.audio_tokenizer;
+     const auto & source = *assets.audio_tokenizer_weights;
+     validate_native_codebook_tensor_type(source, "semantic_model.feature_projection.projection.weight", codebook_storage_type);
+@@ -1024,6 +1025,7 @@ std::shared_ptr<const HiggsAudioV2TokenizerWeights> load_weights(
+         "omnivoice.audio_tokenizer.weights",
+         weight_context_bytes);
+ 
++    if (with_encoder) {  // HuBERT and the semantic encoder
+     const auto & semantic = config.semantic_model;
+     weights->feature_extractor.convs.reserve(semantic.conv_dim.size());
+     int64_t feature_in_channels = 1;
+@@ -1201,8 +1203,10 @@ std::shared_ptr<const HiggsAudioV2TokenizerWeights> load_weights(
+             true);
+         weights->semantic_encoder.blocks.push_back(std::move(block));
+     }
++    }  // with_encoder
+ 
+     const auto & acoustic = config.acoustic_model;
++    if (with_encoder) {
+     weights->acoustic_encoder.conv1 = load_flat_conv1d(
+         *weights->store,
+         source,
+@@ -1264,6 +1268,8 @@ std::shared_ptr<const HiggsAudioV2TokenizerWeights> load_weights(
+         storage_type,
+         true);
+ 
++    }  // with_encoder
++
+     weights->quantizers.reserve(static_cast<size_t>(config.num_codebooks));
+     for (int64_t quantizer_index = 0; quantizer_index < config.num_codebooks; ++quantizer_index) {
+         const std::string prefix = "quantizer.quantizers." + std::to_string(quantizer_index);
+@@ -1280,6 +1286,7 @@ std::shared_ptr<const HiggsAudioV2TokenizerWeights> load_weights(
+             score_bias[static_cast<size_t>(row)] = static_cast<float>(-norm);
+         }
+         QuantizerWeights quantizer = {};
++        if (with_encoder) {
+         quantizer.project_in = load_linear(
+             *weights->store,
+             source,
+@@ -1298,6 +1305,7 @@ std::shared_ptr<const HiggsAudioV2TokenizerWeights> load_weights(
+                 assets_ns::TensorStorageType::F32,
+                 score_bias),
+         };
++        }  // with_encoder
+         quantizer.codebook = weights->store->load_tensor(
+             source,
+             prefix + ".codebook.embed",
+@@ -2289,6 +2297,22 @@ struct OmniVoiceHiggsAudioV2TokenizerRuntime::Impl {
+     std::unique_ptr<HiggsAudioV2EncoderGraph> encoder_graph;
+     std::unique_ptr<HiggsAudioV2DecoderGraph> decoder_graph;
+     OmniVoiceHiggsAudioV2TokenizerRuntimeStats last_stats = {};
++    // The encoder weights (reference audio only) stay off the device until a request needs them.
++    bool has_encoder = false;
++    size_t weight_context_bytes = 0;
++    assets_ns::TensorStorageType weight_storage_type = assets_ns::TensorStorageType::Native;
++    assets_ns::TensorStorageType codebook_weight_storage_type = assets_ns::TensorStorageType::F32;
++
++    std::shared_ptr<const HiggsAudioV2TokenizerWeights> load(bool with_encoder) const {
++        return load_weights(
++            *assets,
++            execution_context->backend(),
++            execution_context->backend_type(),
++            weight_context_bytes,
++            weight_storage_type,
++            codebook_weight_storage_type,
++            with_encoder);
++    }
+ };
+ 
+ OmniVoiceHiggsAudioV2TokenizerRuntime::OmniVoiceHiggsAudioV2TokenizerRuntime(
+@@ -2307,13 +2331,10 @@ OmniVoiceHiggsAudioV2TokenizerRuntime::OmniVoiceHiggsAudioV2TokenizerRuntime(
+     impl_->assets = std::move(assets);
+     impl_->execution_context = &execution_context;
+     impl_->graph_arena_bytes = graph_arena_bytes;
+-    impl_->weights = load_weights(
+-        *impl_->assets,
+-        execution_context.backend(),
+-        execution_context.backend_type(),
+-        weight_context_bytes,
+-        weight_storage_type,
+-        codebook_weight_storage_type);
++    impl_->weight_context_bytes = weight_context_bytes;
++    impl_->weight_storage_type = weight_storage_type;
++    impl_->codebook_weight_storage_type = codebook_weight_storage_type;
++    impl_->weights = impl_->load(false);
+ }
+ 
+ OmniVoiceHiggsAudioV2TokenizerRuntime::~OmniVoiceHiggsAudioV2TokenizerRuntime() = default;
+@@ -2325,6 +2346,13 @@ const OmniVoiceHiggsAudioV2TokenizerRuntimeStats & OmniVoiceHiggsAudioV2Tokenize
+ OmniVoiceAudioTokens OmniVoiceHiggsAudioV2TokenizerRuntime::encode_reference_audio(
+     const runtime::AudioBuffer & audio,
+     const OmniVoiceReferenceAudioOptions & options) {
++    if (!impl_->has_encoder) {
++        auto weights = impl_->load(true);
++        impl_->decoder_graph.reset();
++        impl_->weights = std::move(weights);
++        impl_->has_encoder = true;
++        impl_->assets->audio_tokenizer_weights->release_storage();
++    }
+     const auto normalized = normalize_reference_audio(audio, impl_->assets->config.audio_tokenizer, options);
+     const auto acoustic_samples =
+         pad_acoustic_input_if_needed(normalized.acoustic_samples_24k, impl_->assets->config.audio_tokenizer, normalized.frames);
+@@ -2363,7 +2391,10 @@ OmniVoiceAudioTokens OmniVoiceHiggsAudioV2TokenizerRuntime::encode_reference_aud
+     impl_->last_stats.encoder_semantic_sample_capacity = impl_->encoder_graph->semantic_sample_capacity();
+     NormalizedReferenceAudio graph_audio = normalized;
+     graph_audio.acoustic_samples_24k = acoustic_samples;
+-    return impl_->encoder_graph->run(graph_audio);
++    auto tokens = impl_->encoder_graph->run(graph_audio);
++    // Its buffers are hundreds of MiB and the session keeps the tokens of the last reference.
++    impl_->encoder_graph.reset();
++    return tokens;
+ }
+ 
+ runtime::AudioBuffer OmniVoiceHiggsAudioV2TokenizerRuntime::decode_audio_tokens(
+diff --git a/src/models/omnivoice/generator.cpp b/src/models/omnivoice/generator.cpp
+index 14f2ab8..f1cce06 100644
+--- a/src/models/omnivoice/generator.cpp
++++ b/src/models/omnivoice/generator.cpp
+@@ -1118,7 +1118,7 @@ public:
+         : runtime_(std::move(runtime)),
+           graph_arena_bytes_(graph_arena_bytes),
+           perf_mode_(perf_mode),
+-          packed_cfg_(packed_cfg),
++          pack_allowed_(packed_cfg),
+           device_scoring_(device_scoring),
+           front_shard_(front_shard) {
+         rebuild(items);
+@@ -1134,6 +1134,9 @@ public:
+         if (runtime_.get() != &runtime) {
+             return false;
+         }
++        if (wants_packed(items) != packed_cfg_) {
++            return false;
++        }
+         if (packed_cfg_) {
+             return items == items_;
+         }
+@@ -1144,6 +1147,7 @@ public:
+     }
+ 
+     void rebuild(const std::vector<GraphItemShape> & items) override {
++        packed_cfg_ = wants_packed(items);
+         if (front_shard_ && !packed_cfg_) {
+             throw std::runtime_error("OmniVoice front-shard generator graph requires the packed CFG layout");
+         }
+@@ -1540,6 +1544,26 @@ private:
+     std::shared_ptr<Qwen3DiffusionWeightsRuntime> runtime_;
+     size_t graph_arena_bytes_ = 0;
+     OmniVoiceGeneratorPerfMode perf_mode_ = OmniVoiceGeneratorPerfMode::Standard;
++    // Packed CFG has no padding but runs attention once per row, with slices and copies around it. Under flash
++    // attention one padded call is faster while the padding is short (no reference audio, similar lengths).
++    bool wants_packed(const std::vector<GraphItemShape> & items) const {
++        if (!pack_allowed_) {
++            return false;
++        }
++        if (front_shard_ || perf_mode_ != OmniVoiceGeneratorPerfMode::FlashAttention) {
++            return true;
++        }
++        const GraphCapacity capacity(items);
++        int64_t used = 0;
++        for (const auto & item : items) {
++            used += item.total_tokens + item.target_frames;
++        }
++        // Padded tokens per request at which packing starts to win (RTX 3060, 4090, A100); a batch saves more calls.
++        const int64_t per_request = capacity.batch == 1 ? 80 : 128;
++        return 2 * capacity.batch * capacity.total_tokens - used > per_request * capacity.batch;
++    }
++
++    bool pack_allowed_ = true;
+     bool packed_cfg_ = true;
+     bool device_scoring_ = true;
+     std::vector<GraphItemShape> items_;
