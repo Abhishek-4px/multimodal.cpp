@@ -180,11 +180,10 @@ function cut(image, from, high, w, h) { // the middle of the picture, in the sha
 
 // The queue
 const chance = () => Math.floor(Math.random() * 2 ** 31);
-export async function create() {
+export async function create(there = inCloud(S.model)) {
   const {kind} = S, at = S[kind], text = $("#text").value.trim(), m = S.manifests[at.model];
   if (!text) return $("#text").focus();
   at.problem = null;
-  const there = inCloud(m.id); // before the pictures are prepared: the model may be moved meanwhile
   const requestedPreview = kind === "image" && m.id === "flux-3-image-klein" && !pictured(kind) && previewEnabled;
   const requestedPreviewGeneration = previewGeneration;
   previewEnabled = false;

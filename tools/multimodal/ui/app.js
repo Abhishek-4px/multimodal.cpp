@@ -10,6 +10,7 @@ const $ = (query, root = document) => root.querySelector(query), $$ = query => [
 const esc = text => String(text).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const KIND = {speech: "Speech", transcription: "Transcription", image: "Image", video: "Video"};
 const ICON = {
+  cloud: "M6 19a5 5 0 0 1-.6-9.96A7 7 0 0 1 19 10.5 4.3 4.3 0 0 1 18 19Z",
   speech: "M4 12h2m3-5v10m3-13v16m3-12v8m3-4h2", transcription: "M5 7h14M5 12h14M5 17h9", image: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4", video: "M4 6h11v12H4zM15 10l5-3v10l-5-3z",
   models: "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9", down: "M7 10l5 5 5-5", settings: "M4 8h9m4 0h3M4 16h3m4 0h9M15 5.5v5M9 13.5v5", record: "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v4",
   send: "M12 19V5M6 11l6-6 6 6", again: "M4 12a8 8 0 1 0 3-6.2M4 4v5h5", edit: "M4 20h4L19 9l-4-4L4 16zM13 7l4 4", save: "M12 4v11m-5-4l5 5 5-5M5 20h14", code: "M8 7l-5 5 5 5M16 7l5 5-5 5", star: "M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z", bin: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
@@ -65,7 +66,9 @@ async function* eventsOf(response) {
 // The model of a screen runs in KittenML Cloud. Each visit starts on this computer: the user opens Cloud again.
 export const inCloud = id => { const at = S[S.models.get(id)?.kind]; return cloud.opened && !!at?.cloud && at.model === id; };
 export const where = (id, remote) => {
-  S[S.models.get(id).kind].cloud = remote;
+  const at = S[S.models.get(id).kind];
+  at.cloud = remote;
+  if (!remote) delete at.once;
 };
 
 // Models and precisions
@@ -161,7 +164,7 @@ const refresh = () => refreshing ??= (async () => {
     }
     await findVoices(S.manifests[S.speech.model]);
     $("#offline").hidden = true;
-    api("/v1/system").then(reply => reply.json()).then(found => { S.computer = found; drawComputer(); drawRows(); drawDock(); if (found.cloud) { cloud.url = found.cloud; if (S.menu === "model") openMenu("model", true); } }, () => {});
+    api("/v1/system").then(reply => reply.json()).then(found => { S.computer = found; if (found.cloud) cloud.url = found.cloud; drawComputer(); drawRows(); drawDock(); if (found.cloud && S.menu === "model") openMenu("model", true); }, () => {});
   } catch { $("#offline").hidden = false; }
   refreshing = null;
 })();
@@ -682,12 +685,12 @@ function squeeze(heights) { // grows from the left until the player is full, the
 const voiceOf = m => voices(m).length ? voiceName(value(m, "voice"))[0] : copied(m) || (refRole(m) && S.ref ? `Voice from ${S.ref.name}` : "");
 const readers = (m, lines) => [...new Set(lines.map(({voice}) => !voice ? voiceOf(m) || m.name : voices(m).includes(voice) ? voiceName(voice)[0] : voice))].join(", ");
 const nextSpeechTakeId = () => Math.max(Date.now(), (S.takes.at(-1)?.id ?? 0) + 1);
-function speechTake(m, key, text, lines, format) {
+function speechTake(m, key, text, lines, format, there) {
   const role = refRole(m), voice = lines.length ? readers(m, lines) : voiceOf(m), first = lines[0]?.voice || m.params.voice && value(m, "voice");
   const tone = (voices(m).includes(first) ? voices(m).indexOf(first) : letters(lines[0]?.voice || copied(m) || (role && S.ref ? S.ref.name : m.id))) % TONES;
   return {
     kind: "speech", tone,
-    text, key, model: m.id, ...placed(m, params(m)), voice,
+    text, key, model: m.id, ...placed(m, params(m), there), voice,
     values: {...S.values[m.id], ...role && !voices(m).includes(S.values[m.id]?.voice) && {voice: copied(m) || undefined}},
     ref: role && S.ref ? S.ref.name : "", format, rate: m.outputs.sample_rate,
     seconds: 0, bars: [], done: false, ...lines.length && {cast: lines},
@@ -695,8 +698,10 @@ function speechTake(m, key, text, lines, format) {
 }
 // What a result remembers of where it was made: the hardware here, or Cloud and only the settings it takes.
 // Where a job goes is settled when the user starts it: a caller that waits for something first says it in `there`.
+// The split button gives just this job permission, never the screen. The symbol is not saved with history.
+const once = Symbol();
 export const placed = (m, set, there = inCloud(m.id)) => there
-  ? {cloud: true, name: m.name + " (Cloud)", set: cloudSet(m, set)}
+  ? {cloud: true, name: m.name + " (Cloud)", set: cloudSet(m, set), ...typeof there === "symbol" && {[once]: there}}
   : {name: m.name, set, ...deviceField(m.id)};
 async function speechInputs(m, reference, words) {
   const role = refRole(m);
@@ -716,7 +721,7 @@ function requestSpeech(m, body, line, signal, take) {
 const speechQueue = [];
 let speechQueueId = 0;
 
-function speak(text = box.value.trim()) {
+function speak(text = box.value.trim(), there) {
   const at = S.speech, m = S.manifests[at.model];
   if (!m) return;
   if (micOpen()) return note("Stop the recording first.");
@@ -725,7 +730,7 @@ function speak(text = box.value.trim()) {
   at.problem = role && refRequired(m) && !S.ref && !copied(m) ? {message: "This model copies a voice.", hint: "Press Choose a voice to record one, or to pick a file of 5 to 30 seconds."} : null;
   if (at.problem) return drawDock();
   const tag = tagOf(m.id), options = speechOptions(m, tag, at.stream, format);
-  const take = speechTake(m, key, text, lines, format);
+  const take = speechTake(m, key, text, lines, format, there);
   const usesReference = !!role && !!S.ref && (!lines.length || lines.some(line => !line.voice));
   if (!usesReference) {
     take.ref = "";
@@ -1254,6 +1259,7 @@ function drawSpeechQueue() {
 
 // "Run on this computer" and "Remove key": what waits or runs for Cloud is cancelled. Without a kind, on every screen.
 function stopCloud(kind) {
+  if (kind) delete S[kind].once;
   if (!kind || kind === "speech") {
     const held = [S.speech.job, ...speechQueue].filter(item => item?.take.cloud);
     if (held.length) giveBack("speech", held.map(item => item.take.text).join("\n\n"));
@@ -1271,6 +1277,7 @@ function stopCloud(kind) {
 
 // A Cloud result is run again from a screen that says so: nothing goes to Cloud from one that says "Runs here".
 export function moveToCloud(take) {
+  delete take[once];
   if (!take.cloud || S[take.kind].cloud) return;
   where(take.model, true);
   choose(take.model).then(drawBox);
@@ -1299,13 +1306,16 @@ function drawDock() {
   const queue = S.kind === "speech" && S.job && ready(m.id), verb = (S.kind === "speech" ? "Generate" : "Run") + (remote ? " in cloud" : "");
   const voice = S.kind === "speech" && (voices(m).length || refRole(m))
     ? `<button type="button" class="chip" id="c-voice" popovertarget="voice-sheet" data-tone="${voices(m).indexOf(value(m, "voice")) % TONES}" aria-label="Voice: ${esc(voiceLabel(m))}">${glyph(voiceLabel(m))}<span>${esc(voiceLabel(m))}</span>${icon("down")}</button>` : "";
-  swap(bar, chip("model", `<span>${esc(m.name)}</span>${cloud.opened ? `<em class="tag">${remote ? "Cloud" : "Runs here"}</em>` : ""}${icon("down")}`) + voice
-    + (queue ? '<button type="button" class="chip" id="queue-speech" data-act="speak">Queue speech</button>' : "")
-    + (S.job ? `<button type="button" class="get end" id="go" data-act="stop">${icon("stop")}Stop</button>`
+  const split = !S.job && !remote && !active(job) && !(S.kind === "transcription" && S.files.length) && cloud.url && (!cloud.status || cloud.models.has(m.id));
+  const run = S.job ? `<button type="button" class="get end" id="go" data-act="stop">${icon("stop")}Stop</button>`
       : remote && !cloudReady() ? `<button type="button" class="get end" id="go" disabled>${S.kind === "transcription" ? "Record" : verb}</button>`
       : !remote && active(job) ? `<div class="load end">${pulling(key, job)}<button type="button" class="chip" id="go" data-cancel="${esc(key)}">Cancel</button></div>`
       : ready(m.id) ? S.kind !== "transcription" ? `<button type="button" class="get end" id="go" data-act="${S.kind === "speech" ? "speak" : "create"}">${icon("send")}${verb}${matchMedia("(pointer:fine)").matches ? ' <kbd aria-hidden="true">Enter</kbd>' : ""}</button>` : `<button type="button" class="get end" id="go" data-act="record">${icon("record")}Record</button>`
-      : p.available && !p.needs_conversion ? `<button type="button" class="get end" id="go" data-act="pull-go">${icon("save")}${load(p)}</button>` : ""));
+      : p.available && !p.needs_conversion ? `<button type="button" class="get end" id="go" data-act="pull-go">${icon("save")}${load(p)}</button>` : "";
+  const cloudRun = `<button type="button" class="get" id="cloud-run" data-act="cloud-run" aria-label="Run in KittenML Cloud" title="Run in KittenML Cloud">${icon("cloud")}${run ? "" : "Run in Cloud"}</button>`;
+  swap(bar, chip("model", `<span>${esc(m.name)}</span>${cloud.opened ? `<em class="tag">${remote ? "Cloud" : "Runs here"}</em>` : ""}${icon("down")}`) + voice
+    + (queue ? '<button type="button" class="chip" id="queue-speech" data-act="speak">Queue speech</button>' : "")
+    + (split ? `<div class="split end">${run}${cloudRun}</div>` : run));
   if (inside && document.activeElement === document.body) {
     const target = $("#go") ?? (focus.id === "queue-speech" ? box : null);
     target?.focus({preventScroll: true});
@@ -1318,6 +1328,72 @@ function drawDock() {
   if (alert.innerHTML !== html) swap(alert, html);
   drawCloud();
 }
+// A Cloud click is for one job. Keep its screen local, including drops, queued speech and the Enter shortcut.
+const cloudDialog = $("#cloud-dialog"), suggested = new Set();
+function runOnce() {
+  const ticket = S[S.kind].once ??= Symbol();
+  if (S.kind === "speech") speak(undefined, ticket);
+  else if (S.kind === "transcription") record(ticket);
+  else create(ticket);
+}
+function offerCloud(local = "") {
+  const {model} = S, input = box.value;
+  if (S.kind !== "transcription" && !input.trim()) return box.focus();
+  if (!local && cloudReady() && cloud.models.has(model)) return runOnce();
+  const form = $("form", cloudDialog), field = $("#cloud-once-key"), submit = $("[type=submit]", form), message = $("#cloud-message");
+  const current = () => cloudDialog.open && form.onsubmit === confirm && model === S.model && input === box.value && !S.job && !inCloud(model);
+  function confirm(event) { event.preventDefault(); if (!submit.disabled && current()) check(true); }
+  async function check(confirmed) {
+    submit.disabled = true;
+    message.textContent = "Checking your key…";
+    if (!field.disabled) await saveKey(field.value);
+    else if (!cloud.status) await openCloud();
+    if (!current()) return;
+    const missing = cloud.status && !cloud.models.has(model);
+    if (confirmed && cloud.status && !missing && !cloudReady()) {
+      message.textContent = "Starting Cloud…";
+      await deploy();
+      if (!current()) return;
+    }
+    if (!missing && !cloud.problem && cloudReady()) {
+      cloudDialog.close();
+      return runOnce();
+    }
+    message.textContent = missing ? "This model is not available in Cloud." : [cloud.problem?.message, cloud.problem?.hint].filter(Boolean).join(" ");
+    field.disabled = field.parentElement.hidden = !!cloud.key;
+    submit.disabled = !!missing;
+    if (!cloud.key) field.focus();
+  }
+  field.disabled = field.parentElement.hidden = !!(cloud.key || store.get("cloud-key"));
+  field.value = "";
+  $("#cloud-reason").textContent = local || "Use Cloud if this model is too demanding for your computer.";
+  $("#cloud-local").hidden = !local;
+  $("#cloud-local").textContent = $("#go")?.dataset.act === "pull-go" ? "Download here" : "Run here";
+  message.textContent = "";
+  submit.disabled = false;
+  form.onsubmit = confirm;
+  cloudDialog.showModal();
+  if (!local && field.disabled && !cloud.status) check(false); // a saved key: run directly only if already deployed
+}
+// One suggestion per model and precision per tab. Job timing starts after the download and queue.
+function suggestCloud() {
+  if (!$("#cloud-run") || S.kind === "transcription" || !box.value.trim()) return false;
+  const key = keyOf(S.model), device = S.runOn[S.model];
+  if (suggested.has(key)) return false;
+  const last = S.takes.findLast(t => t.key === key && !t.cloud && t.device === device && t.done && !t.failed);
+  const settings = params(S.manifests[S.model], true);
+  const slow = last?.took >= 60000 && (S.kind === "speech" ? !last.cast && box.value.trim().length >= last.text.length
+    : ["width", "height", "steps", "frames"].every(name => !last.set[name] || settings[name] >= last.set[name]));
+  const reason = short(S.models.get(S.model), precisionOf(S.model)) || (slow && `Your last local run of this model took ${clock(last.took / 1000)}. Try Cloud for this run?`);
+  if (!reason) return false;
+  suggested.add(key);
+  offerCloud(reason);
+  return true;
+}
+$("#cloud-cancel").onclick = () => cloudDialog.close();
+$("#cloud-local").onclick = () => { cloudDialog.close(); $("#go")?.click(); };
+cloudDialog.onclose = () => { $("#cloud-once-key").value = ""; };
+
 // Above a model that runs in Cloud: that the input leaves this computer, and what Cloud needs before it can run.
 let cloudShown = "", asking = false;
 function drawCloud() {
@@ -1326,7 +1402,7 @@ function drawCloud() {
   if (el.hidden) return;
   const button = (act, text) => `<button type="button" class="chip" id="${act}" data-act="${act}">${text}</button>`;
   const starting = status?.state === "starting", here = remote && usable(S.models.get(m.id)).length > 0;
-  const body = !key ? `<form id="cloud-form"><label for="cloud-key">Your KittenML API key</label><input type="password" id="cloud-key" autocomplete="off" required placeholder="Paste your key"><button type="submit" class="get">Save key</button></form><p class="dim">No key yet? Get one at platform.kittenml.com. It is kept in this browser.</p>`
+  const body = !key ? `<form id="cloud-form"><label for="cloud-key">Your KittenML API key</label><input type="password" id="cloud-key" autocomplete="off" required placeholder="Paste your key"><button type="submit" class="get">Save key</button></form><p class="dim">No key yet? Get one at platform.kittenml.com. Saved in this browser.</p>`
     : !status ? (wrong ? "" : `<p role="status">Checking your key…</p>`)
     : !status.deployed ? `<button type="button" class="get" id="cloud-deploy" data-act="cloud-deploy">Deploy<small>First week free, then billed to your KittenML account per second of GPU time</small></button>`
     : starting ? `<p><span role="status">Cloud is starting. This can take a few minutes.</span> <span id="cloud-waited"></span></p>`
@@ -1342,8 +1418,9 @@ function waited() {
   if (el && cloud.since) el.textContent = clock((Date.now() - cloud.since) / 1000);
 }
 setInterval(waited, 1000);
-cloud.allows = take => !!take?.cloud && S[take.kind].cloud;
+cloud.allows = take => !!take?.cloud && (take[once] ? take[once] === S[take.kind].once : S[take.kind].cloud);
 cloud.changed = () => {
+  if (!cloud.key) for (const kind in FIRST_MODEL) delete S[kind].once;
   // A model that Cloud does not list runs here.
   for (const kind in FIRST_MODEL) if (S[kind].cloud && cloud.models.size && !cloud.models.has(S[kind].model)) S[kind].cloud = false;
   if (S.page === "models") drawRows();
@@ -1395,9 +1472,9 @@ const MENU = {
   model() {
     const all = list(S.kind).filter(m => m.pulled || usable(m).length || otherDevice(m)), item = m => `<button type="button" data-pick="${esc(m.id)}" aria-pressed="${m.id === S.model && !inCloud(m.id)}"><b>${esc(m.name)}</b><small>${m.pulled ? cloud.opened ? "Runs here" : "" : otherDevice(m) ? esc(deviceName(otherDevice(m))) : listedSize(precisionOf(m.id))}</small></button>`;
     const part = (name, models) => models.length ? `<h2>${name}</h2>${models.map(item).join("")}` : "";
-    const there = list(S.kind).filter(m => cloud.models.has(m.id)).map(m => `<button type="button" data-pick="${esc(m.id)}" data-cloud="on" aria-pressed="${inCloud(m.id)}"><b>${esc(m.name)}</b><small>Cloud</small></button>`).join("");
+    const there = list(S.kind).filter(m => cloud.models.has(m.id)).map(m => `<button type="button" data-pick="${esc(m.id)}" data-cloud="on" aria-pressed="${inCloud(m.id)}">${icon("cloud")}<b>${esc(m.name)}</b><small>Cloud</small></button>`).join("");
     const remote = !cloud.url ? "" : there ? `<h2>Runs in KittenML Cloud</h2>${there}` : `<h2>KittenML Cloud</h2><button type="button" data-act="cloud-open">Use KittenML Cloud</button>`;
-    return part("On this computer", all.filter(m => m.pulled)) + remote + part("Download first", all.filter(m => !m.pulled)); // above the long list
+    return part("On this computer", all.filter(m => m.pulled)) + remote + (cloud.key && !inCloud(S.model) ? '<button type="button" data-act="cloud-forget">Remove key</button>' : "") + part("Download first", all.filter(m => !m.pulled)); // above the long list
   },
   code() {
     const take = current(), m = S.manifests[take.model];
@@ -1605,6 +1682,7 @@ function route() {
   S.asking = null;
   closeMenu();
   if (lineEditor.open) lineEditor.close();
+  if (cloudDialog.open) cloudDialog.close();
   if (S.page !== "create") { quiet(); stopMic(); }
   if (S.page !== "video") $("#stage video")?.pause();
   document.title = `${PAGES[S.page][0]} | Multimodal.cpp`;
@@ -1714,13 +1792,15 @@ document.addEventListener("click", async event => {
   else if (d.ask) { S.asking = d.ask; drawRows(); document.getElementById("b-" + d.ask).focus(); }
   else if (d.delete) { button.disabled = true; remove(d.delete); }
   else if (d.act === "keep") { const key = S.asking; S.asking = null; drawRows(); (document.getElementById("x-" + key) ?? document.getElementById("b-" + key))?.focus(); }
+  else if (d.act === "cloud-run") offerCloud();
+  else if (button.id === "go" && suggestCloud()) return;
   else if (d.act === "cloud-open") {
     await openCloud();
     if (!cloud.key || cloud.problem) { asking = true; closeMenu(); drawCloud(); $("#cloud-key")?.focus(); }
     else $("#menu [data-cloud]")?.focus(); // the menu was drawn again, with Cloud's models
   }
   else if (d.act === "cloud-deploy") deploy(); // safe to ask twice
-  else if (d.act === "cloud-forget") { asking = false; forgetKey(); stopCloud(); for (const kind in FIRST_MODEL) S[kind].cloud = false; cloud.changed(); }
+  else if (d.act === "cloud-forget") { closeMenu(); asking = false; forgetKey(); stopCloud(); for (const kind in FIRST_MODEL) S[kind].cloud = false; cloud.changed(); }
   else if (d.act === "cloud-later") { asking = false; drawCloud(); $("#c-model")?.focus(); }
   else if (d.act === "cloud-here") { asking = false; stopCloud(S.kind); S[S.kind].cloud = false; cloud.changed(); }
   else if (d.act === "speak") speak();
@@ -1826,6 +1906,7 @@ document.addEventListener("pointerup", event => {
   play(take, Math.max(0, Math.min(.999, (event.clientX - left) / width)) * take.seconds);
 });
 document.addEventListener("keydown", event => {
+  if (cloudDialog.open) return;
   if (event.key === "Enter" && event.target.id === "preset") return keepPreset(false);
   if (event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) { event.preventDefault(); if (S.menu === "go") return closeMenu("go"); S.back = document.activeElement; return openMenu("go"); }
   if (event.target.id === "go-to" && event.key === "Enter" && !event.isComposing) { event.preventDefault(); return goTo($$("#places button").findIndex(el => el.ariaSelected === "true")); }
@@ -1845,11 +1926,12 @@ document.addEventListener("keydown", event => {
 for (const type of ["dragover", "dragleave", "drop"]) document.addEventListener(type, event => {
   const m = S.manifests[S.model], file = event.dataTransfer.types.includes("Files"), sound = event.dataTransfer.files[0];
   if (file) event.preventDefault();
+  if (cloudDialog.open) return;
   $("#left").classList.toggle("over", type === "dragover" && file);
   if (type !== "drop" || !sound || !m || S.page === "models") return;
   if (S.kind in PICTURES) takeFiles([...event.dataTransfer.files]); else if (S.kind === "transcription") useFiles([...event.dataTransfer.files]); else if (refRole(m)) useRecording(sound);
 });
-document.addEventListener("paste", ({clipboardData: {files}}) => { if (S.kind in PICTURES && S.page !== "models" && files.length) takeFiles([...files]); });
+document.addEventListener("paste", ({clipboardData: {files}}) => { if (!cloudDialog.open && S.kind in PICTURES && S.page !== "models" && files.length) takeFiles([...files]); });
 // The keyboard of a phone changes the size too, and must not close the menu someone types in.
 addEventListener("resize", () => { if (S.menu && (matchMedia("(pointer:fine)").matches || !menu.contains(document.activeElement))) closeMenu(); grow(); });
 const sheet = $("#voice-sheet");

@@ -54,3 +54,26 @@ delete unsized.precisions[0].download_bytes;
 const listing = runInNewContext(source.slice(start, end) + menu, {...context, esc: String, inCloud: () => false, cloud: {models: new Set(), url: ""}, S: {...S, kind: "speech", models: new Map([["unsized", unsized], ["sized", sized]])}});
 assert.match(listing, /<b>sized<\/b><small>1\.2 GB<\/small>/);
 assert.match(listing, /<b>unsized<\/b><small><\/small>/);
+
+// A long run is only a reason to offer Cloud for a comparable job, once. Never contact Cloud from the suggestion.
+const offers = [], box = {value: "hi"}, settings = {width: 512, height: 512, steps: 3};
+const prior = {key: "other:q8", done: true, text: "hello", took: 65000};
+Object.assign(S, {kind: "speech", model: "other", takes: [prior], manifests: {}});
+S.computer.disk_free_gb = 100;
+const nudge = runInNewContext(source.slice(start, end) + source.slice(source.indexOf("function suggestCloud()"), source.indexOf('$("#cloud-cancel").onclick')) + "\nsuggestCloud",
+  {...context, $: () => true, suggested: new Set(), box, params: () => settings, clock: String, offerCloud: reason => offers.push(reason)});
+assert.equal(nudge(), false); // shorter than the slow run
+box.value = "hello again";
+prior.cloud = true;
+assert.equal(nudge(), false);
+prior.cloud = false;
+assert.equal(nudge(), true);
+assert.equal(nudge(), false);
+Object.assign(S, {kind: "image", model: "smaller"});
+S.takes = [{key: "smaller:q8", done: true, took: 75000, set: {...settings, steps: 4}}];
+assert.equal(nudge(), false);
+settings.steps = 4;
+assert.equal(nudge(), true);
+S.model = "large";
+assert.equal(nudge(), true);
+assert.match(offers.at(-1), /memory/);
