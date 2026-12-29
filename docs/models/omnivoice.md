@@ -9,7 +9,7 @@ multimodal pull omnivoice
 multimodal serve
 ```
 
-On a CPU the model computes on 2 threads unless `--threads` says otherwise. The CPU [benchmarks](../benchmarks.md) use `multimodal serve --threads 8`.
+On Linux x86-64, CPU runs use up to 8 threads, one per available physical core. Other CPUs use 2. Changing `--threads` can change the voice even with the same seed. The CPU [benchmarks](../benchmarks.md) use `multimodal serve --threads 8`.
 
 ### Text to speech
 

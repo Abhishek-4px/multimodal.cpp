@@ -36,6 +36,7 @@
       "memory_gb": 0,
       "memory_by_backend": {"cpu": {"memory_gb": 1.8, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 1.8}, "cuda": {"memory_gb": 2.2, "memory_gb_source": "measured"}, "rocm": {"memory_gb": 2.2, "memory_gb_source": "estimate"}},
       "server_config": {
+        "$cpu_platform": {"linux-x86_64": {"options": {"threads": "$cpu_limit:cores:8"}}},
         "name": "omnivoice",
         "backend": "multimodal",
         "pack": "$file:OmniVoice-GGUF/omnivoice-q8_0.gguf",
