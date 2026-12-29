@@ -148,6 +148,10 @@
         "cuda": {
           "memory_gb": 0.479,
           "memory_gb_source": "measured"
+        },
+        "rocm": {
+          "memory_gb": 0.498,
+          "memory_gb_source": "measured"
         }
       },
       "server_config": {
@@ -235,6 +239,10 @@
         },
         "cuda": {
           "memory_gb": 0.756,
+          "memory_gb_source": "measured"
+        },
+        "rocm": {
+          "memory_gb": 0.799,
           "memory_gb_source": "measured"
         }
       },
