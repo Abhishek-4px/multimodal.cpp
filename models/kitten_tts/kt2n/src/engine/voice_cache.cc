@@ -439,6 +439,12 @@ void VoiceCache::pump() {
   }
 }
 
+void VoiceCache::drop_idle() {
+  std::lock_guard<std::mutex> lk(mu_);
+  while (evict_one(-1)) {
+  }
+}
+
 void VoiceCache::clear_queue() {
   for (int key : queue_) {
     Entry& x = v_[size_t(key)];

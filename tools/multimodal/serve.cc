@@ -527,7 +527,7 @@ class RunnerPool {
       slot.shared = shared;
       httplib::Client runner("127.0.0.1", slot.runner->port);
       runner.set_connection_timeout(1s);
-      runner.set_read_timeout(10s);
+      runner.set_read_timeout(65s);  // a busy speech runner first finishes the requests it has started
       lock.unlock();
       runner.Post("/v1/device", json({{"shared", shared}}).dump(), "application/json");
       lock.lock();

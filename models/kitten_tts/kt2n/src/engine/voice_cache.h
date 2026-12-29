@@ -124,6 +124,8 @@ class VoiceCache {
   void pump();
   // Work in progress (queued, loading or dropping voices): the conductor should come back soon.
   bool busy() const { return !queue_.empty() || !loading_.empty() || !unloading_.empty(); }
+  // Drops every resident voice nothing pins (the engine gives back the memory they sit in).
+  void drop_idle();
   // Engine failure: forget queued loads (loads already running are finished by drain()).
   void clear_pending();
   // Shutdown: abandon queued loads and running loads without queued GPU work (VoiceLoader::load_in_flight), and poll
