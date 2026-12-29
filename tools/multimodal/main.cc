@@ -547,6 +547,7 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   json inputs = json::object();
   json offload;
   std::string prompt, task, output = options.output;
+  std::string phone_picture, phone_format;  // an upscaled picture to save here in a format the iPhone cannot write
   bool live = false;  // --play of piped text
   if (options.command == "run") {
     const auto voiced = with_saved_voice(*model, options);
@@ -622,6 +623,9 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
     std::string source;  // the picture or video an upscaler reads
     if (upscaling && inputs.contains("image")) source = inputs.at("image").get<std::string>();
     if (upscaling && output.empty() && !source.empty()) output = upscaled_name(source);
+    if (upscaling && !device.phone.empty() && video_input(source))  // every frame would pass through an FFmpeg program
+      throw CliError(2, model->id + " upscales pictures on the iPhone, not videos",
+                     "upscale a video on this computer: leave out --device iphone");
     std::string format;
     try {
         format = output_format(*model, precision, upscaling ? output : options.output, options.stream, wants_turns(params));
@@ -689,7 +693,17 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
       }
       for (auto& [name, entry] : files) {
         auto& file = *entry;
-        if (!file.is_string() || !compressed_audio(utf8_path(file.get<std::string>()))) continue;
+        if (!file.is_string()) continue;
+        if (upscaling) {  // its runner reads PNG and JPEG itself
+          auto ending = utf8_path(file.get<std::string>()).extension().string();
+          std::transform(ending.begin(), ending.end(), ending.begin(), [](unsigned char c) { return std::tolower(c); });
+          if (ending == ".png" || ending == ".jpg" || ending == ".jpeg") continue;
+          const auto png = scratch.paths.emplace_back(phone_scratch(home, name + ".png"));
+          run_ffmpeg({"-i", file.get<std::string>(), "-frames:v", "1", png.string()}, "decode " + file.get<std::string>());
+          file = png.string();
+          continue;
+        }
+        if (!compressed_audio(utf8_path(file.get<std::string>()))) continue;
         const auto wav = scratch.paths.emplace_back(phone_scratch(home, name + ".wav"));
         // Speech recognition runs at 16 kHz: decoding at that rate keeps long recordings within the phone's body limit.
         std::vector<std::string> decode{"-i", file.get<std::string>(), "-ac", "1"};
@@ -697,6 +711,11 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
         decode.insert(decode.end(), {"-c:a", "pcm_s16le", wav.string()});
         run_ffmpeg(decode, "decode " + file.get<std::string>());
         file = wav.string();
+      }
+      if (upscaling && output != "-" && format != "png") {
+        phone_picture = output;
+        phone_format = format;
+        output = utf8(scratch.paths.emplace_back(phone_scratch(home, "upscaled.png")));
       }
     }
     const bool explicit_size = params.contains("size");
@@ -1007,6 +1026,21 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
                          "check the output name and that ffmpeg supports the format");
         }
         result.output_path = phone_encoded;
+      }
+      if (!phone_picture.empty()) {
+        std::vector<std::string> encode{"-i", output, "-frames:v", "1"};
+        if (phone_format == "jpg" || phone_format == "jpeg") {
+          char head[26] = {};  // a PNG's colour type is its byte 25: 4 and 6 have transparency
+          std::ifstream(utf8_path(output), std::ios::binary).read(head, sizeof head);
+          if (head[25] == 4 || head[25] == 6)
+            throw CliError(1, "a picture with transparency is not saved as jpg", "use -o with a name that ends in .png");
+          encode.insert(encode.end(), {"-q:v", "2", "-pix_fmt", head[25] == 0 ? "gray" : "yuvj420p"});
+        } else if (phone_format == "webp") {
+          encode.insert(encode.end(), {"-lossless", "1"});
+        }
+        encode.push_back(phone_picture);
+        run_ffmpeg(encode, "save " + phone_picture);
+        result.output_path = phone_picture;
       }
       break;
     } catch (const ServerRefused& refused) {

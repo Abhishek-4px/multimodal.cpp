@@ -279,6 +279,10 @@ def main(executable, published_catalog=None, backend="cpu"):
                                 f"minimax-h3-image:{converted} does not run on the iPhone",
                                 "it is converted from its original weights on a computer and runs there: "
                                 "see multimodal show minimax-h3-image"))
+            (path / "clip.mp4").write_bytes(b"0")
+            phone_cases.append((["run", "real-esrgan-x4plus", "clip.mp4", "--device", "iphone"], 2,
+                                "real-esrgan-x4plus upscales pictures on the iPhone, not videos",
+                                "upscale a video on this computer: leave out --device iphone"))
             check_errors(executable, env, phone_cases)
             assert not (path / "models").exists(), "a model refused on the iPhone touched the model cache"
             # The Qwen3-TTS runner renders at speed 1.0 only, so the catalog offers no speed and the CLI refuses it
