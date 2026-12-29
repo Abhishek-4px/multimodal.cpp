@@ -352,7 +352,7 @@ std::vector<float> Model::run(const std::vector<float>& patches, bool exact_atte
   // Metal on the chips that have the encoder kernels (tools/ggml_metal_fa_sg.patch, ggml_metal_mul_mat_tail.patch and
   // ggml_metal_encoder_a19.patch). Their flash attention, and ggml's tensor kernel that an older OS takes instead, want
   // F16 keys and values and a multiple of 64 of them, so the sequence is padded to 1216 and the two extra tokens are
-  // masked; the matmuls write their own bias, residual, GELU and F16 copy. No real token sees the padding, so the
+  // masked; the matmuls write their own bias, residual, GELU and most F16 copies. No real token sees the padding, so the
   // results differ only by 16-bit rounding (keys, values and the FFN's hidden values).
   bool enc = false;
   if (on_metal(ggml_backend_get_device(backend_)) && !exact_attention) {  // not Vulkan on the same chip (MoltenVK)
@@ -387,7 +387,9 @@ std::vector<float> Model::run(const std::vector<float>& patches, bool exact_atte
       t = ggml_permute(c, t, 0, 2, 1, 3);
       return fused || enc ? t : ggml_cont(c, t);  // the FP32 and Metal encoder kernels read the permuted view
     };
-    const auto f16_heads = [&](const Linear& l) {  // the matmul stores the F16 values itself
+    // The matmul stores the F16 values itself for K. V is the last reader of `normed`, so its output may sit on the
+    // matmul's input: the Metal fusion refuses that, and V takes a copy pass.
+    const auto f16_heads = [&](const Linear& l) {
       ggml_tensor* t = ggml_cast(c, linear(l, normed), GGML_TYPE_F16);
       return ggml_permute(c, ggml_reshape_3d(c, t, kHeadDim, kHeads, tokens), 0, 2, 1, 3);
     };
