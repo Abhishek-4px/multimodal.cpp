@@ -131,7 +131,8 @@
           "darwin-arm64"
         ],
         "cuda": [
-          "linux-x86_64"
+          "linux-x86_64",
+          "windows"
         ],
         "rocm": [
           "linux-x86_64"
@@ -223,7 +224,8 @@
           "darwin-arm64"
         ],
         "cuda": [
-          "linux-x86_64"
+          "linux-x86_64",
+          "windows"
         ],
         "rocm": [
           "linux-x86_64"
