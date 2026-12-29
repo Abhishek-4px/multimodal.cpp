@@ -21,6 +21,7 @@ Open a model for its chart and exact numbers on every device.
 | [Qwen3-TTS Base](benchmarks/qwen3-tts-base.md) | RTX 4090 | RX 7900 XTX | Ryzen 5 3600X, Ryzen 9 9950X | M6 Mac CPU, M6 Mac GPU | Galaxy S25, iPhone 17 Pro |
 | [Qwen3-TTS CustomVoice](benchmarks/qwen3-tts-customvoice.md) | RTX 4090 | RX 7900 XTX | Ryzen 9 9950X | M6 Mac CPU, M6 Mac GPU | Galaxy S25 |
 | [BreezeTTS 2](benchmarks/breezetts-2.md) | RTX 4090 | RX 7900 XTX | EPYC 7713 | M4 Mac GPU | Galaxy S25 |
+| [Sano](benchmarks/sano.md) | – | RX 7900 XTX | Ryzen 7 7700X | – | – |
 
 ### Transcription
 

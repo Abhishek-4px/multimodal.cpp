@@ -1,0 +1,12 @@
+# Sano benchmarks
+
+[All benchmarks](../benchmarks.md) · [How we measured](../benchmarks.md#how-we-measured) · [Run this model](../models/sano.md)
+
+![Results of Sano on each device](sano.png)
+
+## All results
+
+| Device | Setup | Engine | Time to finish | Peak memory | Real-time users |
+|---|---|---|---|---|---|
+| Ryzen 7 7700X CPU | 32-bit | Multimodal.cpp<br>audio.cpp<br>Original Python app | **28.4 ms**<br>345 ms<br>194 ms | **214 MiB**<br>402 MiB<br>284 MiB | **160**<br>11<br>30 |
+| AMD Radeon RX 7900 XTX | 32-bit | Multimodal.cpp<br>audio.cpp | **12.0 ms**<br>31.2 ms | 755 MiB<br>**663 MiB** | **416**<br>144 |
