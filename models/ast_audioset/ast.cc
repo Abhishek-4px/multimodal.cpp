@@ -77,6 +77,10 @@ void apple_f16_sgemm_task(ggml_tensor* out, int thread, int, void* user_data) {
 struct Norm { ggml_tensor *w, *b; };
 struct Linear { ggml_tensor *w, *b; };
 
+bool on_metal(ggml_backend_dev_t device) {
+  return !std::strcmp(ggml_backend_reg_name(ggml_backend_dev_backend_reg(device)), "MTL");
+}
+
 // One thread's share of a CPU GELU node.
 void gelu_task(ggml_tensor* dst, const ggml_tensor* src, int ith, int nth, void*) {
   const int64_t n = ggml_nelements(src), begin = n * ith / nth, end = n * (ith + 1) / nth;
@@ -226,11 +230,13 @@ Model::Model(const std::filesystem::path& pack, int threads, ggml_backend_t back
     // process footprint, so the weights are not in memory twice, or at all for the limit iOS applies.
     ggml_backend_dev_props props{};
     ggml_backend_dev_get_props(device, &props);
-    if (on_cpu || (!std::strcmp(ggml_backend_reg_name(ggml_backend_dev_backend_reg(device)), "MTL") &&
-                   props.caps.buffer_from_host_ptr)) {
-      auto* base = const_cast<uint8_t*>(mapping_->data);
+    auto* base = const_cast<uint8_t*>(mapping_->data);
+    if (on_cpu || (on_metal(device) && props.caps.buffer_from_host_ptr)) {
       weights_buffer_ = ggml_backend_dev_buffer_from_host_ptr(device, base + data, mapping_->size - data, largest);
-      if (!weights_buffer_) fail("cannot wrap the mapped weights");
+      // A Metal device that cannot wrap the mapping takes a copy, as other GPUs do.
+      if (!weights_buffer_ && on_cpu) fail("cannot wrap the mapped weights");
+    }
+    if (weights_buffer_) {
       for (const auto& [t, at] : placed) {
         if (ggml_backend_tensor_alloc(weights_buffer_, t, base + at) != GGML_STATUS_SUCCESS) fail("misaligned tensor");
       }
@@ -349,11 +355,16 @@ std::vector<float> Model::run(const std::vector<float>& patches, bool exact_atte
   // masked; the matmuls write their own bias, residual, GELU and F16 copy. No real token sees the padding, so the
   // results differ only by 16-bit rounding (keys, values and the FFN's hidden values).
   bool enc = false;
-  if (!cpu && !exact_attention) {
+  if (on_metal(ggml_backend_get_device(backend_)) && !exact_attention) {  // not Vulkan on the same chip (MoltenVK)
     const std::string chip = ggml_backend_dev_description(ggml_backend_get_device(backend_));
     enc = chip == "Apple M6" || chip == "Apple A19 Pro GPU";
   }
   const int64_t tokens = enc ? kPadded : kTokens;
+  // The Metal encoder kernels add a residual as they store the matmul before it, so there the matmul's output is the
+  // first operand (same sums). Every other graph keeps its order.
+  const auto residual = [&](ggml_tensor* sum, ggml_tensor* out) {
+    return enc ? ggml_add(c, out, sum) : ggml_add(c, sum, out);
+  };
   ggml_tensor* mask = nullptr;  // [keys, queries]: -inf on the padding keys
   if (enc) {
     x = ggml_pad(c, x, 0, kPadded - kTokens, 0, 0);
@@ -406,8 +417,7 @@ std::vector<float> Model::run(const std::vector<float>& patches, bool exact_atte
       // F32 keys and values with GGML_PREC_F32 stay F32 in that kernel: exact attention, without the weights in memory.
       if (fused) ggml_prec_set_acc(a, GGML_PREC_F32);
     }
-    // The matmul's output first, so that the Metal encoder kernels add the residual as they store it (same sums).
-    x = ggml_add(c, linear(layer.o, ggml_reshape_2d(c, a, kDim, queries)), leading(x));
+    x = residual(leading(x), linear(layer.o, ggml_reshape_2d(c, a, kDim, queries)));
     ggml_tensor* f = linear(layer.up, norm(layer.ffn_norm, x));
     f = cpu ? ggml_map_custom1(c, f, gelu_task, GGML_N_TASKS_MAX, nullptr) : ggml_gelu_erf(c, f);
     // Also stored as F16 by the matmul before it, for a faster matmul after it: with F16 and F32 weights only, as BF16
@@ -415,7 +425,7 @@ std::vector<float> Model::run(const std::vector<float>& patches, bool exact_atte
     // matrix-vector kernels, which read F32 there.
     const ggml_type down_type = layer.down.w->type;
     if (enc && queries == tokens && (down_type == GGML_TYPE_F16 || down_type == GGML_TYPE_F32)) f = ggml_cast(c, f, GGML_TYPE_F16);
-    x = ggml_add(c, linear(layer.down, f), x);
+    x = residual(x, linear(layer.down, f));
   }
   x = norm(w_->norm, x);
   const auto token = [&](int i) { return ggml_cont(c, ggml_view_2d(c, x, kDim, 1, x->nb[1], i * x->nb[1])); };
@@ -426,7 +436,8 @@ std::vector<float> Model::run(const std::vector<float>& patches, bool exact_atte
   ggml_cgraph* graph = ggml_new_graph_custom(c, kNodes, false);
   ggml_build_forward_expand(graph, logits);
   if (enc) {
-    constexpr int kMetalEncoder = 1 << 30;  // GGML_TENSOR_FLAG_METAL_ENCODER, added by tools/ggml_metal_fa_sg.patch
+    // GGML_TENSOR_FLAG_METAL_ENCODER (tools/ggml_metal_fa_sg.patch) and _METAL_TAIL_WIDE (ggml_metal_encoder_a19.patch)
+    constexpr int kMetalEncoder = 1 << 30 | 1 << 29;
     for (int i = 0; i < ggml_graph_n_nodes(graph); ++i) {
       ggml_tensor* node = ggml_graph_node(graph, i);
       if (node->op == GGML_OP_MUL_MAT || node->op == GGML_OP_FLASH_ATTN_EXT) node->flags |= kMetalEncoder;

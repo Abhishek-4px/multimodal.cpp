@@ -1,9 +1,24 @@
-Metal encoder kernels (ggml_metal_fa_sg.patch, ggml_metal_mul_mat_tail.patch) on the iPhone 17 Pro's A19 Pro too, and the
-matmul-tail fusion for F32, BF16 and quantized weights (the tensor kernel reads them as it reads F16) and for the exact
-GELU (GELU_ERF, the same formula as its own kernel). The per-SIMD-group attention kernel needs MPP's input cooperative
-tensors, which iOS 26.0 does not have: probe for them and fall back to ggml's tensor kernel without them. Apply after
-those two. Test: test-backend-ops -o FLASH_ATTN_EXT and -o MUL_MAT_TAIL on the chip.
+Metal encoder kernels (ggml_metal_fa_sg.patch, ggml_metal_mul_mat_tail.patch) on the iPhone 17 Pro's A19 Pro too. A
+caller that also sets GGML_TENSOR_FLAG_METAL_TAIL_WIDE gets the matmul-tail fusion for F32, BF16 and quantized weights
+(the tensor kernel reads them as it reads F16) and for the exact GELU (GELU_ERF, the same formula as its own kernel);
+without it, as for Whisper, the fusion is what ggml_metal_mul_mat_tail.patch made it: F16 weights and no erf. The
+per-SIMD-group attention kernel needs MPP's input cooperative tensors, which iOS 26.0 does not have: probe for them and
+fall back to ggml's tensor kernel without them. Apply after those two. Test: test-backend-ops -o FLASH_ATTN_EXT and
+-o MUL_MAT_TAIL on the chip.
 
+diff --git a/include/ggml.h b/include/ggml.h
+index c3b1693..eb9b6f6 100644
+--- a/include/ggml.h
++++ b/include/ggml.h
+@@ -501,6 +501,8 @@ extern "C" {
+         GGML_TENSOR_FLAG_COMPUTE = 16, // ...must be computed
+         // ...may take Metal's kernels for Whisper's encoder (MUL_MAT and FLASH_ATTN_EXT, Apple M6); its caller opts in
+         GGML_TENSOR_FLAG_METAL_ENCODER = 1 << 30,
++        // ...and, with it, MUL_MAT_TAIL also for F32, BF16 and quantized weights and the exact GELU (AST AudioSet opts in)
++        GGML_TENSOR_FLAG_METAL_TAIL_WIDE = 1 << 29,
+     };
+ 
+     enum ggml_tri_type {
 diff --git a/src/ggml-metal/ggml-metal-device.h b/src/ggml-metal/ggml-metal-device.h
 index 59cbea0..e1006fc 100644
 --- a/src/ggml-metal/ggml-metal-device.h
@@ -64,7 +79,7 @@ index e90e4f8..a60fe94 100644
  
                  dev->props.use_residency_sets = true;
 diff --git a/src/ggml-metal/ggml-metal-fusion.cpp b/src/ggml-metal/ggml-metal-fusion.cpp
-index bdd5242..de8f071 100644
+index bdd5242..0b27a8d 100644
 --- a/src/ggml-metal/ggml-metal-fusion.cpp
 +++ b/src/ggml-metal/ggml-metal-fusion.cpp
 @@ -821,7 +821,7 @@ static bool ggml_metal_fusion_check_mul_mat_add(
@@ -72,27 +87,33 @@ index bdd5242..de8f071 100644
  }
  
 -// MUL_MAT of F16 weights and the nodes after it that the tensor mat-mat kernel can apply to each output tile before it
-+// MUL_MAT of F16, F32, BF16 or quantized weights and the nodes after it that the tensor mat-mat kernel can apply to each output tile before it
++// MUL_MAT of F16 (or, opted in, F32, BF16 or quantized) weights and the nodes after it that the tensor mat-mat kernel can apply to each output tile before it
  // stores it: ADD of a weight bias row, then ADD of a residual or GELU, then a CPY to F16. Only a MUL_MAT that opts in,
  // and only its own dispatch asks for this; every other mat-mul path encodes the nodes one by one
  static bool ggml_metal_fusion_check_mul_mat_tail(
-@@ -846,7 +846,8 @@ static bool ggml_metal_fusion_check_mul_mat_tail(
+@@ -845,8 +845,14 @@ static bool ggml_metal_fusion_check_mul_mat_tail(
+     // the graph optimizer asks before the allocator has run: only the compute phase can compare memory
      const bool allocated = mode == GGML_METAL_FUSION_FULL;
  
++    // F32, BF16 and quantized weights, and the exact GELU, only where the caller also sets GGML_TENSOR_FLAG_METAL_TAIL_WIDE
++    const bool wide = mm->flags & GGML_TENSOR_FLAG_METAL_TAIL_WIDE;
++    const ggml_type type_w = mm->src[0]->type;
++    const bool weights = type_w == GGML_TYPE_F16 || (wide &&
++        (type_w == GGML_TYPE_F32 || type_w == GGML_TYPE_BF16 || ggml_is_quantized(type_w)));
++
      if (!(mm->flags & GGML_TENSOR_FLAG_METAL_ENCODER) || ggml_get_src_scale(mm, 0) != nullptr ||
 -        mm->src[0]->type != GGML_TYPE_F16 || (mm->src[1]->type != GGML_TYPE_F32 && mm->src[1]->type != GGML_TYPE_F16) ||
-+        (mm->src[0]->type != GGML_TYPE_F16 && mm->src[0]->type != GGML_TYPE_F32 && mm->src[0]->type != GGML_TYPE_BF16 &&
-+         !ggml_is_quantized(mm->src[0]->type)) || (mm->src[1]->type != GGML_TYPE_F32 && mm->src[1]->type != GGML_TYPE_F16) ||
++        !weights || (mm->src[1]->type != GGML_TYPE_F32 && mm->src[1]->type != GGML_TYPE_F16) ||
          mm->type != GGML_TYPE_F32 || !ggml_is_contiguous(mm)) {
          return false;
      }
-@@ -870,7 +871,8 @@ static bool ggml_metal_fusion_check_mul_mat_tail(
+@@ -870,7 +876,8 @@ static bool ggml_metal_fusion_check_mul_mat_tail(
          }
  
          if (node->op == GGML_OP_UNARY) {
 -            if (ggml_get_unary_op(node) != GGML_UNARY_OP_GELU) {
 +            const ggml_unary_op op = ggml_get_unary_op(node);
-+            if (op != GGML_UNARY_OP_GELU && op != GGML_UNARY_OP_GELU_ERF) {
++            if (op != GGML_UNARY_OP_GELU && !(wide && op == GGML_UNARY_OP_GELU_ERF)) {
                  return false;
              }
              continue;
@@ -142,7 +163,7 @@ index c3bd54e..40c1aa3 100644
                          ((device half *) dst)[tile + (uint64_t) n * M + m] = (half) x;
                      } else {
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 5254707..350ae1b 100644
+index 5254707..11e681c 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
 @@ -9536,7 +9536,8 @@ struct test_mul_mat_add : public test_case {
@@ -173,7 +194,7 @@ index 5254707..350ae1b 100644
      }
  
      std::string op_desc(ggml_tensor * t) override {
-@@ -9570,7 +9573,7 @@ struct test_mul_mat_tail : public test_case {
+@@ -9570,18 +9573,21 @@ struct test_mul_mat_tail : public test_case {
      }
  
      ggml_tensor * build_graph(ggml_context * ctx, ggml_context * ctx_weights) override {
@@ -182,7 +203,8 @@ index 5254707..350ae1b 100644
          ggml_tensor * b = ggml_new_tensor_2d(ctx, type_b, k, n);
  
          ggml_tensor * out = ggml_mul_mat(ctx, a, b);
-@@ -9578,10 +9581,13 @@ struct test_mul_mat_tail : public test_case {
+-        out->flags |= GGML_TENSOR_FLAG_METAL_ENCODER;
++        out->flags |= GGML_TENSOR_FLAG_METAL_ENCODER | GGML_TENSOR_FLAG_METAL_TAIL_WIDE;
          if (tail != TAIL_F16) {
              out = ggml_add(ctx, out, ggml_new_tensor_1d(ctx_weights, GGML_TYPE_F32, m));
          }
