@@ -398,8 +398,14 @@ else
         die "could not write to $build_dir" 'set MULTIMODAL_BUILD_DIR to a writable directory' 3
 fi
 installed=
-# $tmp/stop ends an unpack that still waits for its download; nothing is removed while it may be writing.
-trap ': >"$tmp/stop"; wait; rm -rf "$tmp"; if [ -n "$installed" ]; then rm -rf "$installed"; fi' 0
+# $tmp/stop ends an unpack that still waits for its download, and emptying the downloads ends one that has them all.
+# Nothing is removed while it may be writing, and a second Ctrl-C does not cut that short. The wait names the job:
+# bash can loop for ever on a bare wait after a signal.
+trap 'trap "" HUP INT TERM; : >"$tmp/stop"
+    for file in "$tmp"/*.tar.*; do [ ! -f "$file" ] || : >"$file"; done
+    [ -z "${!-}" ] || wait "$!" 2>/dev/null || :
+    rm -rf "$tmp"; if [ -n "$installed" ]; then rm -rf "$installed"; fi' 0
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -442,6 +448,25 @@ follow() {
     rm -f "$arriving"
 }
 
+# xz takes 36 and 58 s for the two CUDA archives on one thread and can use every core, each holding a block of up to
+# 192 MiB. It does not see a container's limit, so it gets 3/4 of the memory this process may use, and takes as many
+# threads as fit. Where that cannot be read, its own default stays.
+xz_options() {
+    group=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
+    set -- /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes
+    while [ -n "${group%/}" ]; do set -- "$@" "/sys/fs/cgroup$group/memory.max"; group=${group%/*}; done
+    grep . /proc/meminfo "$@" 2>/dev/null | awk -F: '
+        /meminfo:MemAvailable:/ { free = $NF / 1024 }
+        /memory[.](max|limit_in_bytes):[0-9]/ { if (!limit || $NF / 1048576 < limit) limit = $NF / 1048576 }
+        END {
+            if (!free) exit
+            if (limit && limit < free) free = limit
+            free *= 3 / 4
+            # One thread needs 65 MiB, so never less than that. Without the brackets, > would write a file.
+            printf "-T0 --memlimit=%dMiB", (free > 128 ? free : 128)
+        }'
+}
+
 # Unpacks $2, a file or - for stdin, into the staged install; $1 is the archive's name. The decompressor is our own
 # pipe: GNU tar's -z on stdin passes it 10 KiB at a time, which took 5 and 7 s longer for the two CUDA archives.
 untar() {
@@ -454,9 +479,8 @@ untar() {
     esac
     rm -f "$tmp/broken"
     # A pipe tells only tar's status, so a failed decompressor leaves a mark. What tar leaves unread is read here.
-    # xz (gzip ignores this) takes 36 and 58 s for the two CUDA archives on one thread, 9 and 17 s on four, at up
-    # to 2 GB of memory; eight would take 3 GB. The person's own XZ_DEFAULTS and XZ_OPT still count.
-    { XZ_DEFAULTS="-T4 ${XZ_DEFAULTS-}" "$1" -dc "$2" || : >"$tmp/broken"; } |
+    # gzip ignores XZ_DEFAULTS. The person's own XZ_DEFAULTS and XZ_OPT still count.
+    { XZ_DEFAULTS="$(xz_options) ${XZ_DEFAULTS-}" "$1" -dc "$2" || : >"$tmp/broken"; } |
         { unpacked=0; tar -xf - -C "$installed" || unpacked=$?; cat >/dev/null; exit "$unpacked"; } &&
         [ ! -e "$tmp/broken" ]
 }
@@ -464,9 +488,11 @@ untar() {
 sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
 
 # The same bytes go to tar and to the hash. $1 is the archive, the rest the files it arrives in. When tar stops
-# early, the rest is still read, so that the hash is of the whole download.
+# early, the rest is still read, so that the hash is of the whole download. This runs in the background: like Ctrl-C,
+# a hang-up or TERM does not reach it, and the installer ends it.
 unpack_stream() {
     whole=$1; shift
+    trap '' HUP TERM
     { failed=0; untar "$whole" - 2>"$tmp/unpack.log" || failed=1; cat >/dev/null; exit "$failed"; } <"$tmp/$whole.pipe" &
     for file do follow "${file%:*}"; done | tee "$tmp/$whole.pipe" | sha256 >"$tmp/$whole.sha256"
     wait "$!"
@@ -918,7 +944,7 @@ if [ -n "$only" ] && [ -L "$bin/multimodal" ]; then
 fi
 
 # The CLI resolves its executable path to find the runners in the same release.
-trap '' INT TERM
+trap '' HUP INT TERM
 stage installing "$prefix"
 release=$releases/${installed##*/.}
 mv "$installed" "$release" ||
@@ -927,6 +953,7 @@ installed=$release
 ln -s "$installed/bin/multimodal" "$installed/entry" && mv -f "$installed/entry" "$bin/multimodal" ||
     die "could not install $bin/multimodal" 'check write permissions in the bin directory'
 installed=
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
