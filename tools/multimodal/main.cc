@@ -516,7 +516,8 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
     return 0;
   }
   auto device = select_device(options.device, model, tag, options.text_encoder);
-  device.keep_default = !options.offload.empty() && options.offload != "none";
+  // rm names what was published as the default, not what this card would be given.
+  device.keep_default = options.command == "rm" || (!options.offload.empty() && options.offload != "none");
   // rm with an explicit precision removes it whichever device it was pulled for.
   const auto cached = options.command == "rm" && !tag.empty() ? model->precisions.find(std::string(tag))
                                                               : model->precisions.end();
