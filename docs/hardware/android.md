@@ -188,9 +188,11 @@ Time to finish one request. Peak memory, real-time users and how we measured are
 | AST AudioSet | Galaxy S25 | 8-bit | Multimodal.cpp<br>audio.cpp<br>PyTorch | **1.27 s**<br>1.96 s<br>1.46 s |
 | WeSpeaker ResNet34-LM | Galaxy S25 | 32-bit | Multimodal.cpp<br>audio.cpp | **206 ms**<br>1.04 s |
 | Nemotron 3 Diarization | Galaxy S25 | 60 s, 32-bit | Multimodal.cpp<br>audio.cpp | **2.29 s**<br>2.67 s |
+| Qwen Image 2.1 | Galaxy S25 | 512x512, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | 990 s<br>**968 s** |
 | FLUX.3 Klein | Galaxy S25 | 512x512, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **473 s**<br>693 s |
 | Z-Image Turbo | Galaxy S25 | 512x512, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **729 s**<br>758 s |
 | FLUX.2 Klein | Galaxy S25 | 512x512, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | 523 s<br>**467 s** |
+| Qwen Image 2.1 Turbo | Galaxy S25 | 512x512, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | 681 s<br>**667 s** |
 | Wan2.2 TI2V-5B | Galaxy S25 | tiny test clip, 4-bit | Multimodal.cpp<br>stable-⁠diffusion.cpp | **47.6 s**<br>152 s |
 
 ## Build into an Android app
