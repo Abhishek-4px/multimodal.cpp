@@ -160,7 +160,7 @@ const refresh = () => refreshing ??= (async () => {
     }
     await findVoices(S.manifests[S.speech.model]);
     $("#offline").hidden = true;
-    api("/v1/system").then(reply => reply.json()).then(found => { S.computer = found; drawComputer(); drawRows(); drawDock(); if (found.cloud) cloud.url = found.cloud; }, () => {});
+    api("/v1/system").then(reply => reply.json()).then(found => { S.computer = found; drawComputer(); drawRows(); drawDock(); if (found.cloud) { cloud.url = found.cloud; if (S.menu === "model") openMenu("model", true); } }, () => {});
   } catch { $("#offline").hidden = false; }
   refreshing = null;
 })();
