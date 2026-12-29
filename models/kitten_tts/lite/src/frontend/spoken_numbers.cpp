@@ -315,11 +315,48 @@ string leading_zeros(const string& s) {
     });
 }
 
+// Fraction signs are written out, "2 1/2" gets its "and" and "1/2 lb" its unit; the front ends then say the "1/2".
+string fractions(string s) {
+    static const struct { const char *sign, *written; } signs[] = {
+        {"\xc2\xbd", "1/2"}, {"\xc2\xbc", "1/4"}, {"\xc2\xbe", "3/4"}, {"\xe2\x85\x93", "1/3"}, {"\xe2\x85\x94", "2/3"},
+        {"\xe2\x85\x95", "1/5"}, {"\xe2\x85\x96", "2/5"}, {"\xe2\x85\x97", "3/5"}, {"\xe2\x85\x98", "4/5"},
+        {"\xe2\x85\x99", "1/6"}, {"\xe2\x85\x9a", "5/6"}, {"\xe2\x85\x9b", "1/8"}, {"\xe2\x85\x9c", "3/8"},
+        {"\xe2\x85\x9d", "5/8"}, {"\xe2\x85\x9e", "7/8"}};
+    for (const auto& f : signs)
+        for (size_t i = 0; (i = s.find(f.sign, i)) != string::npos;)
+            s.replace(i, std::string_view(f.sign).size(), string(i && alnum(s[i - 1]) ? " " : "") + f.written);
+    if (s.find('/') == string::npos) return s;
+
+    static const struct { const char *written, *one, *more; } units[] = {
+        {"%", "percent", "percent"}, {"lb", "pound", "pounds"}, {"lbs", "pound", "pounds"},
+        {"oz", "ounce", "ounces"}, {"kg", "kilogram", "kilograms"}, {"ml", "milliliter", "milliliters"},
+        {"km", "kilometer", "kilometers"}, {"mi", "mile", "miles"}, {"ft", "foot", "feet"}, {"hr", "hour", "hours"},
+        {"hrs", "hour", "hours"}, {"tsp", "teaspoon", "teaspoons"}, {"tbsp", "tablespoon", "tablespoons"}};
+    static const std::regex fraction(
+        "(\\d[ -])?(\\d{1,2})/(\\d{1,2})(?![\\d/]|(?:st|nd|rd|th)\\b)"
+        "(?: ?(%|(?:lbs?|oz|kg|ml|km|mi|ft|hrs?|tsp|tbsp)\\b))?((?:-|\xe2\x80\x93)(?=\\d))?",
+        std::regex::icase);
+    return rewrite(s, fraction, [&](const std::smatch& m, size_t from, size_t to) {
+        const bool whole = m[1].matched;
+        size_t first = from;  // where the number starts
+        while (first && digit(s[first - 1])) --first;
+        // Not "24/7", a date, or the end of "10/4 1/2" or "2.5 1/2".
+        if (std::stoi(m.str(2)) >= std::stoi(m.str(3)) || (!whole && first != from) || joined(s, first, "/.:"))
+            return m.str(0);
+        string said = (whole ? string(1, s[from]) + " and " : "") + m.str(2) + "/" + m.str(3), unit = m.str(4);
+        for (char& c : unit) c = static_cast<char>(c | 0x20);
+        for (const auto& u : units)
+            if (unit == u.written) said += string(" ") + (whole ? u.more : u.one);
+        return said + (m[5].matched ? " to " : alnum(at(s, to)) ? " " : "");
+    });
+}
+
 }  // namespace
 
 std::string spoken_numbers(const std::string& text, const Letters& letters) {
-    if (text.find_first_of("0123456789") == std::string::npos) return text;
-    return leading_zeros(money(letter_suffixes(minus_signs(ranges(times(phones(text), letters))), letters)));
+    const string said = fractions(text);
+    if (said.find_first_of("0123456789") == string::npos) return said;
+    return leading_zeros(money(letter_suffixes(minus_signs(ranges(times(phones(said), letters))), letters)));
 }
 
 }  // namespace kt_numbers
