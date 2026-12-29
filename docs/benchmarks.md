@@ -33,6 +33,7 @@ Open a model for its chart and exact numbers on every device.
 | [KittenTTS Micro 0.8](benchmarks/kittentts-micro-0-8.md) | RTX 4090 | – | Ryzen 9 7950X3D | – | – |
 | [KittenTTS Nano 0.8](benchmarks/kittentts-nano-0-8.md) | RTX 4090 | – | Ryzen 9 7950X3D | – | – |
 | [Kyutai TTS 1.6B](benchmarks/kyutai-tts-1-6b.md) | – | – | Ryzen 9 7950X3D | – | – |
+| [Mithi V1 Flash](benchmarks/mithi-v1-flash.md) | RTX 4090 | RX 7900 XTX | Ryzen 9 7950X3D | – | – |
 
 ### Transcription
 
