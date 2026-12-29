@@ -715,6 +715,7 @@ CliOptions parse_cli(int argc, char** argv) {
       if (list && !iphone::requested(options.device)) usage("list accepts only --device iphone[:UDID]");
     }
     else if (!literal && (run || listen || serve) && arg == "--offload") options.offload = next();
+    else if (!literal && (run || options.command == "pull") && (arg == "-y" || arg == "--yes")) options.yes = true;
     else if (!literal && (run || serve || options.command == "pull") && arg == "--text-encoder") options.text_encoder = next();
     else if (!literal && run && (arg == "-o" || arg == "--output")) options.output = next();
     else if (!literal && run && arg == "--task") options.task = next();
@@ -1034,6 +1035,15 @@ const Precision& select_text_encoder(const Model& model, const Precision& precis
 
 void note_free_memory(const Device& device) { first_memory(device); }
 
+bool in_a_container() {
+#ifdef __linux__
+  std::error_code error;
+  return fs::exists(system_path("/.dockerenv"), error) || fs::exists(system_path("/run/.containerenv"), error);
+#else
+  return false;
+#endif
+}
+
 std::string driver_fix(const std::string& backend) {
 #ifdef __linux__
   std::error_code error;
@@ -1054,8 +1064,7 @@ std::string driver_fix(const std::string& backend) {
   } else {
     return {};
   }
-  if (fs::exists(system_path("/.dockerenv"), error) || fs::exists(system_path("/run/.containerenv"), error))
-    return in_container;
+  if (in_a_container()) return in_container;
   std::ifstream release(system_path("/etc/os-release"));
   for (std::string row; std::getline(release, row);) {
     if (row == "ID=ubuntu") return "run: " + command;

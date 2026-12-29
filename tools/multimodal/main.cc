@@ -111,7 +111,8 @@ constexpr std::string_view help =
     "  --text-encoder NAME                    (also pull and serve; names in: multimodal show <model>)\n"
     "  --seed N   --steps N   --size WxH      --threads N\n"
     "  --voice NAME        --language CODE    --instructions TEXT    --speed N\n"
-    "  --stream            --play             -o FILE|-          -n IMAGES\n\n"
+    "  --stream            --play             -o FILE|-          -n IMAGES\n"
+    "  -y, --yes                              (also pull: download without asking)\n\n"
     "Listen options (also --set, --language, --device):\n"
     "  --mic NAME          --list-mics\n\n"
     "Serve options (ps and stop take --host and --port):\n"
@@ -131,7 +132,7 @@ constexpr std::string_view getting_started =
     "  multimodal --help                                every command\n\n"
     "A model downloads the first time you use it.\n";
 
-// A download of this size or more waits for a yes at a terminal.
+// A download of this size or more waits for the yes of a person at a shell.
 constexpr std::uintmax_t ask_above = 20'000'000'000;
 
 // A yes from the person at the terminal. Ctrl-C ends the program here: the handler that lets a run finish would leave
@@ -151,6 +152,16 @@ bool terminal(FILE* file) {
   return _isatty(_fileno(file)) != 0;
 #else
   return isatty(fileno(file)) != 0;
+#endif
+}
+
+// A person typed this command: it leads its terminal's foreground job. Not so in a script, under timeout or make, or
+// with &. A container may have a terminal that nobody types into (docker run -t without -i), and Windows cannot tell.
+bool typed_at_a_shell() {
+#ifdef _WIN32
+  return false;
+#else
+  return getpid() != 1 && getpgrp() == getpid() && tcgetpgrp(STDIN_FILENO) == getpid() && !in_a_container();
 #endif
 }
 
@@ -782,13 +793,13 @@ int run_model(const Catalog& catalog, const CliOptions& options, const fs::path&
   download.reuse_verification = options.command == "run" || listening;
   download.interrupted = interrupted;
   download.offline = std::getenv("MULTIMODAL_MCP_CALL");
-  // The size before anything starts, for a person at a terminal. A script is never asked: its download goes ahead.
+  // The size before anything starts, on a terminal. Only a person at a shell is asked; others go ahead.
   if (progress && !download.offline && !needs_conversion(*model, precision)) {
     auto missing = precision.files;
     std::erase_if(missing, [&](const auto& file) { return files_cached(model_files, {file}); });
     if (const auto size = download_size(missing)) {
       std::cerr << "download " << label << "  " << format_size(size) << '\n';
-      if (size >= ask_above && terminal(stdin) && !confirmed("Download it?"))
+      if (size >= ask_above && !options.yes && typed_at_a_shell() && !confirmed("Download it?"))
         throw CliError(1, "nothing was downloaded",
                        "answer y to download, or look for a smaller precision with: multimodal show " + model->id);
     }

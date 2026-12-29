@@ -32,7 +32,7 @@ struct CliOptions {
   int threads = 0;
   int count = 1;  // run -n: how many images
   bool help = false, json = false, quiet = false, verbose = false, all = false, stream = false, play = false, no_ui = false,
-       list_mics = false;
+       list_mics = false, yes = false;  // yes: download without asking
   std::vector<Assignment> params, inputs;
   std::vector<std::string> more;  // recordings after the first one
   std::string listed_path;  // the file that a list named, when the upload is a copy of it
@@ -94,6 +94,7 @@ std::string driver_fix(const std::string& backend);
 // A line about this computer's GPU: the CPU package does not use it (and what to run), or nvidia-smi fails or does not
 // answer with the driver loaded. "" when there is nothing to say.
 std::string gpu_note();
+bool in_a_container();  // Docker or Podman, on Linux
 // --device iphone: a CPU-only precision of a model that has Metal precisions has no runner in the iPhone app.
 void check_phone_precision(const Model& model, const Precision& precision, const Device& device,
                            std::string_view display_id);
