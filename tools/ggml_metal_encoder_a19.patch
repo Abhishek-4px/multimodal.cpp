@@ -34,7 +34,7 @@ index 59cbea0..e1006fc 100644
      bool use_shared_buffers;
  
 diff --git a/src/ggml-metal/ggml-metal-device.m b/src/ggml-metal/ggml-metal-device.m
-index e90e4f8..6751abd 100644
+index e90e4f8..8080142 100644
 --- a/src/ggml-metal/ggml-metal-device.m
 +++ b/src/ggml-metal/ggml-metal-device.m
 @@ -1534,8 +1534,9 @@ ggml_metal_device_t ggml_metal_device_init(int device, int n_devices) {
@@ -49,14 +49,17 @@ index e90e4f8..6751abd 100644
  
                  const int64_t t_probe = ggml_time_us();
  
-@@ -1598,9 +1599,35 @@ ggml_metal_device_t ggml_metal_device_init(int device, int n_devices) {
+@@ -1597,10 +1598,37 @@ ggml_metal_device_t ggml_metal_device_init(int device, int n_devices) {
+                     if (!probe(@[@"half"])) {
                          GGML_LOG_WARN("%s: - the tensor API is not supported in this environment - disabling\n", __func__);
                          dev->props.has_tensor = false;
-                     } else if (dev->props.has_bfloat && !probe(@[@"bfloat"])) {
+-                    } else if (dev->props.has_bfloat && !probe(@[@"bfloat"])) {
 -                        GGML_LOG_WARN("%s: - the tensor API does not support bfloat - disabling bfloat support\n", __func__);
 -                        dev->props.has_bfloat = false;
++                    } else if (!probe(@[@"bfloat"])) {
 +                        // the first iOS 26.0: its tensor matmuls also return wrong values (test-backend-ops -o MUL_MAT
-+                        // fails on an A19 Pro), so take the simdgroup kernels, which read bfloat too
++                        // fails on an A19 Pro), so take the simdgroup kernels, which read bfloat too. Not gated on
++                        // has_bfloat: GGML_METAL_BF16_DISABLE clears it, and those matmuls are just as wrong then
 +                        GGML_LOG_WARN("%s: - the tensor API does not support bfloat on this OS - disabling\n", __func__);
 +                        dev->props.has_tensor = false;
 +                    }
