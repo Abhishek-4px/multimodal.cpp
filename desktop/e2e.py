@@ -7,7 +7,7 @@
                                 server too
   python3 e2e.py hooked APP     a build with the e2e feature, a test token and POSTHOG_HOST=http://127.0.0.1:8765:
                                 what is sent and that other programs' requests are not, the off switch, the
-                                microphone, saving a file, reusing a running server, a server that stops
+                                microphone, saving a file and saying so, reusing a running server, a server that stops
 """
 import atexit
 import getpass
@@ -294,6 +294,7 @@ def hooked(path):
     probe = wait("the microphone check", 900, lambda: app.said("TITLE E2E probe "))
     done = wait("the requests", 600, lambda: app.said("TITLE E2E done") or app.said("TITLE E2E error"))
     assert done == "TITLE E2E done", done
+    assert app.said("TITLE E2E note Saved to Downloads"), "the page was not told that the file was saved"
     wait("the events", 30, lambda: len(events) >= 5)
     another_program()
     time.sleep(8)
