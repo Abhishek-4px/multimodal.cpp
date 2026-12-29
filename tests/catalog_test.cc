@@ -56,9 +56,12 @@ int main(int argc, char** argv) {
     const auto& seed = omni.params.at("seed");
     require(seed.flag == "--seed" && seed.server == "seed" && seed.def.is_null() &&
                 mm::validate_request(omni, {{"seed", 4294967295LL}}, {{"text", "Hello."}}, "tts").empty() &&
-                !mm::validate_request(omni, {{"seed", 4294967296LL}}, {{"text", "Hello."}}, "tts").empty() &&
+                mm::validate_request(omni, {{"seed", 4294967296LL}}, {{"text", "Hello."}}, "tts")
+                        .find("0-4294967295") != std::string::npos &&
                 !mm::validate_request(omni, {{"seed", -1}}, {{"text", "Hello."}}, "tts").empty(),
             "OmniVoice accepts an optional unsigned 32-bit seed");
+    require(mm::render_show(omni).find("0 to 4294967295") != std::string::npos,
+            "OmniVoice should display the exact seed range");
     for (const char* id : {"chatterbox-turbo", "chatterbox-turbo-clone"})
       for (const auto& [name, precision] : find(catalog, id).precisions)
         require(precision.server_config.contains("max_chunk_chars"),
