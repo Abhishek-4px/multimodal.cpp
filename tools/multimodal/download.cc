@@ -17,6 +17,7 @@
 #include <charconv>
 #include <chrono>
 #include <cctype>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -1091,12 +1092,10 @@ Pieces plan_pieces(const fs::path& part, std::uint64_t size) {
   std::error_code error;
   // Appending a piece to the .part file needs room for it twice.
   if (count < 2 || fs::space(part.parent_path(), error).available < left + left / count) return {};
-  std::ofstream(part, std::ios::binary | std::ios::app);
   for (std::uint64_t i = 1; i < count; ++i) {
     const auto first = have + left / count * i;
     auto piece = part;
     piece += '.' + std::to_string(first);
-    std::ofstream(piece, std::ios::binary | std::ios::app);
     pieces.emplace(first, piece);
   }
   return pieces;
@@ -1121,9 +1120,10 @@ void append_piece(const fs::path& part, std::uint64_t first, const fs::path& pie
 }
 
 // Fetches a file of `size` bytes: the .part file holds the first piece and each other piece a file of its own. Every
-// one of up to `at_once` connections takes the next piece when it has one; this thread appends them in order.
+// one of up to `at_once` connections takes the next piece when it has one; this thread appends them in order and takes
+// them out of `pieces`.
 Transfer fetch_pieces(const std::string& address, const fs::path& part, const std::string& token, std::uint64_t size,
-                      const Pieces& pieces, std::uint64_t at_once, Progress& progress, const DownloadOptions& options) {
+                      Pieces& pieces, std::uint64_t at_once, Progress& progress, const DownloadOptions& options) {
   std::vector<std::pair<Piece, fs::path>> jobs{{{0, pieces.begin()->first}, part}};
   for (auto it = pieces.begin(); it != pieces.end(); ++it) {
     const auto next = std::next(it);
@@ -1145,50 +1145,74 @@ Transfer fetch_pieces(const std::string& address, const fs::path& part, const st
   std::atomic<std::size_t> next = 0;
   std::size_t appended = 1;  // the first piece is the .part file itself
   const auto append = [&] {
-    for (; appended < jobs.size() && in[0] && in[appended]; ++appended)
+    for (; appended < jobs.size() && in[0] && in[appended]; ++appended) {
       append_piece(part, jobs[appended].first.first, jobs[appended].second, options);
+      pieces.erase(jobs[appended].first.first);
+    }
   };
   std::mutex mutex;
+  std::condition_variable ended;  // wakes this thread at once: a refused pull holds the cache lock while it waits
   Transfer failure;
   std::exception_ptr thrown;
-  std::atomic<std::size_t> running = std::min<std::size_t>(at_once, jobs.size());
+  std::size_t running = 0;  // workers, under `mutex` once they start
+  const auto work = [&](StopToken done) {
+    try {
+      auto quiet = options;  // the caller's functions are called from the caller's thread only
+      quiet.on_bytes = nullptr;
+      quiet.interrupted = [&stop, done] { return stop || done.stop_requested(); };
+      // Kept from piece to piece, so that another connection is tried twice for each worker, not for each piece.
+      Progress silent(&progress);
+      for (std::size_t i; !stop && (i = next++) < jobs.size();) {
+        const auto& [piece, path] = jobs[i];
+        // The .part file is longer than its piece when an append was killed.
+        if (downloaded_size(path) < piece.end - piece.first) {
+          std::uint64_t offset = 0;
+          auto response = fetch_resuming(address, path, token, piece, offset, silent, quiet);
+          if (!response.complete) {
+            std::lock_guard lock(mutex);
+            if (!stop.exchange(true)) failure = std::move(response);
+            break;
+          }
+        }
+        in[i] = true;
+      }
+    } catch (...) {
+      std::lock_guard lock(mutex);
+      if (!stop.exchange(true)) thrown = std::current_exception();
+    }
+    std::lock_guard lock(mutex);
+    --running;
+    ended.notify_one();
+  };
   {
     std::vector<StopThread> threads;  // joined when the block ends
-    progress.connected(resumed);
-    for (std::size_t n = running; n; --n) {
-      threads.emplace_back([&](StopToken done) {
-        try {
-          auto quiet = options;  // the caller's functions are called from the caller's thread only
-          quiet.on_bytes = nullptr;
-          quiet.interrupted = [&stop, done] { return stop || done.stop_requested(); };
-          // Kept from piece to piece, so that another connection is tried twice for each worker, not for each piece.
-          Progress silent(&progress);
-          for (std::size_t i; !stop && (i = next++) < jobs.size();) {
-            const auto& [piece, path] = jobs[i];
-            // The .part file is longer than its piece when an append was killed.
-            if (downloaded_size(path) < piece.end - piece.first) {
-              std::uint64_t offset = 0;
-              auto response = fetch_resuming(address, path, token, piece, offset, silent, quiet);
-              if (!response.complete) {
-                std::lock_guard lock(mutex);
-                if (!stop.exchange(true)) failure = std::move(response);
-                break;
-              }
-            }
-            in[i] = true;
-          }
-        } catch (...) {
+    const auto start = [&](std::size_t count) {
+      while (threads.size() < count) {
+        {
           std::lock_guard lock(mutex);
-          if (!stop.exchange(true)) thrown = std::current_exception();
+          ++running;
         }
-        --running;
-      });
-    }
-    while (running) {
-      std::this_thread::sleep_for(100ms);
+        threads.emplace_back(work);
+      }
+    };
+    const auto most = std::min<std::size_t>(at_once, jobs.size());
+    progress.connected(resumed);
+    start(1);  // alone until the server sends bytes, so that what it refuses is asked for once
+    const auto all_ended = [&] {
+      std::unique_lock lock(mutex);
+      return ended.wait_for(lock, 100ms, [&] { return !running; });
+    };
+    while (!all_ended()) {
       if (interrupted(options)) stop = true;
-      progress.update(here(), size, resumed);
-      if (!stop) append();
+      const auto bytes = here();
+      progress.update(bytes, size, resumed);
+      if (stop) continue;
+      if (bytes > resumed && threads.size() < most) {
+        // Every piece has its file from here on, so that the next pull goes on with the same pieces.
+        for (const auto& [_, piece] : pieces) std::ofstream(piece, std::ios::binary | std::ios::app);
+        start(most);
+      }
+      append();
     }
   }
   check_interrupt(options);
@@ -1218,17 +1242,18 @@ void download_file(const std::string& file, const fs::path& dest, const std::str
   for (int attempt = 0; attempt < 2; ++attempt) {
     std::uint64_t offset = 0;
     Transfer response;
-    const auto pieces = plan_pieces(part, size);
-    if (!pieces.empty()) {
+    auto pieces = plan_pieces(part, size);
+    const bool split = !pieces.empty();
+    if (split) {
       offset = partial_bytes(part);
       response = fetch_pieces(address, part, token, size, pieces, connections, progress, options);
-      // An error status can be the server refusing one more connection, or passing: go on over one, keeping what is
-      // here. Its own error is the one that is reported.
-      if (!response.complete && !response.whole && response.status && response.status != 416)
-        response = fetch_pieces(address, part, token, size, pieces_of(part), 1, progress, options);
+      // 403, 429 or a server error can be one connection too many, or pass: go on over one, keeping what is here. Its
+      // own error is the one that is reported.
+      if (!response.complete && (response.status == 403 || response.status == 429 || response.status >= 500))
+        response = fetch_pieces(address, part, token, size, pieces, 1, progress, options);
     }
     // A server without ranges is left to one plain request, and so is a file that is shorter than expected (416).
-    if (pieces.empty() || response.whole || response.status == 416) {
+    if (!split || response.whole || response.status == 416) {
       remove_pieces(part);
       response = fetch_resuming(address, part, token, {}, offset, progress, options);
     }

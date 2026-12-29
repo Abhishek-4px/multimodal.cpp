@@ -75,9 +75,11 @@ def main(executable):
 
         def pieces(self, byte_range, kind):
             """A mirror with Range requests, or without ("norange"). The first answer from byte 8 to 11 is cut short.
-            "busy" answers every request from byte 8 with 503, "busyonce" only the first."""
+            "busy" answers every request from byte 8 with 503, "busyonce" only the first; "gone" has nothing."""
             honoured = kind != "norange"
             ranged.append(byte_range)
+            if kind == "gone":
+                return self.send_error(404)
             if kind.startswith("busy") and byte_range.startswith("bytes=8-") and (
                     kind == "busy" or ranged.count(byte_range) == 1):
                 time.sleep(2)  # the other pieces are in by now
@@ -101,7 +103,7 @@ def main(executable):
             byte_range = self.headers.get("Range")
             if (kind := self.path.split("/")[1]) in paced:
                 return self.pace(kind, byte_range)
-            if kind in ("pieces", "norange", "busy", "busyonce"):
+            if kind in ("pieces", "norange", "busy", "busyonce", "gone"):
                 return self.pieces(byte_range, kind)
             seen.append((self.path, authorization, byte_range))
             content_range = None
@@ -491,7 +493,8 @@ def main(executable):
                 # A large file comes over several Range requests (here a few bytes are large), with each client. A piece
                 # that breaks is resumed, a stopped pull goes on from what each piece has, and a mirror without ranges
                 # still serves the file. A piece answered with an error is asked for again over one connection, and
-                # nothing that is already here is fetched again, by this pull or by the next one.
+                # nothing that is already here is fetched again, by this pull or by the next one. A file that is not
+                # there is asked for once and leaves nothing behind.
                 proxied = {"HTTPS_PROXY": "http://127.0.0.1:9", "NO_PROXY": "*"}
                 for client, proxy in (("built-in", {}), ("curl", proxied)):
                     each = [f"bytes={first}-{first + 3}" for first in range(0, 48, 4)] + ["bytes=48-54"]
@@ -502,6 +505,7 @@ def main(executable):
                              ["bytes=4-29", "bytes=40-54"]),
                             ("joining", "pieces", {"": payload[:40], ".30": payload[30:]}, []),
                             ("no ranges", "norange", {}, None),
+                            ("gone", "gone", {}, ["bytes=0-3"]),
                             ("busy once", "busyonce", {}, again),
                             ("busy", "busy", {}, again),
                             ("after busy", "pieces", {}, ["bytes=8-11", "bytes=9-11"])):
@@ -518,6 +522,9 @@ def main(executable):
                                  "HF_ENDPOINT": f"http://127.0.0.1:{server.server_port}/{mirror}"})
                         if mirror == "busy":
                             assert result.returncode and "HTTP 503" in result.stderr, (case, client, result.stderr)
+                        elif mirror == "gone":
+                            assert result.returncode and "HTTP 404" in result.stderr, (case, client, result.stderr)
+                            assert not list(stored.glob("*.part*")), (case, client)
                         else:
                             assert result.returncode == 0, (case, client, result.stderr, ranged)
                             assert (stored / asset).read_bytes() == payload, (case, client)
