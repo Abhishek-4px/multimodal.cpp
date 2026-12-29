@@ -908,6 +908,12 @@ bool newer_than_tested(const Precision& precision, const Device& device) {
   return capability && *capability > *precision.cuda_default_max_compute_capability;
 }
 
+// The runners that read "offload". The others are not given it: some model plugins refuse an option they do not know.
+bool reads_offload(const std::string& runner) {
+  return runner == "qwen-image-21" || runner == "flux2-klein" || runner == "flux-image-3" ||
+         runner == "minimax-h3-image" || runner == "edge-wan" || runner == "edge-ltx" || runner == "z-image";
+}
+
 }  // namespace
 
 std::vector<Choice> device_choices() {
@@ -1182,8 +1188,9 @@ bool offload_auto_applies(json config, const Device& device) {
   set_offload(entry, nullptr, device);  // Wan on a small Radeon card loads by phase, with or without auto
   const auto options = entry.value("options", json::object());
   if (options.value("offload", json("none")) != "none") return false;  // it offloads already
-  // The runners that read the option, each with its other settings that already do what "auto" would.
   const auto runner = entry.value("backend", std::string());
+  if (!reads_offload(runner)) return false;
+  // Each runner's other settings can already do what "auto" would.
   if (runner == "qwen-image-21") return !options.value("stream_denoise_blocks", false);
   if (runner == "flux2-klein" || runner == "flux-image-3") return !options.value("stream_text", false);
   // No resident layers is its default: every denoising layer streams already.
@@ -1192,11 +1199,12 @@ bool offload_auto_applies(json config, const Device& device) {
   if (runner == "edge-wan" || runner == "edge-ltx")
     return options.value("max_vram_gb", 21.0) != 0 && options.value("dit_segment_mb", 0) == 0 &&
            !options.value("stage_weights", false);
-  return runner == "z-image";
+  return true;  // z-image
 }
 
 void set_offload(json& entry, const json& offload, const Device& device) {
-  if (!offload.is_null()) entry["options"]["offload"] = offload;
+  if (!offload.is_null() && reads_offload(entry.at("backend").get_ref<const std::string&>()))
+    entry["options"]["offload"] = offload;
   if (entry.at("backend") != "edge-wan" || device.backend != "rocm" || (!offload.is_null() && offload != "auto")) return;
   const auto card = rocm_total_memory(device.index);
   std::error_code error;
@@ -1285,9 +1293,13 @@ std::string smaller_precision_hint(const Model& model, const Precision& precisio
 void warn_low_memory(const Model& model, const Precision& precision, const Device& device, const std::string& offload,
                      std::string_view display_id, bool loading) {
   // Models on the CPU and on Metal take main memory. A phone has its own limit, and --offload moves what a graphics
-  // card cannot hold into main memory.
+  // card cannot hold into main memory, for the runners that read it.
   const bool card = device.backend == "cuda" || device.backend == "rocm";
-  if (!device.phone.empty() || (card && !offload.empty() && offload != "none")) return;
+  if (!device.phone.empty() ||
+      (card && !offload.empty() && offload != "none" &&
+       reads_offload(runner_config(model, precision, device.backend, ".").at("models").at(0).at("backend")
+                         .get_ref<const std::string&>())))
+    return;
   const auto gib = [](std::uint64_t bytes) { return static_cast<double>(bytes) / (uint64_t{1} << 30); };
   // A card that loads the model now counts what is free. Everything else follows the web page: the whole memory, a near
   // miss passes, and a precision without an estimate counts the size of its download.

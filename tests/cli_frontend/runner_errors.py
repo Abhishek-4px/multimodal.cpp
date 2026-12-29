@@ -125,12 +125,13 @@ def test(executable, backend="cpu"):
                  {"text": {"main": True, "types": ["txt"]}, "ref_audio": {"types": ["wav"], "tasks": ["clone"]}},
                  {}, ["wav", "pcm"], stream=True)
         # Runner configurations as the catalog has them, on a GPU: the out-of-memory hint names --offload auto for the
-        # first four, where it would add offload, and not for the others.
+        # first five, where it would add offload, and not for the others.
         offload_runners = {
             "qwen-f32": ("qwen-image-21", {"flash_attention": True}),
             "klein": ("flux2-klein", {}),
             "z-image": ("z-image", {}),
             "ltx": ("edge-ltx", {"max_vram_gb": 23.3, "dit_offload": True}),
+            "flux3": ("flux-image-3", {}),
             "qwen-q8": ("qwen-image-21", {"offload": "auto"}),
             "qwen-turbo-f32": ("qwen-image-21", {"stream_denoise_blocks": True}),
             "klein-f32": ("flux2-klein", {"stream_text": True}),
@@ -224,7 +225,7 @@ def test(executable, backend="cpu"):
             "hint: free memory, choose a smaller precision, size or length, or add --offload auto",
             "hint: free device memory, for example by unloading idle models, choose a smaller precision, or add --offload auto",
         ]
-        for model in ("qwen-f32", "klein", "z-image", "ltx"):
+        for model in ("qwen-f32", "klein", "z-image", "ltx", "flux3"):
             assert hints(model) == offload_hints, (model, hints(model))
             for without in (hints(model, "--offload", "auto"), hints(model, device="cpu")):
                 assert not any("--offload" in line for line in without), (model, without)
@@ -233,8 +234,16 @@ def test(executable, backend="cpu"):
             "hint: free memory, or choose a smaller precision, size or length",
             "hint: free device memory, for example by unloading idle models, or choose a smaller precision",
         ]
-        for model in list(offload_runners)[4:]:
+        for model in list(offload_runners)[5:]:
             assert not any("--offload" in line for line in hints(model)), (model, hints(model))
+        # --offload goes only to a runner that reads it: some model plugins refuse an option they do not know.
+        for model, (backend_name, _) in offload_runners.items():
+            for written in (root / "cache" / "runners").glob(model + "--*.json"):
+                written.unlink()
+            cli("memory", model, "hello", "--device", "cuda:0", "--offload", "auto", MULTIMODAL_TEST_BACKEND="cuda")
+            written = next((root / "cache" / "runners").glob(model + "--*.json"))
+            options = json.loads(written.read_text())["models"][0].get("options", {})
+            assert options.get("offload") == (None if backend_name == "multimodal" else "auto"), (model, options)
         # An out-of-memory error names the largest smaller precision that fits the free memory, if there is one.
         card = {"MULTIMODAL_TEST_BACKEND": "cuda", "PATH": str(smi.parent) + os.pathsep + env["PATH"]}
         for free, named in ((7168, "big:f16"), (6400, "big:q8_0"), (4096, "big:q8_0"), (1024, None)):
@@ -246,6 +255,14 @@ def test(executable, backend="cpu"):
         for mode, status in (("memory", 500), ("vram", 503)):
             serve_and_check(executable, root, dict(env, MM_TEST_RUNNER_MODE=mode, MM_TEST_FREE_MIB="4096", **card),
                             status)
+        # Only a runner that reads --offload stands in for the low-memory warning.
+        streamed = json.loads(big.read_text())
+        for precision in streamed["precisions"].values():
+            precision["server_config"] = {"backend": "z-image"}
+        (catalog / "big-image.json").write_text(json.dumps(dict(streamed, id="big-image")))
+        for model, warned in (("big", True), ("big-image", False)):
+            result = cli("memory", model, "hello", "--device", "cuda:0", "--offload", "auto", MM_TEST_FREE_MIB="4096", **card)
+            assert (f"warning: {model}:f32 needs about " in result.stderr) == warned, result
         design = cli("voice", "omnivoice", "hello", "--instructions", "A warm voice.", "--device", "cpu")
         assert design.returncode == 1 and not design.stdout, design
         assert design.stderr.splitlines()[:2] == [
