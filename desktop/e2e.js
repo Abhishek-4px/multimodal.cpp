@@ -6,6 +6,23 @@
   const say = text => { document.title = "E2E " + text; };
   const sleep = ms => new Promise(done => setTimeout(done, ms));
 
+  if (location.pathname.endsWith("report.html")) { // Report a problem
+    const look = setInterval(async () => {
+      const text = document.getElementById("text"), preview = document.getElementById("preview");
+      if (!preview.textContent) return;
+      clearInterval(look);
+      text.value = "E2E: it stopped";
+      text.dispatchEvent(new Event("input"));
+      say("preview " + encodeURIComponent(preview.textContent));
+      await sleep(5000); // e2e.py takes a picture and checks that nothing was sent yet
+      document.getElementById("send").click();
+      const sent = document.getElementById("sent");
+      while (!/^(Sent|It could not)/.test(sent.textContent)) await sleep(200);
+      say("report " + sent.textContent);
+    }, 200);
+    return;
+  }
+
   if (location.hostname !== "127.0.0.1") { // the app's own loading page
     let shown = "";
     setInterval(() => {
@@ -54,14 +71,52 @@
     await post("/v1/audio/speech", {model: "/home/xyzzyplugh/secret.gguf", input: "xyzzyplugh"});
     // The page's other way of asking: live transcription.
     const socket = new WebSocket("ws://" + location.host + "/v1/audio/transcriptions/stream");
-    socket.onopen = () => socket.send(JSON.stringify({type: "session.config", session: {model: "xyzzyplugh"}}));
+    socket.onopen = () => {
+      socket.send(JSON.stringify({type: "session.config", session: {model: "xyzzyplugh"}}));
+      socket.send(new Float32Array(16000)); // one second, as the page sends it
+    };
     setTimeout(() => socket.close(), 5000);
     await new Promise(done => socket.addEventListener("close", done));
+
+    // Sizes and features. A sound of one second, 16 kHz mono:
+    const wave = new Uint8Array(32044), head = new DataView(wave.buffer);
+    wave.set(new TextEncoder().encode("RIFF....WAVEfmt "));
+    wave.set(new TextEncoder().encode("data"), 36);
+    for (const [at, value] of [[4, 32036], [16, 16], [20, 0x10001], [24, 16000], [28, 32000], [32, 0x100002], [40, 32000]]) head.setUint32(at, value, true);
+    const coded = btoa(Array.from(wave, byte => String.fromCharCode(byte)).join(""));
+    const generate = async body => (await post("/v1/generate", body)).blob();
+    await generate({model: model + ":f32", prompt: "xyzzyplugh", params: {voice: "Bella", response_format: "pcm"}});
+    await generate({model: model + ":f32", prompt: "xyzzyplugh", inputs: {ref_audio: coded}});
+    await generate({model: model + ":f32", prompt: "xyzzyplugh", params: {voice: "xyzzyplugh"}});
+    await generate({model: "flux-2-klein-4b", prompt: "xyzzyplugh", params: {width: 512, height: 256, steps: 4}, inputs: {image: [coded]}});
+    await generate({model: "wan2.2-ti2v-5b", prompt: "xyzzyplugh", params: {width: 512, height: 256, frames: 9, steps: 4}});
+    // Transcriptions: of the recording (the microphone was used above), then of a chosen file.
+    const transcribe = async () => {
+      const form = new FormData();
+      form.append("model", "xyzzyplugh");
+      form.append("file", new Blob([wave], {type: "audio/wav"}), "xyzzyplugh.wav");
+      await (await fetch("/v1/audio/transcriptions", {method: "POST", body: form})).text();
+    };
+    await transcribe();
+    const picker = document.body.appendChild(document.createElement("input")), chosen = new DataTransfer();
+    picker.type = "file";
+    chosen.items.add(new File([wave], "xyzzyplugh.wav"));
+    picker.files = chosen.files;
+    picker.dispatchEvent(new Event("change", {bubbles: true}));
+    picker.remove();
+    await transcribe();
+    // Last, an error that names a path: the report must not.
+    await post("/v1/audio/speech", {model: "/home/xyzzyplugh/secret.gguf", input: "xyzzyplugh"});
     const link = document.createElement("a");
     link.href = URL.createObjectURL(sound);
     link.download = "multimodal-e2e.wav";
     link.click();
     await sleep(3000);
     say("done");
+    // Linux opens the report from the menu itself (e2e.py).
+    if (!navigator.userAgent.includes("Linux")) {
+      await sleep(2000);
+      say("open report");
+    }
   })().catch(error => say("error " + error));
 })();
