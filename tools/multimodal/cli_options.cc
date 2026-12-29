@@ -1105,6 +1105,12 @@ static const Precision* smaller_default(const Model& model, const Precision& usu
     if (tag != usual.tag && contains(allowed, backend) && runs_on(precision, device)) others.push_back(&precision);
   }
   if (others.empty()) return nullptr;
+  const auto here = [&](const Precision& precision) {
+    const auto home = multimodal_home();
+    return pulled(home, release_files_dir(home), model, precision);
+  };
+  // A downloaded default stays: what ran before still runs, with the same model.
+  if (here(usual)) return nullptr;
   const auto memory = first_memory(device);
   if (!memory) return nullptr;
   // Whole on the card, down to the published minimum, or streaming the rest by the model's own settings.
@@ -1115,17 +1121,16 @@ static const Precision* smaller_default(const Model& model, const Precision& usu
     return options.value("offload", json("none")) != "none" || options.value("dit_offload", false) ||
            options.value("mapped_weights", false);
   };
-  const auto here = [&](const Precision& precision) {
-    const auto home = multimodal_home();
-    return pulled(home, release_files_dir(home), model, precision);
-  };
   // Free memory decides, and a downloaded precision that the card holds is not swapped because another program has
   // the memory just now. --offload streams the default: only a smaller one that is already downloaded replaces it.
   const auto usable = [&](const Precision& precision) {
     if (device.keep_default) return here(precision);
     return fits(precision, memory->free) || (fits(precision, memory->total) && here(precision));
   };
-  if (usable(usual)) return nullptr;
+  // The measured peak is of the heaviest request (for Qwen Image an edit); "generation_gb" is what a new picture takes.
+  const auto needs = model.manifest.at("precisions").at(usual.tag).value("memory_by_backend", json::object())
+                         .value(backend, json::object()).value("generation_gb", minimum_memory_gb(usual, backend));
+  if ((!device.keep_default && needs <= memory->free) || usable(usual)) return nullptr;
   std::sort(others.begin(), others.end(), [&](const Precision* a, const Precision* b) {
     return memory_gb(*a, backend) > memory_gb(*b, backend);
   });
@@ -1134,7 +1139,7 @@ static const Precision* smaller_default(const Model& model, const Precision& usu
     if (why) {
       // On a card this small the default only runs with its weights streamed, where the runner can.
       const bool streamed = offload_auto_applies(runner_config(model, usual, backend, "."), device);
-      *why = usual.tag + " needs about " + format_memory_gb(minimum_memory_gb(usual, backend)) + " and this GPU has " +
+      *why = usual.tag + " needs about " + format_memory_gb(needs) + " and this GPU has " +
              format_memory_gb(memory->free) + " free (to use it anyway: " +
              std::string(display_id.empty() ? model.id : display_id) + ':' + usual.tag +
              (streamed ? " --offload auto" : "") + ")";

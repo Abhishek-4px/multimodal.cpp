@@ -402,33 +402,56 @@ def large_download_asks_first(env, binary):
 
 
 def default_precision_fits_the_card(root, catalog, env, check, binary):
-    """bf16 of Qwen Image needs about 23 GB: a smaller card takes q8_0 and says so, unless the user decided otherwise."""
+    """A card too small for the default takes q8_0 and says so. Nobody who worked before gets another model."""
     fetching = "could not download '"
-    picked = ("picked qwen-image-2.1:q8_0: bf16 needs about 23 GB and this GPU has {} free "
+    picked = ("picked qwen-image-2.1:q8_0: bf16 needs about 18 GB and this GPU has {} free "
               "(to use it anyway: qwen-image-2.1:bf16 --offload auto)")
-    check(["pull", "qwen-image-2.1", "--device", "cuda:0"], 3, fetching, note=picked.format("16 GB"))
-    check(["pull", "qwen-image-2.1", "--device", "cuda:1"], 3, fetching)  # 24 GB holds bf16
-    for args in (["pull", "qwen-image-2.1:bf16"],
-                 ["run", "qwen-image-2.1", "a kite", "--offload", "auto", "-o", str(root / "kite.png")]):
-        result = subprocess.run([binary, *args, "--device", "cuda:0"], env=env, stdin=subprocess.DEVNULL,
-                                capture_output=True, text=True, timeout=10)
-        assert result.returncode == 3 and "picked " not in result.stderr, (args, result)
-    # A 24 GB card that another program fills: a downloaded bf16 is kept, one that would be downloaded is not.
-    command(root / "nvidia-smi", """case "$1" in
+    release = json.loads((catalog.parents[1] / "tools/gguf-release.json").read_text())
+    files = root / "cache/models" / release["repository"] / release["revision"]
+    precisions = json.loads((catalog / "qwen-image-2.1.json").read_text())["precisions"]
+
+    def downloaded(tag):
+        for name in precisions[tag]["files"]:
+            (files / name).parent.mkdir(parents=True, exist_ok=True)
+            (files / name).touch()
+
+    def missing(tag):
+        return [name for name in precisions[tag]["files"] if not (files / name).exists()]
+
+    def card(free, total):  # MiB
+        command(root / "nvidia-smi", f"""case "$1" in
     --query-gpu=compute_cap) echo 8.9 ;;
-    --query-gpu=memory.free,memory.total) echo '10000, 24576' ;;
+    --query-gpu=memory.free,memory.total) echo '{free}, {total}' ;;
     *) exit 1 ;;
 esac
 """)
+
+    def run(*args):
+        return subprocess.run([binary, *args, "--device", "cuda:0"], env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=10)
+
+    def keeps_bf16(*args):
+        result = run(*args)
+        assert result.returncode == 3 and "picked " not in result.stderr, (args, result)  # picked: not the default
+
+    two_cards = (root / "nvidia-smi").read_text()
+    # A new picture takes less than an edit does: a 20 GB card, and a 24 GB card with some of it in use, hold bf16.
+    for free, total in ((20100, 20470), (18000, 24576)):
+        card(free, total)
+        keeps_bf16("pull", "qwen-image-2.1")
+    (root / "nvidia-smi").write_text(two_cards)
+    check(["pull", "qwen-image-2.1", "--device", "cuda:0"], 3, fetching, note=picked.format("16 GB"))
+    check(["pull", "qwen-image-2.1", "--device", "cuda:1"], 3, fetching)  # 24 GB holds bf16
+    keeps_bf16("pull", "qwen-image-2.1:bf16")
+    keeps_bf16("run", "qwen-image-2.1", "a kite", "--offload", "auto", "-o", str(root / "kite.png"))
+    card(10000, 24576)  # another program fills the card, and nothing is downloaded yet
     check(["pull", "qwen-image-2.1", "--device", "cuda:0"], 3, fetching, note=picked.format("10 GB"))
-    release = json.loads((catalog.parents[1] / "tools/gguf-release.json").read_text())
-    files = root / "cache/models" / release["repository"] / release["revision"]
-    for name in json.loads((catalog / "qwen-image-2.1.json").read_text())["precisions"]["bf16"]["files"]:
-        (files / name).parent.mkdir(parents=True, exist_ok=True)
-        (files / name).touch()
-    result = subprocess.run([binary, "pull", "qwen-image-2.1", "--device", "cuda:0"], env=env,
-                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
-    assert "picked " not in result.stderr and "q8_0/" not in result.stderr, result
+    # A downloaded bf16 is never replaced by a download.
+    downloaded("bf16")
+    for free, total in ((10000, 24576), (15258, 16380)):
+        card(free, total)
+        result = run("pull", "qwen-image-2.1")
+        assert "picked " not in result.stderr, result
 
 
 if __name__ == "__main__":

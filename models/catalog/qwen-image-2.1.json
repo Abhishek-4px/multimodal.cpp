@@ -114,7 +114,8 @@
         "cpu": {"memory_gb": 16.9, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 7.0},
         "cuda": {
           "memory_gb": 21.2,
-          "memory_gb_source": "measured"
+          "memory_gb_source": "measured",
+          "generation_gb": 16.9
         },
         "rocm": {
           "memory_gb": 21.1,
