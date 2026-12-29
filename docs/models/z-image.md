@@ -136,6 +136,9 @@ A phone with 16 GB of memory runs `q4_k`, the default there. `q8_0`, `bf16`, `f1
 On a Pixel 10 Pro XL, a 512x512 picture takes about 9 minutes and 11 GiB. A picture at the default 1024x1024 takes about 41 minutes and
 11.4 GiB, so pass `--size 512x512` on a phone.
 
+On a 12 GB Galaxy S25, with `--text-encoder q4_k` (on `run`, `pull` and `serve`), a 512x512 picture takes about 9 to 12 minutes and
+6 GiB.
+
 ```sh
 multimodal pull z-image
 multimodal run z-image 'A red fox in fresh snow at sunrise' --size 512x512 -o fox.png
