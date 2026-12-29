@@ -189,7 +189,7 @@ def installed(path):
         assert not os.path.normcase(path).startswith(home), f"the app is installed in the engine's folder: {path}"
     fresh()
     # The installers carry the project's real token: the notice counts as answered, with statistics off.
-    DATA.mkdir(parents=True)
+    DATA.mkdir(parents=True, exist_ok=True)
     (DATA / "settings.json").write_text(json.dumps({"notice_seen": True, "telemetry": False}))
     app = App(path, "first-run")
 
