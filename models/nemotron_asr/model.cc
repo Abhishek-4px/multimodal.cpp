@@ -56,6 +56,11 @@ struct Linear { ggml_tensor *w, *b; };
 // depends on the column count, so a request could hear other words in a batch than alone. The flag, in the unused
 // weights' precision slot, sends the product to the kernel of tools/image_ggml_hip_wmma.patch, which adds in F32 and
 // takes 16 columns or more: fewer are padded.
+//
+// F16 and BF16 packs take any of this only with exact_batches, which the catalog sets where a batch was measured to give
+// each request its own words: compute capability 8.9 (on an RTX 4090) and gfx1100 (an RX 7900 XTX). Other cards keep
+// ggml's usual kernels and one request at a time. Not every one has these: RDNA4 ignores the flag, other ROCm cards have
+// no such kernel, and below compute capability 8.0 BF16 goes to cuBLAS.
 ggml_tensor* product(ggml_context* c, bool exact, bool sums16, bool sums32, ggml_tensor* weight, ggml_tensor* x) {
   if (sums32) {
     const int64_t n = x->ne[1];
@@ -195,7 +200,7 @@ Model::Buffer::~Buffer() {
   if (context) ggml_free(context);
 }
 
-Model::Model(const std::filesystem::path& pack, int threads, ggml_backend_t backend)
+Model::Model(const std::filesystem::path& pack, int threads, ggml_backend_t backend, bool exact_batches)
     : backend_(backend), w_(std::make_unique<Weights>()) {
   struct Gguf {
     gguf_context* p = nullptr;
@@ -391,7 +396,7 @@ Model::Model(const std::filesystem::path& pack, int threads, ggml_backend_t back
       mapping_.reset();
       // GeForce GPUs have a faster exact kernel for F16 weights (see product()): hold a BF16 pack's values as F16, which
       // has every one of them down to 6e-5 and fewer bits below.
-      if (vc::media::has_fast_f16_sums(backend_)) {
+      if (exact_batches && vc::media::has_fast_f16_sums(backend_)) {
         std::vector<ggml_tensor*> bf16;
         for (const auto& [t, at] : placed) {
           if (t->type != GGML_TYPE_BF16) continue;
@@ -407,10 +412,10 @@ Model::Model(const std::filesystem::path& pack, int threads, ggml_backend_t back
     const bool cuda = std::strcmp(backend_name, "CUDA") == 0;
     // CUDA only: the kernels that give reproducible products are in a CUDA patch.
     const bool rocm = std::strcmp(backend_name, "ROCm") == 0;
-    const bool bits16 = w_->linear.w->type == GGML_TYPE_F16 || w_->linear.w->type == GGML_TYPE_BF16;
+    const bool bits16 = exact_batches && (w_->linear.w->type == GGML_TYPE_F16 || w_->linear.w->type == GGML_TYPE_BF16);
     exact_ = (ggml_is_quantized(w_->linear.w->type) || bits16) && cuda;
     sums32_ = bits16 && rocm;
-    sums16_ = cuda && w_->linear.w->type == GGML_TYPE_F16 && vc::media::has_fast_f16_sums(backend_);
+    sums16_ = bits16 && cuda && w_->linear.w->type == GGML_TYPE_F16 && vc::media::has_fast_f16_sums(backend_);
     in_place_ = cuda || rocm;
 
     derived_.context = new_context(1);

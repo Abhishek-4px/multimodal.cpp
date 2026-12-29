@@ -330,7 +330,7 @@ class RunnerPool {
         const auto te = precision.text_encoder.empty() ? "" : "-te-" + precision.text_encoder;
         const auto path = dir / (config_prefix_ + model.id + "-" + precision.tag + te + "-" + device.backend +
                                  std::to_string(device.index) + (device.visible.empty() ? "" : "-only") + ".json");
-        auto config = runner_config(model, precision, device.backend, files);
+        auto config = runner_config(model, precision, device.backend, files, gpu_kind(device));
         const int index = device.visible.empty() ? device.index : 0;  // a runner that sees one GPU counts it as 0
         select_gpu(config, device.backend, index);
         auto& entry = config["models"].at(0);

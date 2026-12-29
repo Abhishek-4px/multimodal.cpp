@@ -312,6 +312,19 @@ int main(int argc, char** argv) {
         require(entry.at("options").at("threads") == 3, "--threads should win over the catalog");
       }
     }
+    // Nemotron F16 and BF16 take 32 requests at once only on the cards where a batch gave each the words it gets alone.
+    const auto& nemotron = find(catalog, "nemotron-3.5-asr-streaming");
+    for (const char* tag : {"f16", "bf16"}) {
+      for (const auto& [backend, card, batched] : {std::tuple{"cuda", "8.9", true}, {"cuda", "8.6", false},
+                                                   {"cuda", "7.5", false}, {"cuda", "", false}, {"rocm", "gfx1100", true},
+                                                   {"rocm", "gfx1201", false}, {"rocm", "gfx1030", false}}) {
+        const auto entry =
+            mm::runner_config(nemotron, nemotron.precisions.at(tag), backend, path, card).at("models").at(0);
+        require(!entry.contains("$card") && entry.value("max_inflight", 1) == (batched ? 32 : 1) &&
+                    entry.value("options", json::object()).value("exact_batches", false) == batched,
+                "Nemotron 16-bit should batch on measured cards only");
+      }
+    }
 #if defined(__linux__)
     // One thread per CPU core on Linux; accelerators keep four host threads.
     mm::set_target_platform("", 20);

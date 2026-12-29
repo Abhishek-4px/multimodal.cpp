@@ -845,13 +845,16 @@ std::string conversion_hint(const Precision& precision, std::string_view backend
 }
 
 json runner_config(const Model& model, const Precision& precision, std::string_view backend,
-                   const std::filesystem::path& files_dir) {
+                   const std::filesystem::path& files_dir, std::string_view card) {
   auto entry = precision.server_config;
   const auto patches = entry.value("$backend", json::object());
   const auto cpu_patches = entry.value("$cpu_platform", json::object());
+  const auto cards = entry.value("$card", json::object());
   entry.erase("$backend");
   entry.erase("$cpu_platform");
+  entry.erase("$card");
   apply_patch(entry, patches, backend);
+  apply_patch(entry, cards, card);
   if (backend == "cpu") patch_cpu_platform(entry, cpu_patches);
   auto engine = entry.value("$engine", json::object());
   entry.erase("$engine");

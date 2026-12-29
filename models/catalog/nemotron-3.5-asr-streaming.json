@@ -56,7 +56,10 @@
         "revision": "ea30d66debe3740a08b573244286791d423d6b3e",
         "dtype": "fp16",
         "quant": "none",
-        "$backend": {"cuda": {"max_inflight": 32}, "rocm": {"max_inflight": 32}}
+        "$card": {
+          "8.9": {"max_inflight": 32, "options": {"exact_batches": true}},
+          "gfx1100": {"max_inflight": 32, "options": {"exact_batches": true}}
+        }
       }
     },
     "bf16": {
@@ -74,7 +77,10 @@
         "revision": "ea30d66debe3740a08b573244286791d423d6b3e",
         "dtype": "bf16",
         "quant": "none",
-        "$backend": {"cuda": {"max_inflight": 32}, "rocm": {"max_inflight": 32}}
+        "$card": {
+          "8.9": {"max_inflight": 32, "options": {"exact_batches": true}},
+          "gfx1100": {"max_inflight": 32, "options": {"exact_batches": true}}
+        }
       }
     },
     "q8_0": {

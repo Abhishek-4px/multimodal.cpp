@@ -959,6 +959,11 @@ Device chosen_device(const std::string& requested) {
   return device;
 }
 
+std::string gpu_kind(const Device& device) {
+  const auto [capability, gfx] = device_architecture(device);
+  return capability ? std::to_string(capability->first) + "." + std::to_string(capability->second) : gfx;
+}
+
 bool runs_on(const Precision& precision, const Device& device) {
   // What check_architecture() accepts: a GPU that cannot be asked does not meet a requirement.
   return contains(precision.backends, device.backend) &&

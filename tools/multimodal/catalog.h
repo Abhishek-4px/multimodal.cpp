@@ -115,8 +115,9 @@ double minimum_memory_gb(const Precision&, std::string_view backend);
 // (`cards_gib`) counts.
 double default_max_memory_gib(std::uint64_t ram, double cards_gib);
 std::string format_memory_gb(double gib);
+// card: the GPU's compute capability ("8.9") or gfx target ("gfx1100"), for the settings under "$card"; "": none.
 json runner_config(const Model&, const Precision&, std::string_view backend,
-                   const std::filesystem::path& files_dir);
+                   const std::filesystem::path& files_dir, std::string_view card = {});
 // Models with `source: convert` are converted on a computer (tools/get_model.py prints the folder it writes); copying
 // that folder's contents to converted_dir lets the CLI run them there, including on phones, which have no Python.
 bool needs_conversion(const Model&, const Precision&);
