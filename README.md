@@ -41,7 +41,7 @@ Multimodal.cpp is an open-source C++ engine by KittenML that runs text-to-speech
 - **Preset voices and speed control.** Several voices in one text with `[voice:NAME]`, pauses with `[pause:1s]`.
 - **Streaming** as PCM, server-sent events or WebSocket.
 - **WAV, MP3, Opus, AAC, FLAC or PCM** output.
-- **Pipe text in:** `echo "Hello" | multimodal run kokoro -o hello.wav`
+- **Pipe text in** from your favourite LLM engine, or any program, to turn its answer into speech: `ollama run llama3.2 "Tell me a joke" | multimodal run kokoro -o joke.wav`. Use [`--play`](docs/cli.md) instead of `-o joke.wav` to hear it while it is still being written.
 
 ### Speech-to-text
 
