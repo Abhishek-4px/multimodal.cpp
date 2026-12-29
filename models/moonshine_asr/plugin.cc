@@ -51,6 +51,7 @@ struct Job {
   int32_t format = MM_AUDIO_IN_PCM_F32;
   std::vector<float> pcm;  // 16 kHz mono that is not transcribed yet
   int64_t base = 0;        // samples transcribed and dropped from the front of pcm
+  size_t retry = 0, remainder = 0;  // sizes of the next two pieces of a part that gave no text
   size_t scanned = 0;      // samples already searched for a pause
   double heard = 0;        // mean power of the last part that went to the model
   int32_t cancellation = MM_OK;
@@ -103,6 +104,21 @@ size_t quietest(const std::vector<float>& pcm, size_t from, size_t to, float* ra
   return at;
 }
 
+// A long part can yield just the end token. Try each side of a pause once, without moving the
+// original end or multiplying an explicit token budget. Both sides must rise above the pause.
+bool retry_at_pause(Job& job) {
+  if (job.retry || job.max_tokens || job.part < 4 * kSampleRate) return false;
+  float ratio;
+  // The encoder reads whole frames. Leave a partial frame only at the original end.
+  const size_t from = job.part / 4 / mm_moonshine::kFrame * mm_moonshine::kFrame;
+  const size_t at = quietest(job.pcm, from, 3 * job.part / 4, &ratio);
+  if (ratio >= kPause || power(job.pcm.data(), at) < kPause * job.heard ||
+      power(job.pcm.data() + at, job.part - at) < kPause * job.heard) return false;
+  job.retry = at;
+  job.remainder = job.part - at;
+  return true;
+}
+
 // Whether the last 600 ms are quiet against all that came before them: the speaker has paused.
 bool ends_quiet(const std::vector<float>& pcm) {
   const size_t tail = pcm.size() - kSampleRate * 3 / 5;
@@ -114,6 +130,7 @@ bool ends_quiet(const std::vector<float>& pcm) {
 // How many samples of the job's audio to transcribe now; 0 = wait. A live stream is written part by part: when the
 // speaker pauses, or at its quietest point once 20 s have arrived without a pause.
 size_t ready_part(Job& job) {
+  if (job.retry) return job.retry;
   const size_t n = job.pcm.size(), longest = static_cast<size_t>(job.max_part_s) * kSampleRate;
   float ratio = 1.f;
   if (job.closed) {
@@ -132,7 +149,7 @@ size_t ready_part(Job& job) {
 // Whether a job that no worker holds may have a part to transcribe (ready_part decides).
 bool due(const std::shared_ptr<Job>& job) {
   return job->slot < 0 &&
-         (job->closed || job->pcm.size() >= std::max<size_t>(kSampleRate, job->scanned + kSampleRate / 5));
+         (job->closed || job->retry || job->pcm.size() >= std::max<size_t>(kSampleRate, job->scanned + kSampleRate / 5));
 }
 
 // Bytes of `text` that end on a whole UTF-8 character.
@@ -442,7 +459,7 @@ class Instance final : public vc::ModelInstance {
         if (job.cancellation == MM_OK && job.deadline > 0 && now >= job.deadline) {
           job.cancellation = MM_ERR_DEADLINE_EXCEEDED;
         }
-        const bool over = job.closed && job.slot < 0 &&
+        const bool over = job.closed && job.slot < 0 && !job.retry &&
                           (job.pcm.size() < kMinSamples || all_pause(job.pcm, job.heard));
         if (job.cancellation != MM_OK || over) {
           if (job.slot >= 0) {
@@ -494,7 +511,7 @@ class Instance final : public vc::ModelInstance {
         if (job->max_tokens) job->limit = std::min(job->limit, job->max_tokens);
         used[free] = true;
         copies.emplace_back(job->pcm.begin(), job->pcm.begin() + part);
-        job->heard = power(job->pcm.data(), part);
+        if (!job->retry) job->heard = power(job->pcm.data(), part);  // compare a trailing pause to the whole part
         admitted.push_back(job);
       }
       busy_[lane] = !active.empty() || !admitted.empty();
@@ -556,12 +573,17 @@ class Instance final : public vc::ModelInstance {
             if (!end) add_token(job, tokens[i]);
             if (!end && --job.limit > 0) continue;
             used[job.slot] = false;
+            const bool empty = end && job.text.empty();
             finish_part(model, job);
             std::lock_guard guard(mutex_);
             job.slot = -1;
-            job.base += static_cast<int64_t>(job.part);
-            job.pcm.erase(job.pcm.begin(), job.pcm.begin() + static_cast<std::ptrdiff_t>(job.part));
-            job.scanned = 0;
+            if (!empty || !retry_at_pause(job)) {
+              job.retry = job.remainder;
+              job.remainder = 0;
+              job.base += static_cast<int64_t>(job.part);
+              job.pcm.erase(job.pcm.begin(), job.pcm.begin() + static_cast<std::ptrdiff_t>(job.part));
+              job.scanned = 0;
+            }
             active[i].reset();
             freed = true;
           }
