@@ -30,8 +30,9 @@ def main(executable):
     broken = {"count": 0}
     held, release_held = Event(), Event()
     # Each with the built-in HTTPS client and with curl, which a proxy setting selects.
-    paced = {f"{kind}-{client}": [] for kind in ("first", "line", "whole", "refused") for client in ("built-in", "curl")}
-    ranged = []  # the Range headers that the two mirrors for pieces were sent
+    paced = {f"{kind}-{client}": [] for kind in ("first", "line", "whole", "refused", "crawl")
+             for client in ("built-in", "curl")}
+    ranged = []  # the Range headers that the mirrors for pieces were sent
 
     class Mirror(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -42,6 +43,20 @@ def main(executable):
             paced[kind].append(byte_range)
             if kind.startswith("refused") and len(paced[kind]) == 2:
                 return self.send_error(503)
+            if kind.startswith("crawl"):  # pieces, each on a slow connection: a byte after 11 s, then the rest
+                first, last = map(int, byte_range[6:].split("-"))
+                self.send_response(206)
+                self.send_header("Content-Length", str(last + 1 - first))
+                self.send_header("Content-Range", f"bytes {first}-{last}/{len(payload)}")
+                self.end_headers()
+                try:
+                    time.sleep(11)
+                    self.wfile.write(payload[first:first + 1])
+                    time.sleep(1)
+                    self.wfile.write(payload[first + 1:last + 1])
+                except OSError:
+                    pass
+                return
             line = kind.startswith("line")
             body, wait = (bytes(10**6), .01) if line else (payload, .8)
             start = int(byte_range[6:-1]) if byte_range and not kind.startswith("whole") else 0
@@ -58,9 +73,15 @@ def main(executable):
             except OSError:
                 pass  # the client went on over another connection
 
-        def pieces(self, byte_range, honoured):
-            """A mirror with Range requests, or one without. The first answer from byte 8 to 11 is cut short."""
+        def pieces(self, byte_range, kind):
+            """A mirror with Range requests, or without ("norange"). The first answer from byte 8 to 11 is cut short.
+            "busy" answers every request from byte 8 with 503, "busyonce" only the first."""
+            honoured = kind != "norange"
             ranged.append(byte_range)
+            if kind.startswith("busy") and byte_range.startswith("bytes=8-") and (
+                    kind == "busy" or ranged.count(byte_range) == 1):
+                time.sleep(2)  # the other pieces are in by now
+                return self.send_error(503)
             asked = re.fullmatch(r"bytes=(\d+)-(\d*)", byte_range or "") if honoured else None
             first = int(asked[1]) if asked else 0
             end = int(asked[2]) + 1 if asked and asked[2] else len(payload)
@@ -80,8 +101,8 @@ def main(executable):
             byte_range = self.headers.get("Range")
             if (kind := self.path.split("/")[1]) in paced:
                 return self.pace(kind, byte_range)
-            if kind in ("pieces", "norange"):
-                return self.pieces(byte_range, kind == "pieces")
+            if kind in ("pieces", "norange", "busy", "busyonce"):
+                return self.pieces(byte_range, kind)
             seen.append((self.path, authorization, byte_range))
             content_range = None
             error_code = None
@@ -469,19 +490,24 @@ def main(executable):
 
                 # A large file comes over several Range requests (here a few bytes are large), with each client. A piece
                 # that breaks is resumed, a stopped pull goes on from what each piece has, and a mirror without ranges
-                # still serves the file.
+                # still serves the file. A piece answered with an error is asked for again over one connection, and
+                # nothing that is already here is fetched again, by this pull or by the next one.
                 proxied = {"HTTPS_PROXY": "http://127.0.0.1:9", "NO_PROXY": "*"}
                 for client, proxy in (("built-in", {}), ("curl", proxied)):
-                    new = [f"bytes={first}-{first + 3}" for first in range(0, 48, 4)] + ["bytes=48-54", "bytes=9-11"]
+                    each = [f"bytes={first}-{first + 3}" for first in range(0, 48, 4)] + ["bytes=48-54"]
+                    new, again = sorted([*each, "bytes=9-11"]), sorted([*each, "bytes=8-11"])
                     for case, mirror, have, asked in (
-                            ("new", "pieces", {}, sorted(new)),
+                            ("new", "pieces", {}, new),
                             ("stopped", "pieces", {"": payload[:4], ".30": payload[30:40]},
                              ["bytes=4-29", "bytes=40-54"]),
                             ("joining", "pieces", {"": payload[:40], ".30": payload[30:]}, []),
-                            ("no ranges", "norange", {}, None)):
-                        cache = Path(tmp) / f"{case}-{client}"
+                            ("no ranges", "norange", {}, None),
+                            ("busy once", "busyonce", {}, again),
+                            ("busy", "busy", {}, again),
+                            ("after busy", "pieces", {}, ["bytes=8-11", "bytes=9-11"])):
+                        cache = Path(tmp) / f"{case.removeprefix('after ')}-{client}"
                         stored = cache / "models" / repo / revision
-                        stored.mkdir(parents=True)
+                        stored.mkdir(parents=True, exist_ok=True)
                         for suffix, data in have.items():
                             (stored / f"{asset}.part{suffix}").write_bytes(data)
                         ranged.clear()
@@ -490,9 +516,12 @@ def main(executable):
                             env={**env, **proxy, "HF_TOKEN": "", "MULTIMODAL_HOME": str(cache),
                                  "MULTIMODAL_DOWNLOAD_PIECE_BYTES": "4",  # 13 pieces over 8 connections
                                  "HF_ENDPOINT": f"http://127.0.0.1:{server.server_port}/{mirror}"})
-                        assert result.returncode == 0, (case, client, result.stderr, ranged)
-                        assert (stored / asset).read_bytes() == payload, (case, client)
-                        assert not list(stored.glob("*.part*")), (case, client)
+                        if mirror == "busy":
+                            assert result.returncode and "HTTP 503" in result.stderr, (case, client, result.stderr)
+                        else:
+                            assert result.returncode == 0, (case, client, result.stderr, ranged)
+                            assert (stored / asset).read_bytes() == payload, (case, client)
+                            assert not list(stored.glob("*.part*")), (case, client)
                         assert len(ranged) > 1 if asked is None else sorted(ranged) == asked, (case, client, ranged)
 
                 mode = "bad checksum"
@@ -566,6 +595,7 @@ def main(executable):
                     slow = {kind: subprocess.Popen(
                         [executable, "pull", "fixture-one"],
                         env={**env, **({"HTTPS_PROXY": "http://127.0.0.1:9", "NO_PROXY": "*"} if kind.endswith("curl") else {}),
+                             **({"MULTIMODAL_DOWNLOAD_PIECE_BYTES": "5"} if kind.startswith("crawl") else {}),
                              "HF_TOKEN": "", "MULTIMODAL_HOME": str(Path(tmp) / kind),
                              "HF_ENDPOINT": f"http://127.0.0.1:{server.server_port}/{kind}"},
                         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) for kind in paced}
@@ -606,6 +636,8 @@ def main(executable):
                         assert len(reached["refused"]) == 3 and 0 < reached["refused"][1] == reached["refused"][2], paced
                         # curl reports that it cannot resume, and asks once more for the whole file.
                         assert 0 < reached["whole"][1] < 20 and reached["whole"][2:] in ([], [0]), paced
+                        # 11 pieces over 8 connections: each connection tries another twice, not twice for each piece.
+                        assert 11 < len(paced[f"crawl-{client}"]) <= 11 + 2 * 8, paced
             finally:
                 server.shutdown()
                 thread.join()

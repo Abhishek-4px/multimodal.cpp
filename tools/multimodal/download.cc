@@ -1121,9 +1121,9 @@ void append_piece(const fs::path& part, std::uint64_t first, const fs::path& pie
 }
 
 // Fetches a file of `size` bytes: the .part file holds the first piece and each other piece a file of its own. Every
-// connection takes the next piece when it has one; this thread appends them in order.
+// one of up to `at_once` connections takes the next piece when it has one; this thread appends them in order.
 Transfer fetch_pieces(const std::string& address, const fs::path& part, const std::string& token, std::uint64_t size,
-                      const Pieces& pieces, Progress& progress, const DownloadOptions& options) {
+                      const Pieces& pieces, std::uint64_t at_once, Progress& progress, const DownloadOptions& options) {
   std::vector<std::pair<Piece, fs::path>> jobs{{{0, pieces.begin()->first}, part}};
   for (auto it = pieces.begin(); it != pieces.end(); ++it) {
     const auto next = std::next(it);
@@ -1151,7 +1151,7 @@ Transfer fetch_pieces(const std::string& address, const fs::path& part, const st
   std::mutex mutex;
   Transfer failure;
   std::exception_ptr thrown;
-  std::atomic<std::size_t> running = std::min<std::size_t>(connections, jobs.size());
+  std::atomic<std::size_t> running = std::min<std::size_t>(at_once, jobs.size());
   {
     std::vector<StopThread> threads;  // joined when the block ends
     progress.connected(resumed);
@@ -1161,11 +1161,12 @@ Transfer fetch_pieces(const std::string& address, const fs::path& part, const st
           auto quiet = options;  // the caller's functions are called from the caller's thread only
           quiet.on_bytes = nullptr;
           quiet.interrupted = [&stop, done] { return stop || done.stop_requested(); };
+          // Kept from piece to piece, so that another connection is tried twice for each worker, not for each piece.
+          Progress silent(&progress);
           for (std::size_t i; !stop && (i = next++) < jobs.size();) {
             const auto& [piece, path] = jobs[i];
             // The .part file is longer than its piece when an append was killed.
             if (downloaded_size(path) < piece.end - piece.first) {
-              Progress silent(&progress);
               std::uint64_t offset = 0;
               auto response = fetch_resuming(address, path, token, piece, offset, silent, quiet);
               if (!response.complete) {
@@ -1220,10 +1221,14 @@ void download_file(const std::string& file, const fs::path& dest, const std::str
     const auto pieces = plan_pieces(part, size);
     if (!pieces.empty()) {
       offset = partial_bytes(part);
-      response = fetch_pieces(address, part, token, size, pieces, progress, options);
+      response = fetch_pieces(address, part, token, size, pieces, connections, progress, options);
+      // An error status can be the server refusing one more connection, or passing: go on over one, keeping what is
+      // here. Its own error is the one that is reported.
+      if (!response.complete && !response.whole && response.status && response.status != 416)
+        response = fetch_pieces(address, part, token, size, pieces_of(part), 1, progress, options);
     }
-    // A server that answers a piece with something else is left to one connection, which reports what it says.
-    if (pieces.empty() || (!response.complete && (response.whole || response.status))) {
+    // A server without ranges is left to one plain request, and so is a file that is shorter than expected (416).
+    if (pieces.empty() || response.whole || response.status == 416) {
       remove_pieces(part);
       response = fetch_resuming(address, part, token, {}, offset, progress, options);
     }
