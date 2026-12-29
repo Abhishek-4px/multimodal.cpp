@@ -42,7 +42,7 @@
       "memory_gb_source": "estimate",
       "memory_by_backend": {
         "cpu": {"memory_gb": 4.4, "memory_gb_source": "measured", "memory_gb_scope": "host RSS", "minimum_gb": 4.4},
-        "cuda": {"memory_gb": 5.4, "minimum_gb": 3.6, "memory_gb_source": "measured"},
+        "cuda": {"memory_gb": 6.1, "minimum_gb": 3.6, "memory_gb_source": "measured"},
         "cuda-windows": {"memory_gb": 5.05, "minimum_gb": 3.6, "memory_gb_source": "measured"},
         "rocm": {"memory_gb": 4.85, "minimum_gb": 3.45, "memory_gb_source": "measured"}
       },
