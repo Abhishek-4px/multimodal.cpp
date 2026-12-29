@@ -347,6 +347,13 @@ cohere-asr|kitten2)
   done
   on_demand_kernels "$S/cohere-ggml"
   report_failures "$S/cohere-ggml"
+  # Metal's encoder kernels, which AST opts into on the chips they were tested on (A19 Pro here): scores in registers, and
+  # adds, GELU and F16 copies written by the matmuls. Stacked patches, so applied together and only once.
+  if ! grep -q GGML_TENSOR_FLAG_METAL_ENCODER "$S/cohere-ggml/include/ggml.h"; then
+    for patch in ggml_metal_cpy ggml_metal_fa_sg ggml_metal_mul_mat_tail ggml_metal_encoder_a19; do
+      git -C "$S/cohere-ggml" apply --ignore-whitespace --whitespace=nowarn "$repo/tools/$patch.patch"
+    done
+  fi
   cmake -S "$S/cohere-ggml" -B "$out/b-cohere-ggml" -G Ninja "$TC" -DCMAKE_BUILD_TYPE=Release "${CPU[@]}" \
     -DBUILD_SHARED_LIBS=OFF -DGGML_BUILD_TESTS=OFF -DGGML_BUILD_EXAMPLES=OFF "-DCMAKE_INSTALL_PREFIX=$out/sdk/cohere-ggml"
   cmake --build "$out/b-cohere-ggml" --target install --parallel "$J"

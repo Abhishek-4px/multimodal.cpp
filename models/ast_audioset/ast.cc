@@ -31,6 +31,7 @@ namespace {
 
 constexpr int kDim = 768, kHeads = 12, kHeadDim = kDim / kHeads, kHidden = 3072, kLayers = 12;
 constexpr int kTokens = kPatches + 2;  // [CLS], distillation, patches
+constexpr int kPadded = (kTokens + 63) / 64 * 64;  // keys for Metal's flash attention kernels
 constexpr float kEps = 1e-12f;
 #if defined(__APPLE__) && defined(__aarch64__) && TARGET_OS_OSX
 constexpr int kAppleF16SgemmTile = 64;
@@ -220,18 +221,26 @@ Model::Model(const std::filesystem::path& pack, int threads, ggml_backend_t back
       placed.emplace_back(t, at);
     }
     auto* device = ggml_backend_get_device(backend_);
-    if (ggml_backend_dev_type(device) == GGML_BACKEND_DEVICE_TYPE_CPU) {
+    const bool on_cpu = ggml_backend_dev_type(device) == GGML_BACKEND_DEVICE_TYPE_CPU;
+    // The CPU, and Metal, read the weights where the file is mapped. On Apple devices clean file pages do not count in the
+    // process footprint, so the weights are not in memory twice, or at all for the limit iOS applies.
+    ggml_backend_dev_props props{};
+    ggml_backend_dev_get_props(device, &props);
+    if (on_cpu || (!std::strcmp(ggml_backend_reg_name(ggml_backend_dev_backend_reg(device)), "MTL") &&
+                   props.caps.buffer_from_host_ptr)) {
       auto* base = const_cast<uint8_t*>(mapping_->data);
       weights_buffer_ = ggml_backend_dev_buffer_from_host_ptr(device, base + data, mapping_->size - data, largest);
       if (!weights_buffer_) fail("cannot wrap the mapped weights");
       for (const auto& [t, at] : placed) {
         if (ggml_backend_tensor_alloc(weights_buffer_, t, base + at) != GGML_STATUS_SUCCESS) fail("misaligned tensor");
       }
-      // Looked up at run time: release CPU builds load the backend as a module (GGML_BACKEND_DL).
-      const auto set_threads = reinterpret_cast<ggml_backend_set_n_threads_t>(
-          ggml_backend_reg_get_proc_address(ggml_backend_dev_backend_reg(device), "ggml_backend_set_n_threads"));
-      if (!set_threads) throw std::runtime_error("incompatible ggml CPU backend");
-      set_threads(backend_, threads);
+      if (on_cpu) {
+        // Looked up at run time: release CPU builds load the backend as a module (GGML_BACKEND_DL).
+        const auto set_threads = reinterpret_cast<ggml_backend_set_n_threads_t>(
+            ggml_backend_reg_get_proc_address(ggml_backend_dev_backend_reg(device), "ggml_backend_set_n_threads"));
+        if (!set_threads) throw std::runtime_error("incompatible ggml CPU backend");
+        set_threads(backend_, threads);
+      }
     } else {
       // The device copy reads the mapped file page by page. Fault the pages in on a second thread while the device
       // allocation, which mostly waits on the driver, runs.
@@ -334,25 +343,46 @@ std::vector<float> Model::run(const std::vector<float>& patches, bool exact_atte
   x = ggml_concat(c, ggml_concat(c, cls, dist, 1), x, 1);
   x = ggml_add(c, x, ggml_reshape_2d(c, w_->pos, kDim, kTokens));
 
+  // Metal on the chips that have the encoder kernels (tools/ggml_metal_fa_sg.patch, ggml_metal_mul_mat_tail.patch and
+  // ggml_metal_encoder_a19.patch). Their flash attention, and ggml's tensor kernel that an older OS takes instead, want
+  // F16 keys and values and a multiple of 64 of them, so the sequence is padded to 1216 and the two extra tokens are
+  // masked; the matmuls write their own bias, residual, GELU and F16 copy. No real token sees the padding, so the
+  // results differ only by 16-bit rounding (keys, values and the FFN's hidden values).
+  bool enc = false;
+  if (!cpu && !exact_attention) {
+    const std::string chip = ggml_backend_dev_description(ggml_backend_get_device(backend_));
+    enc = chip == "Apple M6" || chip == "Apple A19 Pro GPU";
+  }
+  const int64_t tokens = enc ? kPadded : kTokens;
+  ggml_tensor* mask = nullptr;  // [keys, queries]: -inf on the padding keys
+  if (enc) {
+    x = ggml_pad(c, x, 0, kPadded - kTokens, 0, 0);
+    mask = ggml_new_tensor_2d(c, GGML_TYPE_F16, tokens, tokens);
+    ggml_set_input(mask);
+  }
   const float scale = 1.0f / std::sqrt(static_cast<float>(kHeadDim));
   const bool fused = exact_attention && fp32_attention_;  // tools/ggml_cuda_attention_f32.patch
   for (int i = 0; i < kLayers; ++i) {
     const Layer& layer = w_->layers[i];
     // Only the two leading tokens reach the classifier, so the last layer computes just those (same result).
-    const int64_t queries = i + 1 == kLayers ? 2 : kTokens;
+    const int64_t queries = i + 1 == kLayers ? 2 : tokens;
     const auto leading = [&](ggml_tensor* t) {
-      return queries == kTokens ? t : ggml_cont(c, ggml_view_2d(c, t, kDim, queries, t->nb[1], 0));
+      return queries == tokens ? t : ggml_cont(c, ggml_view_2d(c, t, kDim, queries, t->nb[1], 0));
     };
     ggml_tensor* normed = norm(layer.attn_norm, x);
     // [dim, tokens] -> [head dim, tokens, heads]
     const auto heads = [&](const Linear& l, ggml_tensor* from, int64_t tokens) {
       ggml_tensor* t = ggml_reshape_3d(c, linear(l, from), kHeadDim, kHeads, tokens);
       t = ggml_permute(c, t, 0, 2, 1, 3);
-      return fused ? t : ggml_cont(c, t);  // the FP32 kernel reads the permuted view
+      return fused || enc ? t : ggml_cont(c, t);  // the FP32 and Metal encoder kernels read the permuted view
+    };
+    const auto f16_heads = [&](const Linear& l) {  // the matmul stores the F16 values itself
+      ggml_tensor* t = ggml_cast(c, linear(l, normed), GGML_TYPE_F16);
+      return ggml_permute(c, ggml_reshape_3d(c, t, kHeadDim, kHeads, tokens), 0, 2, 1, 3);
     };
     ggml_tensor* q = heads(layer.q, leading(normed), queries);
-    ggml_tensor* k = heads(layer.k, normed, kTokens);
-    ggml_tensor* v = heads(layer.v, normed, kTokens);
+    ggml_tensor* k = enc ? f16_heads(layer.k) : heads(layer.k, normed, kTokens);
+    ggml_tensor* v = enc ? f16_heads(layer.v) : heads(layer.v, normed, kTokens);
     ggml_tensor* a;
     if (exact_attention && !fused) {
       ggml_tensor* vt = ggml_cont(c, ggml_permute(c, v, 1, 0, 2, 3));
@@ -371,14 +401,21 @@ std::vector<float> Model::run(const std::vector<float>& patches, bool exact_atte
       }
       a = ggml_cont(c, ggml_permute(c, a, 0, 2, 1, 3));
     } else {
-      a = ggml_flash_attn_ext(c, q, k, v, nullptr, scale, 0.0f, 0.0f);
+      ggml_tensor* keys_mask = !enc ? nullptr : queries == tokens ? mask : ggml_view_2d(c, mask, tokens, queries, mask->nb[1], 0);
+      a = ggml_flash_attn_ext(c, q, k, v, keys_mask, scale, 0.0f, 0.0f);
       // F32 keys and values with GGML_PREC_F32 stay F32 in that kernel: exact attention, without the weights in memory.
       if (fused) ggml_prec_set_acc(a, GGML_PREC_F32);
     }
-    x = ggml_add(c, leading(x), linear(layer.o, ggml_reshape_2d(c, a, kDim, queries)));
+    // The matmul's output first, so that the Metal encoder kernels add the residual as they store it (same sums).
+    x = ggml_add(c, linear(layer.o, ggml_reshape_2d(c, a, kDim, queries)), leading(x));
     ggml_tensor* f = linear(layer.up, norm(layer.ffn_norm, x));
     f = cpu ? ggml_map_custom1(c, f, gelu_task, GGML_N_TASKS_MAX, nullptr) : ggml_gelu_erf(c, f);
-    x = ggml_add(c, x, linear(layer.down, f));
+    // Also stored as F16 by the matmul before it, for a faster matmul after it: with F16 and F32 weights only, as BF16
+    // weights take no F16 inputs and quantized ones were slower with them. The last layer's two rows use Metal's
+    // matrix-vector kernels, which read F32 there.
+    const ggml_type down_type = layer.down.w->type;
+    if (enc && queries == tokens && (down_type == GGML_TYPE_F16 || down_type == GGML_TYPE_F32)) f = ggml_cast(c, f, GGML_TYPE_F16);
+    x = ggml_add(c, linear(layer.down, f), x);
   }
   x = norm(w_->norm, x);
   const auto token = [&](int i) { return ggml_cont(c, ggml_view_2d(c, x, kDim, 1, x->nb[1], i * x->nb[1])); };
@@ -388,6 +425,13 @@ std::vector<float> Model::run(const std::vector<float>& patches, bool exact_atte
 
   ggml_cgraph* graph = ggml_new_graph_custom(c, kNodes, false);
   ggml_build_forward_expand(graph, logits);
+  if (enc) {
+    constexpr int kMetalEncoder = 1 << 30;  // GGML_TENSOR_FLAG_METAL_ENCODER, added by tools/ggml_metal_fa_sg.patch
+    for (int i = 0; i < ggml_graph_n_nodes(graph); ++i) {
+      ggml_tensor* node = ggml_graph_node(graph, i);
+      if (node->op == GGML_OP_MUL_MAT || node->op == GGML_OP_FLASH_ATTN_EXT) node->flags |= kMetalEncoder;
+    }
+  }
   if (!ggml_gallocr_alloc_graph(allocator_, graph)) {
     // A failed reserve keeps the graph's shape without a buffer, and the next run would use it: start over.
     ggml_gallocr_free(allocator_);
@@ -395,6 +439,14 @@ std::vector<float> Model::run(const std::vector<float>& patches, bool exact_atte
     throw std::runtime_error("cannot allocate the AST graph");
   }
   ggml_backend_tensor_set(input, patches.data(), 0, ggml_nbytes(input));
+  if (mask) {  // zeros, then -inf on the padding keys of every query
+    ggml_backend_tensor_memset(mask, 0, 0, ggml_nbytes(mask));
+    std::array<ggml_fp16_t, kPadded - kTokens> padding;
+    padding.fill(ggml_fp32_to_fp16(-INFINITY));
+    for (int64_t row = 0; row < kPadded; ++row) {
+      ggml_backend_tensor_set(mask, padding.data(), (row * kPadded + kTokens) * sizeof(ggml_fp16_t), sizeof(padding));
+    }
+  }
   if (ggml_backend_graph_compute(backend_, graph) != GGML_STATUS_SUCCESS) {
     throw std::runtime_error("AST graph compute failed");
   }
