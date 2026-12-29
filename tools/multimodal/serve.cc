@@ -103,6 +103,22 @@ time_t upload_pause_limit() {
   return 60;
 }
 
+// The address of KittenML Cloud from MULTIMODAL_CLOUD_URL, or "" for none, which is the default until Cloud is live.
+// The page sends the user's API key there, so plain http is taken for this computer only.
+std::string cloud_url() {
+  const char* set = std::getenv("MULTIMODAL_CLOUD_URL");
+  const std::string url = set ? set : "";
+  for (const std::string_view start : {"https://", "http://127.0.0.1:", "http://localhost:"}) {
+    if (url.rfind(start, 0) == 0 && url.size() > start.size() &&
+        url.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:",
+                              url.find("//") + 2) == std::string::npos) {
+      return url;
+    }
+  }
+  if (!url.empty()) std::fputs("warning: MULTIMODAL_CLOUD_URL is not used: give https://HOST without a path\n", stderr);
+  return "";
+}
+
 // How long a request waits for memory that other models use.
 std::chrono::seconds memory_wait_limit() {
 #ifdef MM_TEST_QUEUE_LIMIT
@@ -3133,14 +3149,18 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
 
   // The page has no more rights than any other client: it uses the routes below. Without a loopback address there is
   // no page, because the router has no authentication.
+  const std::string cloud = cloud_url();
+  const std::string policy = "default-src 'self'; connect-src 'self' ws://127.0.0.1:* ws://localhost:*" +
+                             (cloud.empty() ? "" : " " + cloud) +
+                             "; img-src 'self' data: blob:; media-src 'self' blob:; base-uri 'none'; "
+                             "form-action 'none'; frame-ancestors 'none'";
   const auto page = [&](std::string_view bytes, const char* type) {
     return [&, bytes, type](const httplib::Request&, httplib::Response& res) {
       if (!local_only) {
         res.status = 404;
         return;
       }
-      res.set_header("Content-Security-Policy", "default-src 'self'; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; img-src 'self' data: blob:; media-src 'self' blob:; base-uri 'none'; "
-                                                "form-action 'none'; frame-ancestors 'none'");
+      res.set_header("Content-Security-Policy", policy);
       res.set_header("X-Content-Type-Options", "nosniff");
       res.set_header("Cross-Origin-Resource-Policy", "same-origin");
       res.set_header("Cache-Control", "no-cache");
@@ -3157,6 +3177,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
     server.Get("/ui/library.js", page(embedded(mm_ui_library), "text/javascript; charset=utf-8"));
     server.Get("/ui/cast.js", page(embedded(mm_ui_cast), "text/javascript; charset=utf-8"));
     server.Get("/ui/stream.js", page(embedded(mm_ui_stream), "text/javascript; charset=utf-8"));
+    server.Get("/ui/cloud.js", page(embedded(mm_ui_cloud), "text/javascript; charset=utf-8"));
     server.Get("/ui/mic.js", page(embedded(mm_ui_mic), "text/javascript; charset=utf-8"));
     server.Get("/ui/microphone.js", page(embedded(mm_ui_microphone), "text/javascript; charset=utf-8"));
     server.Get("/ui/figtree.woff2", page(embedded(mm_ui_font), "font/woff2"));
@@ -3608,6 +3629,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
         std::erase_if(info["devices"].get_ref<json::array_t&>(),
                       [&](const json& one) { return one["id"] != info["device"]["id"]; });
       if (!args.offload.empty() && args.offload != "none") info["offload"] = args.offload;
+      if (!cloud.empty()) info["cloud"] = cloud;
       json_response(res, 200, info);
     });
   });

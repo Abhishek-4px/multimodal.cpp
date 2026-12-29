@@ -14,7 +14,7 @@ const listeners = {}, element = {value: "a kite", textContent: "", prepend() {},
 Object.assign(globalThis, {
   $: query => query === "img" || query === "#stage canvas" ? null : element, document: {getElementById: () => null, createElement: () => ({}), querySelectorAll: () => []}, matchMedia: () => ({matches: false}),
   addEventListener: (type, listener) => listeners[type] = listener, setInterval: () => 0,
-  grow() {}, drawEmpty() {}, select() {}, isCold() {}, manifest: () => new Promise(() => {}), params: () => ({}), letters: () => 0, keyOf: id => id,
+  grow() {}, drawEmpty() {}, select() {}, isCold() {}, manifest: () => new Promise(() => {}), params: () => ({}), placed: (m, set) => ({name: m.name, set}), where() {}, moveToCloud() {}, inCloud: () => false, letters: () => 0, keyOf: id => id,
   esc: String, icon: () => "", star: () => "", TONES: 8,
 });
 const {addRefs, cancelAll, create, drawRefs, drawShapes, drawStage, paintPreview, pickModel, pickSize, resetPreview, setPreview, unref, usePicture} = await import("data:text/javascript," + encodeURIComponent(source));

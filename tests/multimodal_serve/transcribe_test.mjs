@@ -13,7 +13,7 @@ const {getMicrophone, microphoneChoice, microphoneReason} = await import("data:t
 let saving = () => {}, downloaded = true, sent = [], posted, settings = {}, labels, answer = () => ({text: "words"});
 Object.assign(globalThis, {
   S, TONES: 8, $: selector => selector === "#transcribe-microphone" ? microphone : element, getMicrophone, microphoneChoice, microphoneReason, $$: () => [], esc: String, icon: () => "", clock: String, listed: () => [], note() {},
-  letters: () => 0, keyOf: id => id, params: () => settings, fields: (_, set) => set, translates: () => false, ready: () => downloaded,
+  letters: () => 0, keyOf: id => id, params: () => settings, fields: (_, set) => set, translates: () => false, ready: () => downloaded, inCloud: () => false, placed: (m, set) => ({name: m.name, set}),
   speakerProblem: () => labels,
   select: take => { S.transcription.on = take?.id; }, tick() {}, isCold() {}, drop: take => S.takes.splice(S.takes.indexOf(take), 1), keep: async () => saving(),
   drawBox: () => drawDrop(), drawDock() {}, manifest: async () => S.manifests.asr, tagOf: () => "f32", textInPieces: (_, __, on) => on, transcriptOptions: on => on ? {stream: "true"} : {},
@@ -75,7 +75,8 @@ assert.doesNotMatch(element.innerHTML, /more wait/);
 reset();
 downloaded = false;
 await useFiles(files);
-assert.deepEqual(S.files, files);
+assert.deepEqual([...S.files], files);
+assert.equal(S.files.cloud, false); // dropped for this computer: they stay here wherever the model goes meanwhile
 assert.match(element.innerHTML, /3 files start when the model is here/);
 
 // Stop pressed while a finished transcript is being saved ends the files that wait.

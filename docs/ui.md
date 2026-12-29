@@ -62,6 +62,12 @@ Download and delete models, choose a precision, and see the memory and disk spac
 
 **Memory**, at the bottom of the sidebar, shows the main memory that loaded models use. Open it to unload one of them, or all that are idle. On a phone-width window, open the sidebar with the button at the top left.
 
+## KittenML Cloud
+
+With a Cloud address set (below), the model button also offers KittenML Cloud and lists models that run there instead of on your computer: **your input leaves this computer**. Paste your KittenML API key, from platform.kittenml.com, and press **Deploy**. The first week is free, then use is billed to your KittenML account per second of GPU time. The key stays in your browser, and **Remove key** deletes it. Live words while you speak, translation, speaker labels and saved voices work only on your computer.
+
+Cloud is off until it is live. To offer it, start the server with `MULTIMODAL_CLOUD_URL=https://cloud.kittenml.com`. Opening the page still sends nothing there: it is first contacted when you choose **Use KittenML Cloud** or save a key.
+
 ## Good to know
 
 - Press **Go to** (Ctrl+K, or the magnifying glass on a phone) to jump to a screen, a model, a voice or saved settings.
