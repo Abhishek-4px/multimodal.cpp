@@ -3545,7 +3545,7 @@ int serve_main(const CliOptions& args, const Catalog& catalog) {
     auto encoder = download ? encoder_field(*download) : std::string();
     if (download && encoder.empty() && !model->text_encoders.empty()) encoder = args.text_encoder;  // the server's own
     auto device = device_for(asked, model, tag, encoder);
-    device.keep_default |= !pull;  // DELETE names the published default, not what this card would be given
+    device.keep_default |= !download;  // DELETE only: it names the published default. Cancel names what pull started
     if (!device.phone.empty()) {
       throw ServeError{400, "models on the iPhone cannot be managed over HTTP",
                        "run multimodal pull or multimodal rm with --device iphone", "management_disabled"};

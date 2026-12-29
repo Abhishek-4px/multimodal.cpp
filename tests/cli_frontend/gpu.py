@@ -408,6 +408,35 @@ def gpu_without_a_driver(root, env, check, backend, binary):
         env.update(saved)
 
 
+@contextmanager
+def serving(binary, env):
+    """A `multimodal serve` on cuda:0, and a call to its HTTP API."""
+    with socket.socket() as free_port:
+        free_port.bind(("127.0.0.1", 0))
+        port = free_port.getsockname()[1]
+    server = subprocess.Popen([binary, "serve", "--port", str(port), "--device", "cuda:0"], env=env,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    opener = build_opener(ProxyHandler({}))
+
+    def call(method, path, body=None):
+        data = None if body is None else json.dumps(body).encode()
+        request = Request(f"http://127.0.0.1:{port}{path}", data, {"Content-Type": "application/json"}, method=method)
+        with opener.open(request, timeout=10) as response:
+            return json.load(response)
+
+    try:
+        for _ in range(100):
+            try:
+                opener.open(f"http://127.0.0.1:{port}/health", timeout=1)
+                break
+            except URLError:
+                time.sleep(0.1)
+        yield call
+    finally:
+        server.kill()
+        server.wait()
+
+
 def large_download_asks_first(env, binary):
     """33 GB of Qwen Image: a person at a shell is asked before it starts, and nothing else ever waits for an answer."""
     args = [str(binary), "pull", "qwen-image-2.1:bf16", "--device", "cpu"]
@@ -515,26 +544,18 @@ esac
     result = run("rm", "qwen-image-2.1")
     assert result.returncode == 0 and "qwen-image-2.1:bf16" in result.stdout and q8_0.exists(), result
     downloaded("q8_0")  # these stand-ins have no pull records, so removing bf16 took the files the two share
-    with socket.socket() as free_port:
-        free_port.bind(("127.0.0.1", 0))
-        address = f"127.0.0.1:{free_port.getsockname()[1]}"
-    server = subprocess.Popen([binary, "serve", "--port", address.split(":")[1], "--device", "cuda:0"], env=env,
-                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        opener = build_opener(ProxyHandler({}))
-        for _ in range(100):
-            try:
-                opener.open(f"http://{address}/health", timeout=1)
-                break
-            except URLError:
-                time.sleep(0.1)
-        request = Request(f"http://{address}/v1/models/qwen-image-2.1", method="DELETE")
-        with opener.open(request, timeout=10) as response:
-            answer = json.load(response)
+    with serving(binary, env) as call:
+        answer = call("DELETE", "/v1/models/qwen-image-2.1")
         assert answer["id"] == "qwen-image-2.1:bf16" and q8_0.exists(), answer
-    finally:
-        server.kill()
-        server.wait()
+    # Cancel stops what pull started: q8_0 on this card, where DELETE names the published default.
+    with socket.socket() as stalled:  # it takes the connection and never answers, so the download stays running
+        stalled.bind(("127.0.0.1", 0))
+        stalled.listen()
+        endpoint = f"http://127.0.0.1:{stalled.getsockname()[1]}"
+        with serving(binary, dict(env, HF_ENDPOINT=endpoint, MULTIMODAL_HOME=str(root / "cancel-cache"))) as call:
+            started = call("POST", "/v1/models/pull", {"model": "qwen-image-2.1"})
+            stopped = call("POST", "/v1/models/pull/cancel", {"model": "qwen-image-2.1"})
+            assert started["model"] == stopped["model"] == "qwen-image-2.1:q8_0", (started, stopped)
     # A downloaded bf16 is never replaced by a download.
     downloaded("bf16")
     for free, total in ((10000, 24576), (15258, 16380)):
