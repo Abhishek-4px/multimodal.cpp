@@ -366,7 +366,7 @@ mod tests {
                    "characters": 12, "audio_out_s": 1.5, "feature": "saved_voice"})
         );
         assert!(request(&json!({"feature": "secret"}), &catalog()).get("feature").is_none());
-        let picture = |model| request(&json!({"path": "/v1/generate", "model": model, "images": 1}), &catalog());
+        let picture = |model: &str| request(&json!({"path": "/v1/generate", "model": model, "images": 1}), &catalog());
         assert_eq!(picture("flux")["feature"], "image_edit");
         assert!(picture("wan").get("feature").is_none());
     }
