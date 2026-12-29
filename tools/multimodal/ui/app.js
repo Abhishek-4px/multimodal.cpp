@@ -1686,8 +1686,6 @@ function discard(gone) {
 }
 
 document.addEventListener("click", async event => {
-  // A tap on the dimmed page beside the open sidebar shuts it, and does nothing else.
-  if (narrow.matches && event.target === document.body) side(false);
   const spot = event.target.closest("[data-at]"), button = event.target.closest("button");
   if (spot && getSelection().isCollapsed) return play(current(), Number(spot.dataset.at)); // a word or a line of a transcript
   if (!button) return;
