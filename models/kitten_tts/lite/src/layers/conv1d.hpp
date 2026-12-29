@@ -82,13 +82,12 @@ public:
     std::vector<Buffer> w_per_k_packed_;
     std::vector<std::vector<int32_t>> w_per_k_row_sums_;
     std::vector<int32_t> w_full_row_sums_;
-    bool tiny_ = false;  // loaded for a Kitten TTS 2 tiny model
-    // x86-64, tiny models: quantize once and run every tap per 64-row output block (see forward); no padded input
+    // x86-64 with OpenMP: quantize once and run every tap per 64-row output block (see forward); no padded input
     // copy and no per-tap float buffer.
-#if defined(__x86_64__) || defined(_M_X64)
-    bool int8_rows_split() const { return tiny_; }
+#if (defined(__x86_64__) || defined(_M_X64)) && defined(_OPENMP)
+    static constexpr bool int8_rows_split() { return true; }
 #else
-    bool int8_rows_split() const { return false; }
+    static constexpr bool int8_rows_split() { return false; }
 #endif
     Buffer w_packed_full_;
     mutable std::vector<float>   im2col_buf_;
