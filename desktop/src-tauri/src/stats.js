@@ -50,15 +50,17 @@
       return size;
     }
     const {prompt, input, params: set, inputs = {}, ...rest} = JSON.parse(body), params = set ?? rest;
-    const text = prompt ?? input, pictures = [inputs.image ?? [], inputs.end_image ?? []].flat().length;
+    // A body names its files in `inputs`, by role, or beside its settings, by the API's names.
+    const reference = inputs.ref_audio ?? params.reference_audio_b64;
+    const text = prompt ?? input, pictures = [inputs.image ?? params.image ?? [], inputs.end_image ?? params.end_image ?? []].flat().length;
     const size = {
       characters: typeof text === "string" ? [...text].length : undefined, images: pictures || undefined,
       width: params.width, height: params.height, video_frames: params.frames ?? params.num_frames,
       steps: params.steps ?? params.num_inference_steps,
     };
-    if (inputs.ref_audio) size.feature = "cloned_voice";
+    if (reference) size.feature = "cloned_voice";
     else if (params.voice && !(await manifest(id)).params?.voice?.values?.includes(params.voice)) size.feature = "saved_voice";
-    const sound = inputs.ref_audio ?? inputs.audio;
+    const sound = reference ?? inputs.audio;
     if (sound) size.audio_in_s = await length(new Blob([Uint8Array.from(atob(sound), c => c.charCodeAt(0))], {type: "audio/wav"}));
     return size;
   }
