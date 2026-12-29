@@ -33,33 +33,35 @@ function Download-Asset($Name, $Destination) {
     }
     $uri = "https://github.com/$repo/releases/download/$Version/$Name"
     if ($token) { $uri = "$api/assets/$($selectedAssets[$Name])" }
-    # Invoke-WebRequest can wait for ever on a connection that stopped. curl.exe (Windows 10 1803 and later) gives up.
+    # Invoke-WebRequest can wait for ever on a connection that stopped. curl.exe (Windows 10 1803 and later) gives up,
+    # but knows nothing of a proxy set in Windows, so a computer with one keeps Invoke-WebRequest.
     $curl = Get-Command curl.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $curl) {
-        if ($token) { Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri $uri -OutFile $Destination }
-        else { Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $Destination }
-        return
-    }
-    $shown = '--progress-bar'
-    if ([Console]::IsErrorRedirected) { $shown = '--silent' }
-    # As in install.sh: a try under 100 kB/s for 30 s goes on over a new connection, from the bytes that are here;
-    # the last two give up only when nothing arrives, so that a slow line still finishes.
-    foreach ($slowest in 100000, 100000, 100000, 1, 1) {
-        $options = @('-q', '--fail', '--location', $shown, '--continue-at', '-', '--speed-limit', $slowest,
-            '--speed-time', 30, '--output', $Destination)
-        if ($token) {
-            "Authorization: Bearer $token" |
-                & $curl.Source @options -H '@-' -H 'Accept: application/octet-stream' $uri
-        } else {
-            & $curl.Source @options $uri
+    $proxy = [Net.WebRequest]::DefaultWebProxy
+    if ($curl -and (-not $proxy -or $proxy.IsBypassed([Uri]$uri))) {
+        $shown = '--progress-bar'
+        if ([Console]::IsErrorRedirected) { $shown = '--silent' }
+        # As in install.sh: a try under 100 kB/s for 30 s goes on over a new connection, from the bytes that are
+        # here; the last two give up only when nothing arrives, so that a slow line still finishes.
+        foreach ($slowest in 100000, 100000, 100000, 1, 1) {
+            $options = @('-q', '--fail', '--location', $shown, '--continue-at', '-', '--connect-timeout', 30,
+                '--speed-limit', $slowest, '--speed-time', 30, '--output', $Destination)
+            if ($token) {
+                "Authorization: Bearer $token" |
+                    & $curl.Source @options -H '@-' -H 'Accept: application/octet-stream' $uri
+            } else {
+                & $curl.Source @options $uri
+            }
+            if ($LASTEXITCODE -eq 0) { return }
+            # 33: the server cannot go on from there, so start again.
+            if ($LASTEXITCODE -eq 33) { Remove-Item -LiteralPath $Destination -ErrorAction SilentlyContinue }
+            Show-Stage retrying $Name
+            Start-Sleep -Seconds 2
         }
-        if ($LASTEXITCODE -eq 0) { return }
-        # 33: the server cannot go on from there, so start again.
-        if ($LASTEXITCODE -eq 33) { Remove-Item -LiteralPath $Destination -ErrorAction SilentlyContinue }
-        Show-Stage retrying $Name
-        Start-Sleep -Seconds 2
+        # curl.exe can fail where Windows does not, as on a certificate check behind a proxy that reads the traffic.
     }
-    throw "could not download $Name (curl.exe exit $LASTEXITCODE)"
+    if ($token) { Invoke-WebRequest -UseBasicParsing -Headers $headers -Uri $uri -OutFile $Destination }
+    else { Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $Destination }
+    $global:LASTEXITCODE = 0  # a curl.exe that failed would be left behind by a successful install
 }
 
 function Expand-VerifiedArchive($Name, $Destination) {
