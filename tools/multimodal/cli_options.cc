@@ -1393,11 +1393,14 @@ bool offload_auto_applies(json config, const Device& device) {
 void set_offload(json& entry, const json& offload, const Device& device) {
   if (!offload.is_null() && reads_offload(entry.at("backend").get_ref<const std::string&>()))
     entry["options"]["offload"] = offload;
-  // Drama needs about 10 GB with 28 of its 32 expert layers on the GPU. A smaller card computes every layer's experts on
-  // the CPU, in about 7 GB. shortcut: measured on 8 GB; a 10 GB card could hold some layers once one is measured.
+  // Drama computes the experts of 4 of its 32 MoE layers on the CPU and needs about 10 GB. A card under 10.5 GiB holds
+  // it with all of them there (7 GB). An NVIDIA card from 22 GiB takes none: faster on an RTX 4090, at 11 GB. A 16 GB
+  // card ran out of memory that way. shortcut: measured on 8, 16 and 24 GB; move the limits when others are measured.
   if (entry.value("name", std::string()) == "drama") {
     if (const auto memory = gpu_memory(device); memory && memory->total < 10.5)
       entry["options"]["session_options"]["cpu_expert_layers"] = "32";
+    else if (memory && memory->total >= 22 && device.backend == "cuda")
+      entry["options"]["session_options"]["cpu_expert_layers"] = "0";
   }
   if (entry.at("backend") != "edge-wan" || device.backend != "rocm" || (!offload.is_null() && offload != "auto")) return;
   const auto card = rocm_total_memory(device.index);

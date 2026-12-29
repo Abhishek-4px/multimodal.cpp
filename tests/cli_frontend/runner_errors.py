@@ -255,7 +255,7 @@ def test(executable, backend="cpu"):
         for mode, status in (("memory", 500), ("vram", 503)):
             serve_and_check(executable, root, dict(env, MM_TEST_RUNNER_MODE=mode, MM_TEST_FREE_MIB="4096", **card),
                             status)
-        # Drama needs about 10 GB of GPU memory. A smaller card computes every layer's experts on the CPU.
+        # Drama's experts go where the card has room: all on the CPU under 10.5 GiB, all on a CUDA card from 22 GiB.
         manifest(catalog, "drama", "speech", "/v1/audio/speech", ["tts"],
                  {"text": {"main": True, "types": ["txt"]}}, {}, ["wav"])
         path = catalog / "drama.json"
@@ -263,7 +263,7 @@ def test(executable, backend="cpu"):
         content["server_model"] = "drama"
         content["precisions"]["f32"].update(backends=["cuda"], default_on=["cuda"])
         path.write_text(json.dumps(content))
-        for total, experts in ((8192, {"cpu_expert_layers": "32"}), (12288, None)):
+        for total, experts in ((8192, {"cpu_expert_layers": "32"}), (16384, None), (24564, {"cpu_expert_layers": "0"})):
             for written in (root / "cache" / "runners").glob("drama--*.json"):
                 written.unlink()
             cli("memory", "drama", "hello", "--device", "cuda:0", MM_TEST_FREE_MIB="4096", MM_TEST_TOTAL_MIB=str(total),
