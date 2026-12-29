@@ -226,6 +226,7 @@ def main(executable):
         hf_home = Path(tmp) / "huggingface"
         hf_home.mkdir()
         env["HF_HOME"] = str(hf_home)
+        env["MULTIMODAL_SYSTEM_ROOT"] = tmp  # no GPU of this computer: its note would join the exact lines below
 
         def cli(*args, token="", code=0, timeout=28):
             result = subprocess.run(

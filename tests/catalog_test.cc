@@ -121,6 +121,10 @@ int main(int argc, char** argv) {
       require((model->kind == "transcription" && model->id != "ast-audioset" && model->id != "nemotron-3-diarization") ==
                   model->params.contains("vad"),
               model->id + " has the wrong answer to vad");
+    // No default: only an unset flash_attention may pick flash attention per request, so false must reach the runner.
+    require(mm::load_options(whisper, {{"flash_attention", false}}).dump() == R"({"flash_attention":false})" &&
+                whisper.params.at("flash_attention").def.is_null(),
+            "Whisper lost an explicit flash_attention=false, or gave it a default");
     require(mm::validate_request(whisper, {{"timestamps", "word"}},
                                  {{"audio", {{"filename", "audio.WAV"}}}}, "transcribe").empty(),
             "Whisper rejected the documented word timestamps request");
@@ -310,6 +314,19 @@ int main(int argc, char** argv) {
         auto entry = config("linux-x86_64", 20, "cpu");
         mm::set_threads(entry, 3);
         require(entry.at("options").at("threads") == 3, "--threads should win over the catalog");
+      }
+    }
+    // Nemotron F16 and BF16 take 32 requests at once only on the cards where a batch gave each the words it gets alone.
+    const auto& nemotron = find(catalog, "nemotron-3.5-asr-streaming");
+    for (const char* tag : {"f16", "bf16"}) {
+      for (const auto& [backend, card, batched] : {std::tuple{"cuda", "8.9", true}, {"cuda", "8.6", false},
+                                                   {"cuda", "7.5", false}, {"cuda", "", false}, {"rocm", "gfx1100", true},
+                                                   {"rocm", "gfx1201", false}, {"rocm", "gfx1030", false}}) {
+        const auto entry =
+            mm::runner_config(nemotron, nemotron.precisions.at(tag), backend, path, card).at("models").at(0);
+        require(!entry.contains("$card") && entry.value("max_inflight", 1) == (batched ? 32 : 1) &&
+                    entry.value("options", json::object()).value("exact_batches", false) == batched,
+                "Nemotron 16-bit should batch on measured cards only");
       }
     }
 #if defined(__linux__)

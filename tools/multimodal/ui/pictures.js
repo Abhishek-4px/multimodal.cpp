@@ -1,5 +1,5 @@
 // The Images and Video screens: a prompt, pictures to start from, a queue, and what came out.
-import {$, amend, S, TONES, api, base64, choose, clock, curlJson, current, decode, download, drawBox, drawEmpty, drawPlayer, drop, esc, eventsOf, fields, giveBack, grow, has, icon, inCloud, isCold, keep, keyOf, letters, manifest, moveToCloud, note, params, placed, quote, said, select, soundOf, tool, useDevice, value, wavHeader, where} from "./app.js";
+import {$, amend, S, TONES, api, base64, choose, clock, curlJson, current, decode, download, drawBox, drawEmpty, drawPlayer, drop, esc, eventsOf, fields, giveBack, grow, has, icon, inCloud, isCold, keep, keyOf, letters, loadPictures, manifest, moveToCloud, note, params, placed, quote, said, select, soundOf, tool, useDevice, value, wavHeader, where} from "./app.js";
 import {cloud, cloudFetch, cloudRequest} from "./cloud.js";
 import {listed, star} from "./library.js";
 import {micOpen} from "./transcribe.js";
@@ -115,6 +115,12 @@ export async function addRefs(files, role) {
       else {
         const {width, height} = await drawn(file);
         if (!pictured(kind)) takeShape(m, width / height);
+        // A picture made here, worked from with the seed that made it, comes out almost unchanged.
+        const seed = S.values[m.id]?.seed; // text when typed, a number when restored
+        if (kind === "image" && seed >= 0 && seed !== "" && (await settingsIn(file).catch(() => null))?.settings?.seed === Number(seed)) {
+          delete S.values[m.id].seed;
+          note("Seed cleared, so that the picture can change.");
+        }
         ref.url = URL.createObjectURL(file);
       }
       const list = at.refs[to] ??= [];
@@ -477,6 +483,7 @@ async function edit(take) {
   // A size that came from a picture goes back when the picture does, as it did when the result was made.
   if (take.before) S.before[take.model] = {now: `${take.set.width}x${take.set.height}`, was: take.before}; else delete S.before[take.model];
   for (const role in at.refs) while (at.refs[role].length) unref(take.kind, role, 0);
+  await loadPictures(take); // the form must not hold a stored picture: writing the record again takes it away
   for (const role in take.refs) at.refs[role] = take.refs[role].map(ref => ({...ref, ...ref.blob.type.startsWith("image/") && {url: URL.createObjectURL(ref.blob)}}));
   where(take.model, !!take.cloud);
   if (!take.cloud) await useDevice(take.model, take.device);
