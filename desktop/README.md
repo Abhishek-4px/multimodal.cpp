@@ -36,7 +36,7 @@ The statistics never include prompts, audio, images, text, file names, paths, vo
 
 ## Report a problem
 
-**Help menu → Report a problem…** opens a window where you say what went wrong. It shows everything that will be sent to PostHog: your words, the app and engine versions, the system, the graphics card and memory when the engine is running, your country code, the last error with paths and user names removed, and the same random number as the statistics. Nothing is sent until you press **Send**. It works with statistics turned off.
+**Help menu → Report a problem…** opens a window where you say what went wrong. It shows everything that will be sent to PostHog: your words, the app and engine versions, the system, the graphics card and memory when the engine is running, your country code, the last error (of a request only its HTTP status and error code; of a failed install or start its text, with paths and user names removed), and the same random number as the statistics. Nothing is sent until you press **Send**. It works with statistics turned off.
 
 ## Build
 

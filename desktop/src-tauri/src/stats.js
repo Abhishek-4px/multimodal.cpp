@@ -6,26 +6,30 @@
   const made = [], asked = new Set(), manifests = {};
   window.multimodalMade = () => made.splice(0);
   const note = (path, model, status, ms, size) => made.push({path, model, status, ms, ...size});
-  const failed = error => { if (error?.message) made.push({error: String(error.message)}); };
+  // Of an error only the HTTP status and its code: a message can name what the request named, such as a voice.
+  const failed = (code, status) => made.push({error: {code, status}});
   const named = body => {
     try { return body instanceof FormData ? body.get("model") : JSON.parse(body).model; } catch { return null; }
   };
   const idOf = model => String(model ?? "").split(":")[0];
   const tenths = number => number > 0 ? Math.round(number * 10) / 10 : undefined;
 
-  // Seconds of sound. A small file is opened, as the page does with the speech it gets; of a large one the header is
-  // read. The header alone is not enough: WebKitGTK gives no length for an mp3.
+  // Seconds of sound, from the file's header as the browser reads it.
+  const header = blob => new Promise(done => {
+    const audio = new Audio(), url = URL.createObjectURL(blob);
+    const end = () => { URL.revokeObjectURL(url); done(Number.isFinite(audio.duration) ? tenths(audio.duration) : undefined); };
+    audio.onloadedmetadata = audio.onerror = end;
+    setTimeout(end, 3000);
+    audio.src = url;
+  });
+  // WebKitGTK gives no length for an mp3, so the sound is then decoded, which takes much memory.
+  // shortcut: a file over 5 MB with no length in its header goes uncounted.
   const length = async blob => {
-    if (blob.size < 30e6) try {
+    const seconds = await header(blob);
+    if (seconds || blob.size > 5e6) return seconds;
+    try {
       return tenths((await new OfflineAudioContext(1, 1, 24000).decodeAudioData(await blob.arrayBuffer())).duration);
     } catch {}
-    return new Promise(done => {
-      const audio = new Audio(), url = URL.createObjectURL(blob);
-      const end = () => { URL.revokeObjectURL(url); done(Number.isFinite(audio.duration) ? tenths(audio.duration) : undefined); };
-      audio.onloadedmetadata = audio.onerror = end;
-      setTimeout(end, 3000);
-      audio.src = url;
-    });
   };
 
   // Sound to transcribe is a recording or a file: whichever the person did last, use the microphone or choose a file.
@@ -77,11 +81,12 @@
     if (options?.method !== "POST" || !runs) return send(input, options);
     const model = named(options.body), began = performance.now(), pull = pathname === "/v1/models/pull";
     if (pull) asked.add(model);
+    const sent = send(input, options); // first: reading a large body must not hold the request back
     const size = pull ? null : sizes(pathname, options.body, idOf(model)).catch(() => ({}));
-    const response = await send(input, options);
+    const response = await sent;
     if (pull) {
       if (response.status !== 202) asked.delete(model); // nothing to download
-      if (!response.ok) response.clone().json().then(reply => failed(reply.error), () => {});
+      if (!response.ok) response.clone().json().then(reply => failed(reply.error?.code, response.status), () => {});
     } else {
       // A second reading of the answer ends when the whole answer is in. It keeps sound, else only the end.
       const type = response.headers.get("content-type") ?? "", copy = response.clone();
@@ -92,7 +97,10 @@
         const ms = Math.round(performance.now() - began);
         // A refused request answers with the error, a stream that breaks ends with it.
         const errors = response.ok ? tail.split("\n").filter(line => line.startsWith("data:") && line.includes('"error"')).map(line => line.slice(5)) : [tail];
-        for (const error of errors) try { failed(JSON.parse(error).error); } catch {}
+        for (const line of errors) try {
+          const {error} = JSON.parse(line);
+          if (error) failed(error.code, response.status);
+        } catch {}
         const out = sound && (type.startsWith("audio/pcm") // bare 16-bit samples
           ? tenths(sound.size / 2 / (await manifest(idOf(model))).outputs?.sample_rate) : await length(sound));
         note(pathname, model, response.status, ms, {...await size, audio_out_s: out});
@@ -112,7 +120,7 @@
         const exact = asked.delete(model), plain = asked.delete(model.split(":")[0]);
         if (!exact && !plain) return;
         if (state === "done") made.push({download: model});
-        else failed(error);
+        else if (error) failed("download_failed"); // the server gives a download's error no code
       });
     }
   };

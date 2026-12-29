@@ -309,6 +309,15 @@ fn request(entry: &Value, catalog: &Value) -> Value {
     properties
 }
 
+/// An error on the server's page, as its HTTP status and the error's code. Nothing else of it is read: its message can
+/// name what a request named, such as a voice.
+fn failure(error: &Value) -> String {
+    let status = error["status"].as_u64().map(|status| format!("HTTP {status}"));
+    let plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_';
+    let code = error["code"].as_str().filter(|code| code.len() <= 40 && code.bytes().all(plain));
+    [status, code.map(str::to_string)].into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
 /// Asks the server's page for what stats.js has noted since the last time.
 pub const MADE: &str = "JSON.stringify(window.multimodalMade?.() ?? [])";
 
@@ -320,8 +329,8 @@ pub fn report(base: &str, reply: &str, tracker: &Tracker) -> Option<String> {
     let catalog = get_json(base, "/v1/models");
     let mut last = None;
     for one in &made {
-        if let Some(error) = one["error"].as_str() {
-            last = Some(error.to_string());
+        if let Some(error) = one.get("error") {
+            last = Some(failure(error));
         } else if let Some(name) = one["download"].as_str() {
             tracker.send("model_downloaded", json!({"model": model(&catalog, name)}));
         } else {
@@ -369,6 +378,14 @@ mod tests {
         let picture = |model: &str| request(&json!({"path": "/v1/generate", "model": model, "images": 1}), &catalog());
         assert_eq!(picture("flux")["feature"], "image_edit");
         assert!(picture("wan").get("feature").is_none());
+    }
+
+    #[test]
+    fn of_a_pages_error_only_the_status_and_code_are_kept() {
+        let said = json!({"status": 409, "code": "voice_exists", "message": "a voice named 'secret' exists"});
+        assert_eq!(failure(&said), "HTTP 409 voice_exists");
+        assert_eq!(failure(&json!({"status": 500, "code": "a voice named 'secret'"})), "HTTP 500");
+        assert_eq!(failure(&json!("a voice named 'secret' exists")), "");
     }
 
     #[test]
