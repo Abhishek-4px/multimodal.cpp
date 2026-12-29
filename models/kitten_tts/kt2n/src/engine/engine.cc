@@ -3535,7 +3535,7 @@ static int32_t engine_create_attempt(const kt2n_engine_config* cfg, kt2n_engine*
   // and decoder pages while requests overlap and memory is free. The voice cache is needed: it drops idle voices when
   // the pool cannot grow.
   int burst = 0;
-#if !defined(KT2N_GGML)
+#if !defined(KT2N_GGML) && !defined(KT2N_HIP)  // seats need CUDA; HIP keeps the queueing it had
   // Asked for, whether or not this card can have them: the caller sends that many requests at once, and on fewer seats
   // they must be served in turn, not side by side.
   e->in_order = cfg->struct_size >= offsetof(kt2n_engine_config, burst_streams) + sizeof(int32_t) &&

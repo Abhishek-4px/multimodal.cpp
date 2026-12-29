@@ -258,7 +258,7 @@ typedef struct kt2n_engine_config {
    * max_streams; each further request's K/V slot and decoder pages are taken while requests overlap and the GPU has
    * room (1 GiB stays free). Requests beyond the seats there are start in arrival order. The memory is kept until
    * destroy or kt2n_engine_share_device. Extra seats need CUDA with virtual memory management, voice cache lru or
-   * none, not the low memory profile, and render_pages 0. 0 = off. */
+   * none, not the low memory profile, and render_pages 0. Non-CUDA builds ignore it. 0 = off. */
   int32_t burst_streams;
 } kt2n_engine_config;
 
